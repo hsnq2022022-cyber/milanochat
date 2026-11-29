@@ -1,0 +1,68 @@
+# ADR-011: Canary and feature gate model
+
+**Status:** PROPOSED — NOT APPROVED. This ADR stays PROPOSED until the operator explicitly approves it. Nothing in it has been applied: no code, flag, secret or deploy changed. Every removal below waits for an operator answer (see "Open questions").
+
+## Context
+Flow rollout is controlled by many independent gates in four places: an Edge secret allowlist (`FLOW_DURABLE_CANARY_ACCOUNT_ID`), database tables (global switch, tenant switches, the canary registry, activations), per-feature Edge flags (`FLOW_RICH_BUTTONS_ENABLED`, `FLOW_MEDIA_SEND_ENABLED`, …) and a few build-time browser flags. ADR-010 now manages the tenant switch and the registry through an audited path, but the allowlist secret stays manual by design.
+
+The audit (`docs/audits/canary-gates-inventory.md`, 38 controls) found:
+- The gates themselves are mostly necessary kill switches and rollout gates (32 of 38).
+- The same checks are hand-written at many sites: the worker release string at 9, the "workers ready" conjunction at 6, the multichannel flag at 6, and the activation chain re-derived in three reporting actions.
+- One control duplicates another by design (secret allowlist vs registry row).
+- Five controls look obsolete, each conditionally.
+- No raw `===` comparison against a canary id remains (PR #234); the one hardcoded tenant in code is a Salla fallback, not a Flow allowlist.
+- ADR-010's test mode cannot activate a flow: the Edge activation gate is stricter than the database (`test_only` is ignored there).
+
+## Decision (proposed)
+### The model: five layers, each with one job
+| Layer | Where | Controls | Changed by |
+|---|---|---|---|
+| 0. Kill switches | Edge env + one DB row | `FLOW_WORKERS_OPERATOR_RELEASE`, `FLOW_OUTBOX_SEND_ENABLED`, `FLOW_ATOMIC_CONSUME_READY`, `FLOW_DURABLE_INGRESS_ENABLED`, `FLOW_DURABLE_SCHEDULER_ENABLED`, `FLOW_INBOUND_RECOVERY_ENABLED`, `FLOW_RUNTIME_MODE=off`, `automation_flow_global_switch` | Operator, instantly, global |
+| 1. Tenant state | DB | `automation_flow_tenant_switches` (`enabled`, `test_only`, `production_approved`) | Provisioning only: `provision_tenant` (test mode), `approve_production`, `deprovision_tenant` (ADR-010) |
+| 2. Account scope | DB (+ env today) | `automation_flow_canary_accounts` (registry) and the allowlist `FLOW_DURABLE_CANARY_ACCOUNT_ID` | Registry: provisioning. Allowlist: manual (target: see option B) |
+| 3. Feature gates | Edge env, default OFF | buttons, internal actions, media (+ capability set), AI step + RAG, comment automation, multichannel, message-scope policy, meta receipts, delivery review, staff inbox, AI builder | Operator, per feature, global |
+| 4. Business state | DB | tenant active, account active / agent / auto reply, credits, takeover | The product, not the rollout |
+
+### Rules
+1. **One definition per gate.** A gate's meaning (its flag name, its exact value, its fail-closed read) lives in one helper. Every Edge Function still performs its own check, in the order the pin tests require (after authentication, before any database access or send); only the spelling is shared.
+2. **Fail closed, exactly.** A flag is ON only for the exact string `true` (the release gate for its exact value). A missing value, a malformed value or a reader that throws means OFF.
+3. **No hardcoded tenant or account ids in code.** A fallback tenant is never allowed. Anything that needs a specific tenant or account lives in a table.
+4. **Reports derive from the same inputs as decisions.** `capabilities`, `readiness` and `catalog` must be built from the same gate snapshot as the activation decision, so a report cannot disagree with the decision.
+5. **Every gate has a retire condition.** One-time stage gates (for example `FLOW_DURABLE_ACTIVATION_READY`, `FLOW_SHADOW_MODE`) record when they can go. A gate without one is a permanent kill switch and says so.
+6. **Secret values are verified by the operator.** Tooling cannot read Edge secrets; "ON" is claimed only from observed behavior and labelled as inferred.
+7. **New gates are added to the inventory** with layer, default, owner and retire condition in the same change.
+
+### Allowlist: two options (operator decides)
+- **A. Keep both.** The secret stays as a deliberate second gate next to the registry row (current behavior). The manual step and the 200-id ceiling remain.
+- **B. Database allowlist.** The runtime gates read membership from `automation_flow_canary_accounts` (already per tenant, account and platform) instead of the secret. Removes the manual step, the ceiling and the "partial" state; the secret may stay as an optional extra narrowing. Touches 14 call sites in 7 functions and needs its own review and tests.
+
+### Proposed changes (none applied)
+| # | Change | Condition |
+|---|---|---|
+| P1 | One helper for the worker release gate; replace 9 inline copies; update 3 pin tests | Q6. Patch verified in a scratch copy (applies cleanly; 118 TypeScript suites: only the 7 environment failures that also fail on `main`) |
+| P1b | One helper for the workers-ready conjunction and one reader for the multichannel flag | After P1 |
+| P2 | Remove the hardcoded Salla fallback tenant (ignore and log unmatched merchants) | Q5, plus a security review (integration, tenant isolation) |
+| P3 | Activation gate accepts database test-mode tenants; retire `FLOW_PUBLICATION_CANARY_READY/_TENANT_ID/_ACCOUNT_ID` | Q1 |
+| P4 | One gate snapshot shared by activation, reports and workers | After P1 |
+| P5 | Database allowlist (option B); retire the 200-id ceiling | Q2 |
+| P6 | Retire `FLOW_DURABLE_ACTIVATION_READY`, `FLOW_SHADOW_MODE`, `VITE_ENABLE_FLOW_CANARY_CONTROLS` | Q3, Q4 |
+
+## Consequences
+- Nothing changes until approved; the audit and this ADR are documentation.
+- Approving P1 touches 7 production Edge sources (a pure refactor) and 3 tests; each Edge Function would need a normal reviewed deploy.
+- Approving P3 changes who can activate a flow: every database test-mode tenant could activate the basic (text and condition) flow set.
+- Approving P5 changes the single most security-relevant allowlist; it needs the same care as the registry itself.
+
+## Open questions for the operator
+1. **Q1.** Should the activation gate accept database test-mode tenants, so ADR-010's test mode can activate a flow (P3)?
+2. **Q2.** Option A (keep the secret) or option B (database allowlist, P5)?
+3. **Q3.** Is a global activation freeze (`FLOW_DURABLE_ACTIVATION_READY`) still wanted?
+4. **Q4.** Are `FLOW_SHADOW_MODE`, `FLOW_RUNTIME_MODE=message_only` and `VITE_ENABLE_FLOW_CANARY_CONTROLS` unset or in use? (Tooling cannot read them.)
+5. **Q5.** Approve removing the hardcoded Salla fallback tenant (P2)? How should an unmatched merchant be linked, and is the one existing Salla account intended?
+6. **Q6.** Accept moving the worker-release pin from inline text to one helper (P1)?
+
+## Not decided here
+Separation of duties between `provision_tenant` and `approve_production` (ADR-010 allows one operator to do both); registering `flow-provisioning` in the deploy tooling; wake support beyond Instagram (a functional limit, not a gate).
+
+## Evidence
+`docs/audits/canary-gates-inventory.md` (inventory, line references, duplicate clusters, findings), `docs/audits/canary-gates-proposed-diffs/` (patches P1 and P2, not applied), `tests/flow-durable-accounts.test.ts` (source pin on the allowlist), `tests/flow-worker-operator-release.test.ts` (gate order pins).

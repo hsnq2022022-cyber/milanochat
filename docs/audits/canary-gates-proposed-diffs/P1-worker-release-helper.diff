@@ -1,0 +1,243 @@
+diff --git a/supabase/functions/_shared/workerRelease.ts b/supabase/functions/_shared/workerRelease.ts
+new file mode 100644
+index 00000000..9aee719c
+--- /dev/null
++++ b/supabase/functions/_shared/workerRelease.ts
+@@ -0,0 +1,10 @@
++/**
++ * PURE (no Deno globals, no IO). The ONE definition of the operator worker release gate.
++ * FLOW_WORKERS_OPERATOR_RELEASE must be exactly "production-canary-approved"; anything else,
++ * a missing value or a throwing reader means NOT released (fail closed).
++ */
++export const WORKER_RELEASE_VALUE="production-canary-approved";
++export type EnvGet=(key:string)=>string|undefined;
++export function workersReleased(get:EnvGet):boolean{
++ try{return get("FLOW_WORKERS_OPERATOR_RELEASE")===WORKER_RELEASE_VALUE;}catch{return false;}
++}
+diff --git a/supabase/functions/flow-internal-worker/internalEffects.ts b/supabase/functions/flow-internal-worker/internalEffects.ts
+index 2a1bc4e1..bcb4a952 100644
+--- a/supabase/functions/flow-internal-worker/internalEffects.ts
++++ b/supabase/functions/flow-internal-worker/internalEffects.ts
+@@ -50,6 +50,7 @@
+  * pending after INTERNAL_STALE_MINUTES are cancelled 'stale'.
+  * Pure helpers have no Deno/npm imports (node --experimental-strip-types).
+  */
++import {workersReleased} from "../_shared/workerRelease.ts";
+ import {compareOutbox,effectSeq,type OrderRow} from "../flow-outbox-worker/effectOrder.ts";
+ import {durableAccountAllowed} from "../_shared/durableAccounts.ts";
+ import {durableRegistryStatus,registryRequired} from "../_shared/durableRegistry.ts";
+@@ -76,7 +77,7 @@ const CONTROL=/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+ /** Operator flags of the executor (checked before any database access). */
+ export function internalActionsReleased(get:(k:string)=>string|undefined):boolean{
+  return get("FLOW_INTERNAL_ACTIONS_ENABLED")==="true"&&
+-  get("FLOW_WORKERS_OPERATOR_RELEASE")==="production-canary-approved";
++  workersReleased(get);
+ }
+ 
+ /** Validated execution input, or null (= permanent: dead_letter). */
+diff --git a/supabase/functions/flow-outbox-worker/index.ts b/supabase/functions/flow-outbox-worker/index.ts
+index 846419a1..04fc10d9 100644
+--- a/supabase/functions/flow-outbox-worker/index.ts
++++ b/supabase/functions/flow-outbox-worker/index.ts
+@@ -15,6 +15,7 @@
+  * applied (CHECK, flow_commit_run_step, flow_reserve_outbox_delivery and the
+  * 'rejected' -> dead_letter outcome of flow_finish_outbox_delivery).
+  */
++import {workersReleased} from "../_shared/workerRelease.ts";
+ import {createClient} from "npm:@supabase/supabase-js@2";
+ import {acceptsFlowWorkerBearer} from "../flowWorkerAuth.ts";
+ import {sendProviderMessage,decryptAccountToken,encryptMessageBody,deliveredText,type ProviderRequest,
+@@ -64,7 +65,7 @@ Deno.serve(async req=>{
+   return json({error:"Unauthorized"},401);
+  // A separate fail-closed rollout gate prevents existing Cron from sending
+  // or charging after this authentication fix is deployed.
+- if(env("FLOW_WORKERS_OPERATOR_RELEASE")!=="production-canary-approved")return blocked();
++ if(!workersReleased(env))return blocked();
+  if(env("FLOW_OUTBOX_SEND_ENABLED")!=="true"||
+     env("FLOW_ATOMIC_CONSUME_READY")!=="true")return blocked();
+  const base=env("SUPABASE_URL"),fieldKey=env("FIELD_ENCRYPTION_KEY");
+diff --git a/supabase/functions/flow-publication/activationGates.ts b/supabase/functions/flow-publication/activationGates.ts
+index c02f2e24..ba86acf9 100644
+--- a/supabase/functions/flow-publication/activationGates.ts
++++ b/supabase/functions/flow-publication/activationGates.ts
+@@ -10,6 +10,7 @@
+  * switches transactionally). On {ok:false} the caller returns `body` with
+  * `status` unchanged. Thrown errors propagate to the caller's catch (503).
+  */
++import {workersReleased} from "../_shared/workerRelease.ts";
+ import {durableAccountAllowed} from "../_shared/durableAccounts.ts";
+ import {
+  publicationCanActivate,testCanaryArmed,productionActivationAuthorized,
+@@ -142,7 +143,7 @@ export async function evaluateActivationGates(input:ActivationGateInput):Promise
+   env("FLOW_DURABLE_ACTIVATION_READY")==="true"&&
+   env("FLOW_DURABLE_INGRESS_ENABLED")==="true"&&
+   durableAccountAllowed(env("FLOW_DURABLE_CANARY_ACCOUNT_ID"),scope.accountId)&&
+-  env("FLOW_WORKERS_OPERATOR_RELEASE")==="production-canary-approved"&&
++  workersReleased(env)&&
+   env("FLOW_OUTBOX_SEND_ENABLED")==="true"&&
+   env("FLOW_ATOMIC_CONSUME_READY")==="true"&&
+   env("FIELD_ENCRYPTION_KEY").length>0&&
+@@ -163,7 +164,7 @@ export async function evaluateActivationGates(input:ActivationGateInput):Promise
+   env("FLOW_DURABLE_ACTIVATION_READY")==="true"&&
+   env("FLOW_DURABLE_INGRESS_ENABLED")==="true"&&
+   durableAccountAllowed(env("FLOW_DURABLE_CANARY_ACCOUNT_ID"),scope.accountId)&&
+-  env("FLOW_WORKERS_OPERATOR_RELEASE")==="production-canary-approved"&&
++  workersReleased(env)&&
+   env("FLOW_OUTBOX_SEND_ENABLED")==="true"&&
+   env("FLOW_ATOMIC_CONSUME_READY")==="true"&&
+   env("FIELD_ENCRYPTION_KEY").length>0;
+diff --git a/supabase/functions/flow-publication/index.ts b/supabase/functions/flow-publication/index.ts
+index 31362d4c..23a901a1 100644
+--- a/supabase/functions/flow-publication/index.ts
++++ b/supabase/functions/flow-publication/index.ts
+@@ -3,6 +3,7 @@
+  * NOT deployed. Requires owner-approved runtime+publication SQL and an
+  * explicit per-function deployment GO. Legacy milan-api is untouched.
+  */
++import {workersReleased} from "../_shared/workerRelease.ts";
+ import {createClient} from "npm:@supabase/supabase-js@2";
+ import {
+  preparePublishedDocument,productionActivationAuthorized,
+@@ -282,7 +283,7 @@ export async function handleFlowPublication(req:Request,
+     activationReady:env("FLOW_DURABLE_ACTIVATION_READY")==="true",
+     durableIngress:env("FLOW_DURABLE_INGRESS_ENABLED")==="true",
+     canaryMatched:durableRuntimeAccepts(allowlisted,registry),
+-    operatorReleased:env("FLOW_WORKERS_OPERATOR_RELEASE")==="production-canary-approved",
++    operatorReleased:workersReleased(env),
+     outboxEnabled:env("FLOW_OUTBOX_SEND_ENABLED")==="true",
+     atomicDebitReady:env("FLOW_ATOMIC_CONSUME_READY")==="true",
+     encryptionConfigured:env("FIELD_ENCRYPTION_KEY").length>0,
+@@ -350,7 +351,7 @@ export async function handleFlowPublication(req:Request,
+     durableIngress:env("FLOW_DURABLE_INGRESS_ENABLED")==="true",
+     activationApproved:env("FLOW_DURABLE_ACTIVATION_READY")==="true",
+     canaryMatched:durableRuntimeAccepts(allowlisted,registry),
+-    operatorReleased:env("FLOW_WORKERS_OPERATOR_RELEASE")==="production-canary-approved",
++    operatorReleased:workersReleased(env),
+     schedulerEnabled:env("FLOW_DURABLE_SCHEDULER_ENABLED")==="true",
+     outboxEnabled:env("FLOW_OUTBOX_SEND_ENABLED")==="true",
+     atomicDebitReady:env("FLOW_ATOMIC_CONSUME_READY")==="true",
+diff --git a/supabase/functions/flow-runtime-worker/index.ts b/supabase/functions/flow-runtime-worker/index.ts
+index 82db4a6b..59ee041b 100644
+--- a/supabase/functions/flow-runtime-worker/index.ts
++++ b/supabase/functions/flow-runtime-worker/index.ts
+@@ -4,6 +4,7 @@
+  * Requires installed flow_commit_run_step / flow_lease_due_runs proposal.
+  * A scheduler/deployment is NOT approved or configured.
+  */
++import {workersReleased} from "../_shared/workerRelease.ts";
+ import {createClient} from "npm:@supabase/supabase-js@2";
+ import {acceptsFlowWorkerBearer} from "../flowWorkerAuth.ts";
+ import type {FlowDocument} from "../../../src/flow/model.ts";
+@@ -42,7 +43,7 @@ Deno.serve(async(req)=>{
+   return answer("unauthorized",401);
+  // Safe to deploy the authentication fix while existing Cron jobs run.
+  // Do not lease or process any live work until a separate operator GO.
+- if(Deno.env.get("FLOW_WORKERS_OPERATOR_RELEASE")!=="production-canary-approved")
++ if(!workersReleased(k=>Deno.env.get(k)))
+   return answer("worker rollout not approved",423);
+  // Installation of this endpoint must NEVER start queued production delays.
+  // A separate operator-controlled secret enables the scheduler only after E2E.
+diff --git a/supabase/functions/milan-api/flowDurableIngress.ts b/supabase/functions/milan-api/flowDurableIngress.ts
+index 2c5d6b8d..9aff5cf2 100644
+--- a/supabase/functions/milan-api/flowDurableIngress.ts
++++ b/supabase/functions/milan-api/flowDurableIngress.ts
+@@ -3,6 +3,7 @@
+  * Disabled until an explicit operator-selected account passes live send tests.
+  * Never calls Meta or charges: effects are stored for the separate Outbox.
+  */
++import {workersReleased} from "../_shared/workerRelease.ts";
+ import type {SupabaseClient} from "npm:@supabase/supabase-js@2";
+ import {durableAccountAllowed} from "../_shared/durableAccounts.ts";
+ import {createRuntimeState,type RuntimeState} from "../../../src/flow/runtimePlan.ts";
+@@ -835,7 +836,7 @@ const WORKER_KINDS=["message","question"];
+ export function durableWorkerGatesOpen(needs:{scheduler:boolean;buttons:boolean;internal:boolean}):boolean{
+  try{
+   const on=(k:string)=>Deno.env.get(k)==="true";
+-  return Deno.env.get("FLOW_WORKERS_OPERATOR_RELEASE")==="production-canary-approved"&&
++  return workersReleased(k=>Deno.env.get(k))&&
+    on("FLOW_OUTBOX_SEND_ENABLED")&&on("FLOW_ATOMIC_CONSUME_READY")&&
+    (Deno.env.get("FIELD_ENCRYPTION_KEY")??"").length>0&&
+    (!needs.scheduler||on("FLOW_DURABLE_SCHEDULER_ENABLED"))&&
+diff --git a/supabase/functions/milan-api/inboundRecovery.ts b/supabase/functions/milan-api/inboundRecovery.ts
+index cfa828d1..47c69086 100644
+--- a/supabase/functions/milan-api/inboundRecovery.ts
++++ b/supabase/functions/milan-api/inboundRecovery.ts
+@@ -47,6 +47,7 @@
+  * tenant's opt-in time are never touched.
+  * Logs carry reason CODES and counters only (no ids, no text).
+  */
++import {workersReleased} from "../_shared/workerRelease.ts";
+ export const RECOVERY_MAX_AGE_HOURS=48;
+ export const RECOVERY_MAX_ATTEMPTS=5;
+ /** Backoff after attempt 1, 2, 3, then every further attempt (owned by the SQL finish function). */
+@@ -90,7 +91,7 @@ const retry=(reason:string):Decision=>({result:"retry",reason});
+ export function inboundRecoveryEnabled(get:(k:string)=>string|undefined):boolean{
+  try{
+   return get("FLOW_INBOUND_RECOVERY_ENABLED")==="true"&&
+-   get("FLOW_WORKERS_OPERATOR_RELEASE")==="production-canary-approved";
++   workersReleased(get);
+  }catch{return false;}
+ }
+ 
+diff --git a/tests/flow-advanced-readiness.test.ts b/tests/flow-advanced-readiness.test.ts
+index 55a603a0..eddace55 100644
+--- a/tests/flow-advanced-readiness.test.ts
++++ b/tests/flow-advanced-readiness.test.ts
+@@ -72,7 +72,7 @@ test("real server activation cannot bypass durable worker gates",()=>{
+  const guarded=api.slice(start,end);
+  for(const flag of [
+   "FLOW_DURABLE_ACTIVATION_READY","FLOW_DURABLE_INGRESS_ENABLED",
+-  "FLOW_DURABLE_CANARY_ACCOUNT_ID","FLOW_WORKERS_OPERATOR_RELEASE",
++  "FLOW_DURABLE_CANARY_ACCOUNT_ID","workersReleased(env)",
+   "FLOW_OUTBOX_SEND_ENABLED","FLOW_ATOMIC_CONSUME_READY",
+   "FIELD_ENCRYPTION_KEY","FLOW_RICH_BUTTONS_ENABLED",
+   "FLOW_DURABLE_SCHEDULER_ENABLED"
+diff --git a/tests/flow-outbox-ai-retry.test.ts b/tests/flow-outbox-ai-retry.test.ts
+index ecb27119..53a1ad0f 100644
+--- a/tests/flow-outbox-ai-retry.test.ts
++++ b/tests/flow-outbox-ai-retry.test.ts
+@@ -356,7 +356,7 @@ test("worker: list reads retry_wait only when due; AI claim precedes the model;
+  // Non-AI retry_wait rows are never dispatched by this worker.
+  assert.match(code,/if\(effect\.delivery_status==="retry_wait"&&payload\.source!=="knowledge_ai"\)\{\s*report\("blocked"\);continue;/);
+  // Kill switches and gates are still checked before any AI work.
+- for(const s of ['env("FLOW_WORKERS_OPERATOR_RELEASE")!=="production-canary-approved"',
++ for(const s of ['!workersReleased(env)',
+   'env("FLOW_OUTBOX_SEND_ENABLED")!=="true"','sb.rpc("flow_skip_blocked_outbox"','!canDispatchOutbox({'])
+   assert(code.indexOf(s)>0&&code.indexOf(s)<claim,s);
+ });
+diff --git a/tests/flow-worker-operator-release.test.ts b/tests/flow-worker-operator-release.test.ts
+index d133fb22..ac54fb06 100644
+--- a/tests/flow-worker-operator-release.test.ts
++++ b/tests/flow-worker-operator-release.test.ts
+@@ -8,7 +8,7 @@ const source=(name:string)=>readFileSync(
+ test("durable wake Cron requires distinct operator release after authentication, before leasing",()=>{
+  const code=source("flow-runtime-worker");
+  const auth=code.indexOf("acceptsFlowWorkerBearer(authorization,service,cronKey)");
+- const gate=code.indexOf('Deno.env.get("FLOW_WORKERS_OPERATOR_RELEASE")!=="production-canary-approved"');
++ const gate=code.indexOf('!workersReleased(k=>Deno.env.get(k))');
+  const existing=code.indexOf('Deno.env.get("FLOW_DURABLE_SCHEDULER_ENABLED")!=="true"');
+  const db=code.indexOf("const sb=createClient(base,service)");
+  const lease=code.indexOf('sb.rpc("flow_lease_due_runs"');
+@@ -19,7 +19,7 @@ test("durable wake Cron requires distinct operator release after authentication,
+ test("outbox Cron requires same distinct operator release before any DB or provider send",()=>{
+  const code=source("flow-outbox-worker");
+  const auth=code.indexOf("acceptsFlowWorkerBearer(req.headers.get");
+- const gate=code.indexOf('env("FLOW_WORKERS_OPERATOR_RELEASE")!=="production-canary-approved"');
++ const gate=code.indexOf('!workersReleased(env)');
+  const existing=code.indexOf('env("FLOW_OUTBOX_SEND_ENABLED")!=="true"');
+  const db=code.indexOf("const sb=createClient(base,secret");
+  // Text and image sends share one executeOnce `send` (image-send commit),
+@@ -41,7 +41,11 @@ test("outbox Cron requires same distinct operator release before any DB or provi
+ test("default-off operator release cannot be bypassed by an unrelated worker switch",()=>{
+  for(const name of ["flow-runtime-worker","flow-outbox-worker"]){
+   const code=source(name);
+-  assert.equal((code.match(/FLOW_WORKERS_OPERATOR_RELEASE/g)??[]).length,1);
+-  assert.equal((code.match(/production-canary-approved/g)??[]).length,1);
++  // the gate is called exactly once per worker; its definition lives in ONE shared helper
++  assert.equal((code.match(/workersReleased\(/g)??[]).length,1);
++  assert.equal((code.match(/FLOW_WORKERS_OPERATOR_RELEASE|production-canary-approved/g)??[]).length,0);
+  }
++ const helper=readFileSync("supabase/functions/_shared/workerRelease.ts","utf8").replace(/\/\*[\s\S]*?\*\//g,"");
++ assert.equal((helper.match(/FLOW_WORKERS_OPERATOR_RELEASE/g)??[]).length,1);
++ assert.equal((helper.match(/production-canary-approved/g)??[]).length,1);
+ });

@@ -1,0 +1,21 @@
+diff --git a/supabase/functions/salla-webhook/index.ts b/supabase/functions/salla-webhook/index.ts
+index cea81f72..2ad60dfc 100644
+--- a/supabase/functions/salla-webhook/index.ts
++++ b/supabase/functions/salla-webhook/index.ts
+@@ -87,9 +87,13 @@ Deno.serve(async (req: Request) => {
+         if (tenant) tenantId = tenant.id;
+       }
+ 
+-      // إذا لم نجد إيميل، سنضع معرف افتراضي (أو نتركه فارغاً لحين ربطه يدوياً)
+-      // كحل مبدئي للتجربة، سنضع الإيميل كـ tenant_id إذا لم نجده، أو نستخدم merchantId
+-      const finalTenantId = tenantId || "e4318f83-ce13-4996-98e0-de53d8e5a04f"; // استخدام حساب المطور كاحتياطي للتجربة 
++      // No tenant matched this merchant: never attach the token to a hardcoded tenant. Nothing is stored;
++      // the merchant must be linked explicitly (operator action). Logged without any identifier.
++      if (!tenantId) {
++        console.warn("[salla-webhook] authorize ignored: no tenant matches this merchant");
++        return reply("ok");
++      }
++      const finalTenantId = tenantId;
+ 
+       // حفظ في جدول channel_accounts
+       const { error } = await sb.from("channel_accounts").upsert(
