@@ -23,7 +23,7 @@ import {aiStepEnabled} from "../flow-outbox-worker/aiStep.ts";
 import {evaluateActivationGates} from "./activationGates.ts";
 import {durableRegistryStatus,durableRuntimeAccepts,REGISTRY_MESSAGES} from "./registryGate.ts";
 import {activeFlowRuntimeNotes} from "./activeRuntimeStatus.ts";
-import {durableAccountAllowed} from "../_shared/durableAccounts.ts";
+import {durableAccountAllowedFromEnv} from "../_shared/durableAccounts.ts";
 import {deriveRequirements} from "../../../src/flow/requirements.ts";
 import {notLiveReason,savedNotLive,registryCodeOf} from "./publishLive.ts";
 import {parseOperatorAllowlist,isOperator,isCustomerAction} from "./operatorAuth.ts";
@@ -275,7 +275,7 @@ export async function handleFlowPublication(req:Request,
      .select("enabled,test_only,production_approved").eq("tenant_id",scope.tenantId).maybeSingle()
    ]);
    if(globalSwitch.error||tenantSwitch.error)return error("Capabilities unavailable",503);
-   const allowlisted=durableAccountAllowed(env("FLOW_DURABLE_CANARY_ACCOUNT_ID"),scope.accountId);
+   const allowlisted=durableAccountAllowedFromEnv(env,scope.accountId);
    const registry=allowlisted?await durableRegistryStatus(client,scope):"missing";
    if(registry==="unavailable")return error("Capabilities unavailable",503);
    const switches=commentSwitches();
@@ -323,7 +323,7 @@ export async function handleFlowPublication(req:Request,
    ]);
    if(global.error||tenantFlags.error||activated.error||credit.error)
     return error("Readiness check unavailable",503);
-   const allowlisted=durableAccountAllowed(env("FLOW_DURABLE_CANARY_ACCOUNT_ID"),scope.accountId);
+   const allowlisted=durableAccountAllowedFromEnv(env,scope.accountId);
    const registry=allowlisted?await durableRegistryStatus(client,scope):"missing";
    if(registry==="unavailable")return error("Readiness check unavailable",503);
    if((activated.data??[]).length>1)return error("Conflicting active revisions",409);
@@ -414,7 +414,7 @@ export async function handleFlowPublication(req:Request,
    const ordered=[...active].sort(compareActivationOrder);
    // Honest status: an active durable flow the runtime will not start is annotated (additive `runtime`).
    const notes=await activeFlowRuntimeNotes(client,scope,ordered,
-    durableAccountAllowed(env("FLOW_DURABLE_CANARY_ACCOUNT_ID"),scope.accountId));
+    durableAccountAllowedFromEnv(env,scope.accountId));
    if(notes===null)return error("Flow catalog unavailable",503);
    const activeFlows=ordered.map(a=>{
     const runtime=notes.get(a.flowKey);

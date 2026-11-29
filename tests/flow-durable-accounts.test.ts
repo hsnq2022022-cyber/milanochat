@@ -128,6 +128,7 @@ test("source pin: every Edge Function use of the canary secret goes through dura
    const t=line.trim();
    if(t.startsWith("*")||t.startsWith("//")||t.startsWith("/*"))return; // documentation
    if(line.includes("durableAccountAllowed(")){guarded++;return;}
+   if(line.includes("export const DURABLE_ACCOUNT_ALLOWLIST_ENV=")){guarded++;return;} // the single definition (ADR-011 C1 seam)
    if(/canaryAccountId\s*:\s*(Deno\.)?env(\.get)?\(["']FLOW_DURABLE_CANARY_ACCOUNT_ID["']\)/.test(line)){guarded++;return;} // handed to a guarded consumer
    // The WhatsApp inbound-button site is outside this rollout (single account, unchanged on purpose).
    if(file.endsWith("milan-api/index.ts")&&/account\.id\s*===\s*env\(/.test(line)&&
@@ -136,7 +137,12 @@ test("source pin: every Edge Function use of the canary secret goes through dura
   });
  }
  assert.deepEqual(offenders,[]);
- assert.ok(guarded>=12,"all known sites are guarded ("+guarded+")");
+ assert.ok(guarded>=6,"all known sites are guarded ("+guarded+")");
+ // ADR-011 C1 seam: the inline reads go through durableAccountAllowedFromEnv, which owns the secret name.
+ let seam=0;
+ for(const file of walk("supabase/functions"))
+  seam+=(readFileSync(file,"utf8").match(/durableAccountAllowedFromEnv\(/g)??[]).length;
+ assert.ok(seam>=10,"inline allowlist reads use the seam ("+seam+")");
 });
 test("source pin: consumers import the shared helper (one implementation, no local copies)",()=>{
  for(const f of [

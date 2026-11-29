@@ -11,7 +11,7 @@
  * `status` unchanged. Thrown errors propagate to the caller's catch (503).
  */
 import {workersReleased} from "../_shared/workerRelease.ts";
-import {durableAccountAllowed} from "../_shared/durableAccounts.ts";
+import {durableAccountAllowedFromEnv} from "../_shared/durableAccounts.ts";
 import {
  publicationCanActivate,testCanaryArmed,productionActivationAuthorized,testModeActivationAuthorized,
  type ProviderPlatform,
@@ -146,7 +146,7 @@ export async function evaluateActivationGates(input:ActivationGateInput):Promise
  const durable=production&&scope.platform==="instagram"&&durableGraph&&
   env("FLOW_DURABLE_ACTIVATION_READY")==="true"&&
   env("FLOW_DURABLE_INGRESS_ENABLED")==="true"&&
-  durableAccountAllowed(env("FLOW_DURABLE_CANARY_ACCOUNT_ID"),scope.accountId)&&
+  durableAccountAllowedFromEnv(env,scope.accountId)&&
   workersReleased(env)&&
   env("FLOW_OUTBOX_SEND_ENABLED")==="true"&&
   env("FLOW_ATOMIC_CONSUME_READY")==="true"&&
@@ -167,7 +167,7 @@ export async function evaluateActivationGates(input:ActivationGateInput):Promise
  const commentFlow=commentGraph&&commentPlatformAuthorized&&
   env("FLOW_DURABLE_ACTIVATION_READY")==="true"&&
   env("FLOW_DURABLE_INGRESS_ENABLED")==="true"&&
-  durableAccountAllowed(env("FLOW_DURABLE_CANARY_ACCOUNT_ID"),scope.accountId)&&
+  durableAccountAllowedFromEnv(env,scope.accountId)&&
   workersReleased(env)&&
   env("FLOW_OUTBOX_SEND_ENABLED")==="true"&&
   env("FLOW_ATOMIC_CONSUME_READY")==="true"&&

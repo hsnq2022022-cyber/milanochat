@@ -682,7 +682,7 @@ test("ingress source: production canary uses only the separate claim function; V
  const src=readFileSync("supabase/functions/milan-api/flowDurableIngress.ts","utf8");
  assert.equal((src.match(/rpc\("flow_claim_inbound_durable"/g)??[]).length,1);
  assert.equal((src.match(/rpc\("flow_claim_inbound"/g)??[]).length,1);
- assert.match(src,/!durableAccountAllowed\(Deno\.env\.get\("FLOW_DURABLE_CANARY_ACCOUNT_ID"\),event\.accountId\)/);
+ assert.match(src,/!durableAccountAllowedFromEnv\(k=>Deno\.env\.get\(k\),event\.accountId\)/);
  const server=readFileSync("supabase/functions/milan-api/index.ts","utf8");
  assert.doesNotMatch(server,/flow_claim_inbound_durable/);
 });
