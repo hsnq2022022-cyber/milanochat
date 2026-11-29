@@ -1,6 +1,6 @@
 # ADR-011: Canary and feature gate model
 
-**Status:** ACCEPTED (scoped), 2026-11-29, by explicit operator instruction. Accepted: the five-layer model and rules 1-7, and the decisions Q1, Q2, Q3 and Q6 below. **Not accepted yet:** Q4 (pending operator answer) and Q5 (pending the operator's decision on the Task D recommendation). Nothing on the Q4 or Q5 paths (P2, the `FLOW_SHADOW_MODE` / `FLOW_RUNTIME_MODE` / `VITE_ENABLE_FLOW_CANARY_CONTROLS` part of P6) may be coded or deployed until those are answered. Accepting a decision is not a deploy approval: every Edge deploy needs its own go.
+**Status:** ACCEPTED, 2026-11-29, by explicit operator instruction. Accepted: the five-layer model and rules 1-7, and the decisions Q1 to Q6 below. Q4 (flags treated as unset/off) and Q5 (P2 approved; the one Salla account is the developer's test tenant) were answered by the operator on 2026-11-29 and are recorded below. Accepting a decision is not a deploy approval: every Edge deploy needs its own go.
 
 ## Context
 Flow rollout is controlled by many independent gates in four places: an Edge secret allowlist (`FLOW_DURABLE_CANARY_ACCOUNT_ID`), database tables (global switch, tenant switches, the canary registry, activations), per-feature Edge flags (`FLOW_RICH_BUTTONS_ENABLED`, `FLOW_MEDIA_SEND_ENABLED`, …) and a few build-time browser flags. ADR-010 now manages the tenant switch and the registry through an audited path, but the allowlist secret stays manual by design.
@@ -73,12 +73,12 @@ The 14 allowlist reads are split. Nothing in C2 may be coded before ADR-012 is P
 | Q2 | **Option B**: the allowlist moves to the database registry (`automation_flow_canary_accounts`); the 200-id ceiling is retired when it lands. | **Decided; partially done.** C1 (one read seam) is merged (PR #243). C2 (the actual source switch) is deferred and needs ADR-012 PROPOSED before any code. See "Task C split". | `durableAccountAllowedFromEnv`; ADR-012 (not yet written) |
 | Q3 | `FLOW_DURABLE_ACTIVATION_READY` is **kept** as a permanent global activation freeze (kill switch, rule 5: no retire condition). | Decided. P6 does NOT retire it. Nothing to code. | Layer 0 |
 | Q6 | The worker-release pin moves from inline text to one helper. | **Done and merged** (P1; PR #241): `workersReleased` in `_shared/workerRelease.ts`, 3 pin tests updated, no behavior change. | `_shared/workerRelease.ts` |
-| Q4 | Pending the operator: are `FLOW_SHADOW_MODE`, `FLOW_RUNTIME_MODE=message_only` and `VITE_ENABLE_FLOW_CANARY_CONTROLS` unset or in use? (Tooling cannot read them.) | **PENDING.** The remainder of P6 waits for this. | |
-| Q5 | Pending the operator. Task D (read-only) is done: see `docs/audits/canary-gates-inventory.md` section 8. Recommendation: approve P2 through a separate security review and deploy go, after confirming the one existing Salla account (on the developer's own tenant) is intended. | **PENDING.** No P2 code, no deploy, no production write without new explicit approval. | |
+| Q4 | `FLOW_SHADOW_MODE`, `FLOW_RUNTIME_MODE=message_only` and `VITE_ENABLE_FLOW_CANARY_CONTROLS` are treated as **UNSET / OFF** (operator instruction 2026-11-29; no customers exist). This is an operator assertion: tooling cannot read the secrets, so it is not verified. | **Decided (assumed OFF).** P6 may retire these three flags in its own task (code change, own review and deploy go). | |
+| Q5 | **P2 approved** (operator, 2026-11-29): remove the hardcoded Salla fallback tenant. The one production Salla account is the developer's test tenant (Task D, `canary-gates-inventory.md` section 8). | **Approved**; implemented in its own PR (see the P2 PR). Deploy of `salla-webhook` needs its own go. | `supabase/functions/salla-webhook/index.ts` |
 
-Status of the proposed changes: P1 done; P3 done; P5 = C1 done, C2 deferred (ADR-012); P1b and P4 not started (they follow P1 and need their own task); P2 waits for Q5; P6 is narrowed to the Q4 flags (`FLOW_DURABLE_ACTIVATION_READY` stays).
+Status of the proposed changes: P1 done; P3 done; P5 = C1 done, C2 specified in ADR-012 (PROPOSED, no code); P1b and P4 not started (they follow P1 and need their own task); P2 approved (code in its own PR); P6 is narrowed to the three Q4 flags, now free to retire (`FLOW_DURABLE_ACTIVATION_READY` stays).
 
-## Questions (answered above except Q4 and Q5)
+## Questions (all answered above)
 1. **Q1.** Should the activation gate accept database test-mode tenants, so ADR-010's test mode can activate a flow (P3)?
 2. **Q2.** Option A (keep the secret) or option B (database allowlist, P5)?
 3. **Q3.** Is a global activation freeze (`FLOW_DURABLE_ACTIVATION_READY`) still wanted?

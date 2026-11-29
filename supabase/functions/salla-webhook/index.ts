@@ -1,5 +1,6 @@
 // POST من سلة (Salla) عند تثبيت/إلغاء تثبيت التطبيق.
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { authorizeStore } from "./authorize.ts";
 
 const enc = new TextEncoder();
 
@@ -78,36 +79,8 @@ Deno.serve(async (req: Request) => {
 
       if (!accessToken) return reply("ok");
 
-      const encryptedToken = await encryptField(accessToken);
-
-      // محاولة إيجاد tenant_id بواسطة الإيميل
-      let tenantId = null;
-      if (merchantEmail) {
-        const { data: tenant } = await sb.from("tenants").select("id").eq("email", merchantEmail).maybeSingle();
-        if (tenant) tenantId = tenant.id;
-      }
-
-      // إذا لم نجد إيميل، سنضع معرف افتراضي (أو نتركه فارغاً لحين ربطه يدوياً)
-      // كحل مبدئي للتجربة، سنضع الإيميل كـ tenant_id إذا لم نجده، أو نستخدم merchantId
-      const finalTenantId = tenantId || "e4318f83-ce13-4996-98e0-de53d8e5a04f"; // استخدام حساب المطور كاحتياطي للتجربة 
-
-      // حفظ في جدول channel_accounts
-      const { error } = await sb.from("channel_accounts").upsert(
-        {
-          tenant_id: finalTenantId,
-          channel: "salla",
-          platform: "whatsapp", // لاجتياز القيد الأمني
-          access_token_encrypted: encryptedToken,
-          external_id: merchantId,
-          status: "active",
-          is_active: true,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "tenant_id, channel" }
-      );
-
-      if (error) console.error("[salla-webhook] upsert failed:", error.message);
-      else console.log("[salla-webhook] store authorized and encrypted for tenant:", finalTenantId);
+      // ADR-011 P2: an unmatched merchant is ignored (nothing stored); nothing is attached to a default tenant.
+      await authorizeStore(sb, { merchantId, merchantEmail, accessToken }, encryptField);
 
     } else if (event === "app.uninstalled") {
       await sb.from("channel_accounts").delete().eq("external_id", merchantId).eq("channel", "salla");
