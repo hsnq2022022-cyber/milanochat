@@ -232,7 +232,7 @@ test("index.ts wiring: every multichannel path is behind multichannelEnabled(); 
  assert.match(src,/const durable = await attemptDurableInstagram\(sb, \{/);
  const wa=src.slice(src.indexOf('case "whatsapp_webhook": {'),src.indexOf('case "instagram_webhook": {'));
  // Interactive replies only for the canary account and only with the flag; after the signature.
- assert.match(wa,/const durableReplies =\n\s+multichannelEnabled\(\) &&\n\s+typeof account\.id === "string" &&\n\s+account\.id === env\("FLOW_DURABLE_CANARY_ACCOUNT_ID"\)/);
+ assert.match(wa,/const durableReplies =\n\s+multichannelEnabled\(\) &&\n\s+typeof account\.id === "string" &&\n\s+durableAccountAllowed\(env\("FLOW_DURABLE_CANARY_ACCOUNT_ID"\), String\(account\.id\)\)/);
  assert.ok(wa.indexOf("verifyMetaWebhookSignature(")<wa.indexOf("normalizeMetaMessages("));
  assert.match(wa,/\.filter\(\(m\) => m\.choiceId !== null && m\.providerMessageId !== null\)/);
  assert.match(wa,/if \(!text && !durableReply\) \{/);
