@@ -25,17 +25,20 @@ PROVEN via enforced foreign keys: `automation_flow_delivery_attempts(tenant_id,o
 DEFERRED. If a similar auth incident recurs, the threshold would cause **loss** (runs ended `stale`), not delay. Detection must exist first. See `docs/decisions/ADR-003-wake-overdue-threshold-deferred.md`.
 
 ## New P0s identified
-- **P0-1:** no alert on non-200 worker invocations (8,289 silent 401s). Code-complete (`flow_observability_check()`, ADR-008); rollout in progress, not yet active in production.
-- **P0-2:** no detection of stuck `sleeping` runs past `wake_at`. Code-complete (same function); rollout in progress, not yet active in production.
+- **P0-1:** no alert on non-200 worker invocations (8,289 silent 401s). Code-complete (`flow_observability_check()`, ADR-008); ACTIVE in production since 2026-11-29 (see "Rollout state").
+- **P0-2:** no detection of stuck `sleeping` runs past `wake_at`. Code-complete (same function); ACTIVE in production since 2026-11-29. The P0-2 path has not fired in production (no stuck runs); only P0-1 was exercised by the drill.
 
 ## Next task
-P0-observability rollout → then P1: F-5, index.ts:2934, F-4, Inbound Recovery, Provisioning, Canary consolidation
+P1 queue: F-5 (migration history sync), index.ts:2934, F-4, Inbound Recovery, Provisioning, Canary consolidation
+(P0-observability rollout is done.)
 
 ## Rollout state
 - PR #232 merged: 2026-11-29 10:40:57 UTC
-- Migration applied: pending
-- Cron created: pending
-- Drill passed: pending
+- Migration applied: 2026-11-29 10:47:47 UTC (via Supabase connector; history row `20261129104747 flow_observability_alerts`, differs from the repo file stamp `20261129100000` — F-5 history sync). Function-body md5s match the repo file.
+- Cron created: 2026-11-29 ~10:48 UTC, `milanochat-flow-observability-v1`, `* * * * *`, jobid 3, active (25 runs, 0 failed at 11:13 UTC)
+- Drill passed: 2026-11-29 10:48:30 UTC — 3 wrong-Bearer calls to `flow-runtime-worker` → 401 → alert #1 critical (`status_counts {"401":3}`) opened at 10:49:00, acknowledged, auto-resolved 11:13:00 (hysteresis confirmed). 0 open alerts. The resolved drill row stays (ADR-009: pruned after 90 days).
+- Status: P0-1 + P0-2 ACTIVE in production.
+- Rollback: `cron.unschedule('milanochat-flow-observability-v1')`; full removal SQL is in the migration header.
 
 ## Operational note
 Operator must poll `system_alerts_status` daily until proactive notification is built (ADR-008 gap).
