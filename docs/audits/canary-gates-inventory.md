@@ -127,3 +127,35 @@ Nothing safe to delete today without a decision: **0 gates are removable uncondi
 4. **Q4 — Legacy values.** Please confirm in the Edge secrets: are `FLOW_SHADOW_MODE`, `FLOW_RUNTIME_MODE=message_only` and `VITE_ENABLE_FLOW_CANARY_CONTROLS` unset or in use? I cannot read them.
 5. **Q5 — Salla fallback.** Approve removing the hardcoded fallback tenant (P2)? How should an unmatched Salla merchant be linked (manual operator action)? Is the single existing Salla account intended?
 6. **Q6 — Visible gates.** The repo pins the worker-release gate text inline in each worker. Do you accept moving that pin to a single helper (P1), keeping the order guarantees?
+
+## 8. Task D: Salla investigation (READ-ONLY, 2026-11-29)
+Scope: read `supabase/functions/salla-webhook/index.ts` (121 lines) and run two aggregate-only `SELECT`s on production (no ids, tokens, emails or message data). Nothing was written, deployed or changed.
+
+### 8.1 Production counts (evidence: `channel_accounts`, `tenants`)
+| Question | Result |
+|---|---|
+| Salla channel accounts in production | **1** (1 active) |
+| On the hardcoded fallback tenant (`index.ts:92`) | **1** (0 on other tenants) |
+| First created / last updated | both **2026-10-24** (one authorize event; never overwritten since) |
+| Is the fallback tenant a real tenant? | Yes: exists, active, created 2026-09-05, one of 10 tenants, has a flow switch row |
+| Channels on the fallback tenant | salla 1, facebook 1, whatsapp 1, instagram 1 (the developer's own all-channel tenant) |
+
+**Not provable from counts:** whether that single row came from an email match or from the fallback. The payload email was not stored. Both are plausible, because the tenant looks like the developer's own account. UNKNOWN, and not resolvable without the merchant's identity (operator knowledge). Handoff states no customers exist, so no third-party merchant is known to be affected.
+
+### 8.2 Webhook behaviour (evidence: `salla-webhook/index.ts`)
+- **HMAC (lines 40-60):** HMAC-SHA256 of the raw body with `SALLA_WEBHOOK_SECRET`, compared with the `x-salla-signature` header, lowercased, constant-time compare after an equal-length check. Missing secret, URL or service key returns 500 (fail closed); missing or wrong signature returns 401. **No timestamp or replay protection** (a captured signed body can be replayed): UNKNOWN whether Salla sends a timestamp or nonce header; the code does not read one.
+- **Events handled:** `app.store.authorize` (store the encrypted token) and `app.uninstalled` (delete). Everything else returns 200 `ok`.
+- **Tenant resolution (lines 80-92):** `tenants.email = payload merchant email`, via `.maybeSingle()`. No match, **or a query error (for example two tenants with the same email)**, leaves `tenantId` null, and the code then uses the hardcoded tenant `e4318f83-...`.
+- **Write (lines 94-108):** `upsert` on `(tenant_id, channel)`, so every unmatched merchant **overwrites the previous one's token and `external_id`** on the fallback tenant, and the row carries `platform:"whatsapp"` "to pass a constraint".
+- **Log (line 110):** the tenant id is written to the function log on success.
+- **Email trust:** the match uses an email taken from the signed payload. Whether Salla verifies a merchant's email before it is sent is UNKNOWN. If it does not, a merchant could register an email equal to another tenant's email and attach its token to that tenant.
+- **Uninstall (line 114):** deletes by `external_id` and `channel = 'salla'` across ALL tenants.
+- **Consumers:** the only other Salla reference is `milan-api/index.ts` (not read in this task); the token is encrypted with the same `FIELD_ENCRYPTION_KEY` scheme as `milan-api`.
+
+### 8.3 Recommendation for Q5 (a decision for the operator, no code in this task)
+1. **Approve P2** (remove the fallback; an unmatched merchant is ignored and logged with no identifier). Impact today is nil for the existing row: P2 only changes future authorize events, and the one account already exists.
+2. **Confirm the existing account is intended:** it sits on the developer's own all-channel tenant, which matches a developer test store. If it is a test store, keep it; if it is unknown, the operator should identify it before anything is removed.
+3. **Linking an unmatched merchant:** manual operator action (a reviewed SQL or provisioning step that names the tenant), never automatic. Do not auto-link by email until Salla's email verification is known.
+4. **Add to the same security review (not part of P2):** the `.maybeSingle()` error path that falls through to the fallback, the missing replay protection, the tenant id in the log line, and the cross-tenant uninstall delete.
+5. **Order:** P2 needs its own review (integration, tenant isolation) and a separate deploy go. Forbidden until new explicit approval: any P2 code, any deploy, any production write.
+

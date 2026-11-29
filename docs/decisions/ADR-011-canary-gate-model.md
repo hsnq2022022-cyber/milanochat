@@ -1,6 +1,6 @@
 # ADR-011: Canary and feature gate model
 
-**Status:** PROPOSED — NOT APPROVED. This ADR stays PROPOSED until the operator explicitly approves it. Nothing in it has been applied: no code, flag, secret or deploy changed. Every removal below waits for an operator answer (see "Open questions").
+**Status:** ACCEPTED (scoped), 2026-11-29, by explicit operator instruction. Accepted: the five-layer model and rules 1-7, and the decisions Q1, Q2, Q3 and Q6 below. **Not accepted yet:** Q4 (pending operator answer) and Q5 (pending the operator's decision on the Task D recommendation). Nothing on the Q4 or Q5 paths (P2, the `FLOW_SHADOW_MODE` / `FLOW_RUNTIME_MODE` / `VITE_ENABLE_FLOW_CANARY_CONTROLS` part of P6) may be coded or deployed until those are answered. Accepting a decision is not a deploy approval: every Edge deploy needs its own go.
 
 ## Context
 Flow rollout is controlled by many independent gates in four places: an Edge secret allowlist (`FLOW_DURABLE_CANARY_ACCOUNT_ID`), database tables (global switch, tenant switches, the canary registry, activations), per-feature Edge flags (`FLOW_RICH_BUTTONS_ENABLED`, `FLOW_MEDIA_SEND_ENABLED`, …) and a few build-time browser flags. ADR-010 now manages the tenant switch and the registry through an audited path, but the allowlist secret stays manual by design.
@@ -61,12 +61,24 @@ The 14 allowlist reads are split. Nothing in C2 may be coded before ADR-012 is P
 **Interim risk (until C2).** A gate that reads the registry could disagree with one that reads the secret, which is the "shows live while the AI answers" failure that `registryGate.ts` closed. This is why C1 is a seam only: no gate changes source until C2 moves them together.
 
 ## Consequences
-- Nothing changes until approved; the audit and this ADR are documentation.
+- P1 (PR #241), P3 (PR #242) and the C1 seam (PR #243) are merged to the repository only; no Edge Function was deployed. Everything else still waits for its own approval (see Decisions).
 - Approving P1 touches 7 production Edge sources (a pure refactor) and 3 tests; each Edge Function would need a normal reviewed deploy.
 - Approving P3 changes who can activate a flow: every database test-mode tenant could activate the basic (text and condition) flow set.
 - Approving P5 changes the single most security-relevant allowlist; it needs the same care as the registry itself.
 
-## Open questions for the operator
+## Decisions (2026-11-29)
+| Q | Decision | State | Where |
+|---|---|---|---|
+| Q1 | The activation gate accepts database test-mode tenants for the BASIC set only (Instagram text and condition). Durable, advanced, comment, Facebook and WhatsApp still need production approval. | **Done and merged** (P3; PR #242). The three places agree: `activationGates.ts`, `canActivate` (accounts), `capabilities`. `FLOW_PUBLICATION_CANARY_*` is not yet retired. | `testModeActivationAuthorized` in `src/flow/serverPublicationValidation.ts` |
+| Q2 | **Option B**: the allowlist moves to the database registry (`automation_flow_canary_accounts`); the 200-id ceiling is retired when it lands. | **Decided; partially done.** C1 (one read seam) is merged (PR #243). C2 (the actual source switch) is deferred and needs ADR-012 PROPOSED before any code. See "Task C split". | `durableAccountAllowedFromEnv`; ADR-012 (not yet written) |
+| Q3 | `FLOW_DURABLE_ACTIVATION_READY` is **kept** as a permanent global activation freeze (kill switch, rule 5: no retire condition). | Decided. P6 does NOT retire it. Nothing to code. | Layer 0 |
+| Q6 | The worker-release pin moves from inline text to one helper. | **Done and merged** (P1; PR #241): `workersReleased` in `_shared/workerRelease.ts`, 3 pin tests updated, no behavior change. | `_shared/workerRelease.ts` |
+| Q4 | Pending the operator: are `FLOW_SHADOW_MODE`, `FLOW_RUNTIME_MODE=message_only` and `VITE_ENABLE_FLOW_CANARY_CONTROLS` unset or in use? (Tooling cannot read them.) | **PENDING.** The remainder of P6 waits for this. | |
+| Q5 | Pending the operator. Task D (read-only) is done: see `docs/audits/canary-gates-inventory.md` section 8. Recommendation: approve P2 through a separate security review and deploy go, after confirming the one existing Salla account (on the developer's own tenant) is intended. | **PENDING.** No P2 code, no deploy, no production write without new explicit approval. | |
+
+Status of the proposed changes: P1 done; P3 done; P5 = C1 done, C2 deferred (ADR-012); P1b and P4 not started (they follow P1 and need their own task); P2 waits for Q5; P6 is narrowed to the Q4 flags (`FLOW_DURABLE_ACTIVATION_READY` stays).
+
+## Questions (answered above except Q4 and Q5)
 1. **Q1.** Should the activation gate accept database test-mode tenants, so ADR-010's test mode can activate a flow (P3)?
 2. **Q2.** Option A (keep the secret) or option B (database allowlist, P5)?
 3. **Q3.** Is a global activation freeze (`FLOW_DURABLE_ACTIVATION_READY`) still wanted?
