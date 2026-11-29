@@ -12,6 +12,7 @@ on:
       - "tests/**"
       - "package.json"
       - "package-lock.json"
+      - "tsconfig*.json"
       - ".github/workflows/prelaunch-full-integration-ci.yml"
   workflow_dispatch:
 permissions:
@@ -604,3 +605,19 @@ jobs:
             for f in "${failed[@]}"; do echo " - $f"; cat "$(dirname "$log")"/*."$(basename "$f")".sum 2>/dev/null; done
           fi
           exit $fail
+
+  # Same typecheck the Pages deploy runs before publishing (deploy.yml). PR #236 passed every PR check
+  # but broke this step after merge (import.meta.env is untyped under tsconfig.flows.json).
+  deploy-typecheck:
+    name: typecheck (deploy config)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: tsc --noEmit -p tsconfig.flows.json (identical to deploy.yml)
+        run: npx tsc --noEmit -p tsconfig.flows.json
