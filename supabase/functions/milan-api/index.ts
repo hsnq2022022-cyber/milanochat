@@ -44,7 +44,7 @@ import { flowShadowMayObserve } from "./flowShadowGate.ts";
 import { persistInboundOnce } from "./persistInboundOnce.ts";
 import { processExclusiveEvent } from "./exclusiveMessageClaim.ts";
 import { routeInbound } from "./messageRouting.ts";
-import {durableAccountAllowed} from "../_shared/durableAccounts.ts";
+import {durableAccountAllowedFromEnv} from "../_shared/durableAccounts.ts";
 import {markNeedsReauth,classifyMetaTokenError} from "../_shared/channelReauth.ts";
 import { invalidSignatureDiagnostics } from "./webhookDiagnostics.ts";
 import { createStageTimer, NOOP_STAGE_TIMER, type StageTimer } from "./webhookTimings.ts";
@@ -2931,7 +2931,7 @@ const milanApiHandler = (async (req: Request) => {
             const durableReplies =
               multichannelEnabled() &&
               typeof account.id === "string" &&
-              durableAccountAllowed(env("FLOW_DURABLE_CANARY_ACCOUNT_ID"), String(account.id))
+              durableAccountAllowedFromEnv(env, String(account.id))
                 ? new Map(
                     normalizeMetaMessages({
                       object: "whatsapp_business_account",
@@ -3325,7 +3325,7 @@ const milanApiHandler = (async (req: Request) => {
 
             // Postbacks (flag ON only) reach the durable canary account only.
             if ("postback" in msg &&
-                !durableAccountAllowed(env("FLOW_DURABLE_CANARY_ACCOUNT_ID"), String(account.id))) {
+                !durableAccountAllowedFromEnv(env, String(account.id))) {
               continue;
             }
 

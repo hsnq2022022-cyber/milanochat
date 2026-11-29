@@ -50,3 +50,16 @@ export function durableAccountAllowed(raw:unknown,accountId:unknown):boolean{
  const list=parseDurableAccountAllowlist(raw);
  return list!==null&&list.has(accountId);
 }
+
+/** The one place that names the allowlist secret (ADR-011 rule 1; C1 seam). */
+export const DURABLE_ACCOUNT_ALLOWLIST_ENV="FLOW_DURABLE_CANARY_ACCOUNT_ID";
+
+/**
+ * Allowed / not allowed for one account, reading the secret through the caller's env reader. Same
+ * semantics as durableAccountAllowed(<secret>,accountId): fail closed on a missing or malformed list;
+ * a throwing reader propagates exactly as before. Call sites no longer spell the secret name, so the
+ * allowlist source can change in one place later (ADR-011 C2 / option B).
+ */
+export function durableAccountAllowedFromEnv(get:(key:string)=>string|undefined,accountId:unknown):boolean{
+ return durableAccountAllowed(get(DURABLE_ACCOUNT_ALLOWLIST_ENV),accountId);
+}

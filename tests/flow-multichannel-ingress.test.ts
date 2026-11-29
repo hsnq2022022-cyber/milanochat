@@ -232,7 +232,7 @@ test("index.ts wiring: every multichannel path is behind multichannelEnabled(); 
  assert.match(src,/const durable = await attemptDurableInstagram\(sb, \{/);
  const wa=src.slice(src.indexOf('case "whatsapp_webhook": {'),src.indexOf('case "instagram_webhook": {'));
  // Interactive replies only for the canary account and only with the flag; after the signature.
- assert.match(wa,/const durableReplies =\n\s+multichannelEnabled\(\) &&\n\s+typeof account\.id === "string" &&\n\s+durableAccountAllowed\(env\("FLOW_DURABLE_CANARY_ACCOUNT_ID"\), String\(account\.id\)\)/);
+ assert.match(wa,/const durableReplies =\n\s+multichannelEnabled\(\) &&\n\s+typeof account\.id === "string" &&\n\s+durableAccountAllowedFromEnv\(env, String\(account\.id\)\)/);
  assert.ok(wa.indexOf("verifyMetaWebhookSignature(")<wa.indexOf("normalizeMetaMessages("));
  assert.match(wa,/\.filter\(\(m\) => m\.choiceId !== null && m\.providerMessageId !== null\)/);
  assert.match(wa,/if \(!text && !durableReply\) \{/);
@@ -240,7 +240,7 @@ test("index.ts wiring: every multichannel path is behind multichannelEnabled(); 
  const ig=src.slice(src.indexOf('case "instagram_webhook": {'),src.indexOf("default:",src.indexOf('case "instagram_webhook": {')));
  assert.match(ig,/const pagePostbacks =\n\s+body\.object === "page" && multichannelEnabled\(\)/);
  assert.ok(ig.indexOf("verifyMetaSignature(")<ig.indexOf("normalizeMetaMessages("));
- assert.match(ig,/if \("postback" in msg &&\n\s+!durableAccountAllowed\(env\("FLOW_DURABLE_CANARY_ACCOUNT_ID"\), String\(account\.id\)\)\) \{\n\s+continue;/);
+ assert.match(ig,/if \("postback" in msg &&\n\s+!durableAccountAllowedFromEnv\(env, String\(account\.id\)\)\) \{\n\s+continue;/);
  assert.match(ig,/for \(const msg of \[\.\.\.msgs, \.\.\.pagePostbacks\]\) \{/);
 });
 test("capabilities: WhatsApp accepts text, <=3 reply buttons, ONE cta_url",()=>{
