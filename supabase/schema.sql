@@ -1,3 +1,7 @@
+-- WARNING: Historical file. NOT replayed against production.
+-- DO NOT RUN against a live database. Legacy policies removed
+-- after F-5b audit (docs/audits/F-5b-privilege-exposure.md).
+-- Legacy policy names removed: tenants_owner_all, tenants_claim_link, payments_owner
 -- ═══════════════════════════════════════════════════════════════════════════
 -- Milano — Supabase schema (pgvector + RLS)
 -- نفّذ هذا الملف كاملاً في Supabase SQL Editor
@@ -201,12 +205,6 @@ alter table public.unresolved_questions  enable row level security;
 alter table public.payments              enable row level security;
 alter table public.reply_ledger          enable row level security;
 
-create policy tenants_owner_all on public.tenants
-  for all using (user_id = auth.uid()) with check (user_id = auth.uid());
-
-create policy tenants_claim_link on public.tenants
-  for update using (claim_token is not null);
-
 create policy sources_owner on public.knowledge_sources
   for all using (exists (select 1 from public.tenants t where t.id = tenant_id and t.user_id = auth.uid()));
 
@@ -220,9 +218,6 @@ create policy messages_owner on public.messages
   for all using (exists (select 1 from public.tenants t where t.id = tenant_id and t.user_id = auth.uid()));
 
 create policy unresolved_owner on public.unresolved_questions
-  for all using (exists (select 1 from public.tenants t where t.id = tenant_id and t.user_id = auth.uid()));
-
-create policy payments_owner on public.payments
   for all using (exists (select 1 from public.tenants t where t.id = tenant_id and t.user_id = auth.uid()));
 
 create policy ledger_owner on public.reply_ledger
