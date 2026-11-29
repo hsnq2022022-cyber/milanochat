@@ -1,0 +1,93 @@
+PASS    OBS: O1 5 x 401 -> 1 open critical worker_http_failure alert
+        evidence: [["worker_http_failure","critical","open"]] {"fired":true,"failed":5,"responses":5,"auth_rejected":5,"gate_closed_423":0}
+PASS    OBS: O1 alert carries status counts and the worker's own answer
+        evidence: {"401":5} {"message":"unauthorized"}
+PASS    OBS: O2 100 x 401 then 50 x 502, 4 checks -> exactly 1 alert row
+        evidence: rows=1
+PASS    OBS: O2 the single row accumulates evidence (checks_seen=4, failed=150) instead of new rows
+        evidence: checks_seen=4 failed=150
+PASS    OBS: O3 4 x 502 + 200 x 200 + 500 x 423 -> no alert (below threshold; 423 = documented closed gate)
+        evidence: alerts=0
+PASS    OBS: O3 adding 1 x 403 makes 5 failures (only 1 auth-class) -> warning alert (failure threshold 5, not critical)
+        evidence: [["warning",5]]
+PASS    OBS: O4 2 x 401 -> no alert yet
+PASS    OBS: O4 3 x 401 -> critical alert (auth threshold 3)
+        evidence: ["critical"]
+PASS    OBS: O4 5 timed-out requests -> alert with status_counts.timeout=5
+        evidence: {"timeout":5}
+PASS    OBS: O5 opened
+PASS    OBS: O5 12 min after the last failure the alert is still open (hysteresis 15 min)
+        evidence: open
+PASS    OBS: O5 30 min later with no failures -> resolved automatically
+        evidence: resolved/auto
+PASS    OBS: O5 a new failure burst after resolution opens a NEW alert row (history kept)
+        evidence: rows=2
+PASS    OBS: O6 run 30 min overdue -> 1 warning alert
+        evidence: [["stuck_sleeping_run","warning"]]
+PASS    OBS: O6 alert carries run id, count and age
+        evidence: {"predicate":"sleeping AND wake_at overdue AND global+tenant switch on AND no live lease AND not paused AND not registry-blocked (same as flow_lease_due_runs)","stuck_runs":1,"thresholds":{"warn_secon
+PASS    OBS: O6 raw tenant id is not stored in the alert (only a short hash)
+        evidence: no tenant uuid in details
+PASS    OBS: O6 same row escalates to critical at 90 min (no second row)
+        evidence: [["critical",2]]
+PASS    OBS: O7 5 min overdue (< 10 min warn) -> no alert
+PASS    OBS: O7 live lease (worker is serving it) -> no alert
+PASS    OBS: O7 global kill switch OFF (intentional) -> no alert
+PASS    OBS: O7 tenant switch OFF (intentional) -> no alert
+PASS    OBS: O7 tenant inactive (paused channel) -> no alert (flow_end_stale_paused_runs owns it)
+PASS    OBS: O7 control: everything eligible again -> alert fires
+        evidence: alerts=1
+PASS    OBS: O8 alert open while the run is stuck
+PASS    OBS: O8 the real worker RPC flow_lease_due_runs leases the run (the worker 'wakes' it)
+        evidence: [{"run_id":"904fe3ed-153f-4d34-acca-11ebdf528d51"}]
+PASS    OBS: O8 next check marks the alert resolved (auto)
+        evidence: resolved/auto
+PASS    OBS: O8 further checks create no new alert
+        evidence: rows=1
+PASS    OBS: O8 a LATER, different stuck run opens a new alert row
+        evidence: ["resolved","open"]
+PASS    OBS: O9 both detectors fire once each after two checks
+        evidence: ["worker_http_failure","stuck_sleeping_run"]
+PASS    OBS: O9 first check opens 2, second opens 0 and updates 2
+        evidence: [2,0,2]
+PASS    OBS: O10 acknowledge returns true
+PASS    OBS: O10 acknowledged alert stays one row and keeps deduplicating while the failure persists
+        evidence: [["acknowledged",2]]
+PASS    OBS: ADR-009: resolved alerts older than 90 days pruned (1), newer kept
+        evidence: pruned=1
+PASS    OBS: ADR-009: open/acknowledged alerts are never pruned
+PASS    OBS: O10 operator view: counts and last_check age present (heartbeat)
+        evidence: {"open_alerts":0,"last_check_at":"2026-11-29T10:17:49.95871+00:00","open_critical":0,"last_check_age_s":0,"acknowledged_alerts":1,"http_source_present":true}
+PASS    OBS: O11 P0-1 alert appears at the check 2.5 min after the first 401 (3 rejections seen)
+        evidence: first alert at minute 2
+PASS    OBS: O11 P0-2 alert appears 10.5 min after the run's wake_at (wake_at = t0+1 min, warn threshold 10 min)
+        evidence: first alert at minute 11
+PASS    OBS: O11 stuck run is critical by minute 65 (60 min threshold)
+PASS    OBS: O11 90 minutes of continuous failure -> exactly 2 alert rows (not 90)
+        evidence: rows=2
+PASS    OBS: O12 RLS enabled and 0 policies on system_alerts and system_alert_state
+        evidence: [{"pol":0,"rls":true,"relname":"system_alert_state"},{"pol":0,"rls":true,"relname":"system_alerts"}]
+PASS    OBS: O12 anon/authenticated: every SELECT/INSERT/UPDATE/DELETE on the alert tables and view -> 42501
+        evidence: all 42501
+PASS    OBS: O12 service_role has SELECT only on system_alerts (no default-ACL over-privilege, ADR-007)
+        evidence: {"SELECT":true,"INSERT":false,"UPDATE":false,"DELETE":false,"TRUNCATE":false}
+PASS    OBS: O12 the 3 functions: EXECUTE for service_role only (anon/authenticated/PUBLIC none)
+        evidence: ok
+PASS    OBS: O12 authenticated calling the detector -> 42501
+        evidence: ERROR:  42501: permission denied for function flow_observability_check
+PASS    OBS: O12 SECURITY DEFINER functions pin search_path=''
+        evidence: [{"cfg":"search_path=\"\"","proname":"flow_observability_check","prosecdef":true},{"cfg":"search_path=\"\"","proname":"system_alert_ack","prosecdef":true},{"cfg":"search_path=\"\"","proname":"system_alerts_prune","prosecdef":true}]
+PASS    OBS: O12 catalog sweep (client grants on tables / EXECUTE on functions) is clean for the new objects
+        evidence: tables=0 functions=0
+PASS    OBS: O12 invalid parameters rejected (22023)
+        evidence: ERROR:  22023: flow_observability_check: invalid parameters
+PASS    OBS: O13 without net._http_response: no crash, P0-2 alert still raised, http_source_present=false
+        evidence: {"http":{"fired":false,"failed":0,"responses":0,"auth_rejected":0,"gate_closed_423":0},"stuck":{"runs":1,"oldest_overdue_seconds":1800},"pruned":0,"checked_at":
+PASS    OBS: O13 operator view exposes http_source_present=false
+PASS    OBS: O14 tests/isolation/ci_catalog.mjs still passes (exit 0)
+        evidence: == ci_catalog no client privileges on automation_*/flow_* tables: PASS (1 pass, 0 fail, 0 findings, 0 skip)
+PASS    OBS: O14 tests/isolation/ci_public_execute.mjs still passes (exit 0)
+        evidence: == ci_public_execute no Flow function executable by anon/authenticated/PUBLIC: PASS (2 pass, 0 fail, 0 findings, 0 skip)
+PASS    OBS: O14 tests/isolation/ci_drift.mjs still passes (exit 0)
+        evidence: == ci_drift built schema equals the production manifest (functions + 6 runtime tables): PASS (1 pass, 0 fail, 4 findings, 0 skip)
+== OBS P0-1 + P0-2 worker observability: PASS (52 pass, 0 fail, 0 findings, 0 skip)

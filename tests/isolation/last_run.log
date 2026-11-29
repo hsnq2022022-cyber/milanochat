@@ -1,0 +1,184 @@
+PostgreSQL 16.15 (Ubuntu 16.15-0ubuntu0.24.04.1) (ephemeral, unix socket only)
+PASS    S1: 120 attempts (6 tables x 4 contexts x 5 operations) all denied with 42501
+        evidence: 120/120 -> 42501
+PASS    S1: all 6 tables: RLS enabled, 0 policies (matches production)
+        evidence: [["automation_flow_activations",true,0],["automation_flow_delivery_attempts",true,0],["automation_flow_outbox",true,0],["automation_flow_publications",true,0],["automation_flow_runs",true,0],["automat
+PASS    S1: MUTATION: with a stray GRANT SELECT to anon the same probe is NOT denied (the method can detect a missing REVOKE)
+        evidence: probe allowed (as expected for the mutant)
+== S1 anon/authenticated denied on all 6 Flow tables: PASS (3 pass, 0 fail, 0 findings, 0 skip)
+PASS    S2: function set has exactly 48 functions (production count 2026-11-29)
+        evidence: built=48
+PASS    S2: function names equal the production manifest
+        evidence: missing=[] extra=[]
+PASS    S2: 0 functions executable by anon, authenticated or PUBLIC (catalog check, has_function_privilege + proacl)
+        evidence: 0 violations
+PASS    S2: 92 direct calls as anon/authenticated all denied with 42501 (triggers excluded)
+        evidence: 92/92 -> 42501
+== S2 anon/authenticated denied EXECUTE on all 48 Flow functions: PASS (4 pass, 0 fail, 0 findings, 0 skip)
+PASS    S3: authenticated (JWT sub = owner of A) SELECT B's runs -> 42501
+        evidence: ERROR:  42501: permission denied for table automation_flow_runs
+PASS    S3: anon SELECT runs -> 42501
+        evidence: ERROR:  42501: permission denied for table automation_flow_runs
+PASS    S3: flow_cancel_run(tenant A, run of B) -> false, no row changed
+        evidence: returned=false, data fingerprint unchanged=true
+PASS    S3: B's run still awaiting_input after A's attempt
+        evidence: run_status=awaiting_input
+PASS    S3: flow_conversation_human_takeover(tenant A, conversation of B): read-only probe, changes nothing (true = fail-closed 'treat as taken over' for a non-matching row)
+        evidence: returned=true
+PASS    S3: positive control: flow_cancel_run(tenant B, run of B) -> true
+        evidence: returned=true
+PASS    S3: [documents current behavior] service_role sees runs of BOTH tenants (BYPASSRLS): row-level isolation for this role is the code's job, not the database's
+        evidence: distinct tenants visible to service_role = 2
+== S3 tenant A cannot SELECT/alter tenant B's runs: PASS (7 pass, 0 fail, 0 findings, 0 skip)
+PASS    S4: 22 forged cross-tenant start calls (11 cases x 2 modes): no row returned, no row written
+        evidence: 22/22 no-op
+PASS    S4: tenant A's own run untouched; no extra run created
+        evidence: A active runs=1
+PASS    S4: flow_resume_button_run(tenant A, run of B) -> refused, no change
+        evidence: returned=false
+PASS    S4: flow_begin_durable_run_superseding(tenant A, B's account/conversation) -> NULL, B's run not superseded
+        evidence: returned=null
+PASS    S4: B's run still awaiting_input
+PASS    S4: positive control: tenant B can start its own flow with its own event
+        evidence: [{"run_id":"55472f8c-e9f2-4405-a342-eb55c2f41775","acquired":true}]
+== S4 tenant A cannot execute tenant B's flow: PASS (6 pass, 0 fail, 0 findings, 0 skip)
+PASS    S5: flow_reserve_outbox_delivery(tenant A, outbox of B): refused, no row changed
+        evidence: returned=false
+PASS    S5: flow_finish_outbox_delivery(confirmed)(tenant A, outbox of B): refused, no row changed
+        evidence: returned=false
+PASS    S5: flow_fail_outbox_delivery(tenant A, outbox of B): refused, no row changed
+        evidence: returned=false
+PASS    S5: flow_skip_outbox_effect(tenant A, outbox of B): refused, no row changed
+        evidence: returned=false
+PASS    S5: flow_store_outbox_ai_answer(tenant A, outbox of B): refused, no row changed
+        evidence: returned=false
+PASS    S5: flow_apply_internal_effect(tenant A, outbox of B): refused, no row changed
+        evidence: returned=false
+PASS    S5: flow_claim_outbox_ai(tenant A, outbox of B): no claim granted
+        evidence: rows=[{"attempt":null,"outcome":"not_claimable","claim_token":null,"answer_encrypted":null}]
+PASS    S5: B's outbox row still pending, no delivery attempt created for B
+PASS    S5: positive control: flow_reserve_outbox_delivery(tenant B, outbox of B) -> true
+        evidence: returned=true
+PASS    S5: flow_finish_outbox_delivery(tenant A, B's LEASED effect) -> false, lease intact
+        evidence: returned=false
+== S5 tenant A cannot claim/settle tenant B's outbox: PASS (10 pass, 0 fail, 0 findings, 0 skip)
+PASS    S6: activation: tenant A pointing at B's publication (flow bflow rev 1) -> 23503 (foreign_key_violation)
+        evidence: ERROR:  23503: insert or update on table "automation_flow_activations" violates foreign key constraint "automation_flow_activations_tenant_id_flow_key_revision_ch_fkey"
+PASS    S6: activation: tenant A with B's channel account -> 23503 (foreign_key_violation)
+        evidence: ERROR:  23503: insert or update on table "automation_flow_activations" violates foreign key constraint "automation_flow_activations_tenant_id_channel_account_id_p_fkey"
+PASS    S6: publication: tenant A bound to B's channel account -> 23503 (foreign_key_violation)
+        evidence: ERROR:  23503: insert or update on table "automation_flow_publications" violates foreign key constraint "automation_flow_publications_tenant_id_channel_account_id__fkey"
+PASS    S6: run: tenant A using B's conversation (receipt for the event exists) -> 23503 (foreign_key_violation, constraint ...conversation_id_channel_acc_fkey...)
+        evidence: ERROR:  23503: insert or update on table "automation_flow_runs" violates foreign key constraint "automation_flow_runs_tenant_id_conversation_id_channel_acc_fkey"
+PASS    S6: outbox: tenant A effect attached to B's run -> 23503 (foreign_key_violation)
+        evidence: ERROR:  23503: insert or update on table "automation_flow_outbox" violates foreign key constraint "automation_flow_outbox_tenant_id_run_id_fkey"
+PASS    S6: delivery attempt: tenant A attempt for B's outbox row -> 23503 (foreign_key_violation)
+        evidence: ERROR:  23503: insert or update on table "automation_flow_delivery_attempts" violates foreign key constraint "automation_flow_delivery_attempts_tenant_id_outbox_id_fkey"
+PASS    S6: message claim: tenant A with B's channel account -> 23503 (foreign_key_violation, constraint ...tenant_id_channel_account_id_pla_fkey...)
+        evidence: ERROR:  23503: insert or update on table "automation_message_claims" violates foreign key constraint "automation_message_claims_tenant_id_channel_account_id_pla_fkey"
+PASS    S6: flow_activate_revision(tenant A, B's account, B's flow): refused, no change
+        evidence: returned=false
+PASS    S6: flow_publish_revision(tenant A, B's account): refused, no revision created
+        evidence: returned=null
+FINDING S6: [P2] delivery_attempts.claim_id: tenant A attempt row referencing B's claim id: ACCEPTED by the database (no tenant-composite FK). The RPC layer guards this path; the constraint does not.
+        evidence: INSERT INTO public.automation_flow_delivery_attempts(tenant_id,outbox_id,claim_id,outgoing_message_id) VALUES('aaaaaaaa-aaaa-4aaa-8aaa-aaaaa
+FINDING S6: [P2] message_claims: tenant A claim pointing at B's conversation and B's inbound message: ACCEPTED by the database (no tenant-composite FK). The RPC layer guards this path; the constraint does not.
+        evidence: INSERT INTO public.automation_message_claims(tenant_id,channel_account_id,platform,provider_event_id,conversation_id,inbound_message_id,rout
+== S6 cross-tenant activation / linkage rejected (composite FK): PASS (9 pass, 0 fail, 2 findings, 0 skip)
+PASS    S7: tenant A and tenant B can BOTH hold key 'shared-key-2' (not globally unique)
+        evidence: rows=2
+PASS    S7: constraint is UNIQUE (tenant_id, idempotency_key)
+        evidence: UNIQUE (tenant_id, idempotency_key) | UNIQUE (tenant_id, outgoing_message_id)
+PASS    S7: replayed effect for the same tenant -> 23505 (no duplicate effect)
+        evidence: ERROR:  23505: duplicate key value violates unique constraint "automation_flow_outbox_tenant_id_idempotency_key_key"
+== S7 outbox idempotency_key is tenant-scoped: PASS (3 pass, 0 fail, 0 findings, 0 skip)
+PASS    N1: anon cannot execute public.flow_begin_delivery -> 42501
+        evidence: ERROR:  42501: permission denied for function flow_begin_delivery
+PASS    N1: anon cannot execute public.flow_finish_delivery -> 42501
+        evidence: ERROR:  42501: permission denied for function flow_finish_delivery
+PASS    N1: authenticated cannot execute public.flow_begin_delivery -> 42501
+        evidence: ERROR:  42501: permission denied for function flow_begin_delivery
+PASS    N1: authenticated cannot execute public.flow_finish_delivery -> 42501
+        evidence: ERROR:  42501: permission denied for function flow_finish_delivery
+PASS    N1: [documents current behavior] neither function has a tenant argument (claim id is the only key)
+        evidence: flow_begin_delivery(p_claim_id uuid, p_request_fingerprint text)
+PASS    N1: [documents current behavior] flow_begin_delivery(B's claim id) -> true: the call is accepted for ANY existing claim id
+        evidence: returned=true
+PASS    N1: the attempt row is written under the CLAIM's tenant (B) and the claim's outgoing_message_id: no cross-tenant row mixing
+        evidence: [{"status":"attempting","tenant_id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","outgoing_message_id":"4a22fdad-691a-49fb-acc0-c12ab451bfeb"}]
+PASS    N1: [documents current behavior] A state change for tenant B happened without any tenant check (as designed: claim id = bearer token)
+        evidence: data fingerprint changed
+PASS    N1: second begin for the same claim -> false (no duplicate attempt)
+PASS    N1: invalid fingerprint or unknown claim id -> false, nothing written
+PASS    N1: [documents current behavior] flow_finish_delivery(B's claim id) -> true: any caller holding the claim id can settle it
+        evidence: returned=true
+PASS    N1: state machine: attempting -> confirmed once; a second finish is a no-op
+        evidence: {"status":"confirmed","provider_message_id":"mid.b1.out"}
+PASS    N1: confirmed attempt cannot be moved to uncertain (finish -> false)
+PASS    N1: no attempt row exists for tenant A: operations on B's claim never touch A
+FINDING N1: [P2] ADR-006: claim_id is a bearer token. A caller of the service-role RPCs that knows (or is handed) another tenant's claim id can begin/finish that tenant's delivery attempt; the database cannot reject it because the RPCs take no tenant. Mitigation is outside the DB (Edge Function must only pass claim ids it just created for the verified tenant).
+        evidence: begin=true, finish=true for the foreign claim id
+== N1 begin/finish delivery with another tenant's claim id (documents current behaviour, ADR-006): PASS (14 pass, 0 fail, 1 findings, 0 skip)
+PASS    N3: migration 20261028220000 intends service_role = SELECT,INSERT only, and revokes only PUBLIC/anon/authenticated
+        evidence: supabase/migrations/20261028220000_webhook_exclusive_claim.sql:35-36
+PASS    N3: [documents current behavior] service_role holds SELECT,INSERT,UPDATE,DELETE,TRUNCATE (+REFERENCES,TRIGGER) because Supabase default privileges are not revoked from service_role
+        evidence: {"SELECT":true,"INSERT":true,"UPDATE":true,"DELETE":true,"TRUNCATE":true,"REFERENCES":true,"TRIGGER":true}
+PASS    N3: anon/authenticated hold nothing on the table (the revoke worked for them)
+PASS    N3: [documents current behavior] canary-linked claim: service_role DELETE is stopped by FK automation_flow_canary_claims_claim_fk (23503), not by privilege
+        evidence: ERROR:  23503: update or delete on table "automation_message_claims" violates foreign key constraint "automation_flow_canary_claims_claim_fk" on table "automation_flow_ca
+PASS    N3: [documents current behavior] ordinary claim: service_role DELETE FROM automation_message_claims -> succeeds (no 42501): the over-privilege is real
+        evidence: DELETE 1
+PASS    N3: [documents current behavior] ON DELETE CASCADE also removed the Flow delivery attempt that referenced the claim (delivery evidence lost with the claim)
+        evidence: attempts for the claim after delete = 0
+PASS    N3: [documents current behavior] replay of the SAME provider event after the delete acquires a NEW claim (acquired=true): the duplicate barrier is gone
+        evidence: [{"route":"flow","acquired":true}]
+FINDING N3: [P2] ADR-007: service_role can DELETE/UPDATE/TRUNCATE automation_message_claims; a buggy or compromised service-role code path could erase claims and re-open processing of already-handled events (duplicate delivery), and cascade away delivery evidence. Not reachable by anon/authenticated; accepted, no tightening in this task.
+        evidence: ordinary claim: DELETE succeeded, replay acquired=true; canary-linked claim: blocked by FK 23503
+== N3 service_role DELETE on automation_message_claims succeeds today (documents drift, ADR-007): PASS (7 pass, 0 fail, 1 findings, 0 skip)
+PASS    CATALOG: 0 anon/authenticated/PUBLIC privileges on any automation_*/flow_* table outside the allow-list
+        evidence: 0 violations
+PASS    CATALOG: information_schema.role_table_grants: 0 rows for anon/authenticated/PUBLIC
+        evidence: 0 rows
+PASS    CATALOG: 0 Flow functions executable by anon/authenticated/PUBLIC
+        evidence: 0 violations
+PASS    CATALOG: MUTATION: a new automation_flow_* table without REVOKE is flagged for anon and authenticated (default privileges are open)
+        evidence: anon:DELETE,anon:INSERT,anon:INSERT(column),anon:REFERENCES
+PASS    CATALOG: MUTATION: a new flow_* function without REVOKE is flagged as executable by anon and authenticated
+        evidence: [{"sig":"flow_probe()","anon":true,"proname":"flow_probe","public_exec":true,"authenticated":true}]
+== CATALOG client grants sweep over automation_*/flow_* tables and Flow functions: PASS (5 pass, 0 fail, 0 findings, 0 skip)
+PASS    ci_catalog: no anon/authenticated/PUBLIC privileges on automation_*/flow_* tables outside the allow-list
+        evidence: 0 violations
+== ci_catalog no client privileges on automation_*/flow_* tables: PASS (1 pass, 0 fail, 0 findings, 0 skip)
+PASS    ci_public_execute: the sweep sees Flow functions (guards against a vacuous pass)
+        evidence: functions inspected=48
+PASS    ci_public_execute: no Flow function executable by anon/authenticated/PUBLIC
+        evidence: 0 violations in 48 functions
+== ci_public_execute no Flow function executable by anon/authenticated/PUBLIC: PASS (2 pass, 0 fail, 0 findings, 0 skip)
+        compared 48 functions and 6 tables; drift items: 4 (accepted 4, open 0)
+FINDING ci_drift: [accepted-drift] function flow_ai_generation_commit: body differs only in whitespace/line endings (built b456f1a892a4e2ef0d37949a287e818a vs production bdb52d3829e63bbe237689926e7e20b6)
+        evidence: allowlist: Production body has CRLF line endings; repo migration 20261029310000 uses LF. Same text otherwise.
+FINDING ci_drift: [accepted-drift] function flow_ai_generation_release: body differs only in SQL comments (production body has none; built 7791ea471f9f2d6e4d29187afac6df7b vs production a2d2c047499798f8b2a0c24fcddf51f1)
+        evidence: allowlist: Repo migration 20261029310000 has comments inside the function body; the production body has none. Executable text identical.
+FINDING ci_drift: [accepted-drift] function flow_ai_generation_reserve: body differs only in SQL comments (production body has none; built 88cdf2f914f61ac4012fadaac8c72d41 vs production 0da8f8d86cbca4f68156e543f05a7028)
+        evidence: allowlist: Repo migration 20261029310000 has comments inside the function body; the production body has none. Executable text identical.
+FINDING ci_drift: [accepted-drift] table automation_flow_runs: indexes differ from production
+        evidence: allowlist: Production also has the partial unique index flow_one_awaiting_input_per_conversation, created when supabase/proposals/flow_durable_button_ingress.review.sql was applied live. Migration 20261029125000 deliberately omits it (header lines 16-20). Production-only index; repo chain lacks it.
+PASS    ci_drift: no unaccepted drift between the built schema and production (48 functions, 6 tables)
+        evidence: open=0
+== ci_drift built schema equals the production manifest (functions + 6 runtime tables): PASS (1 pass, 0 fail, 4 findings, 0 skip)
+
+| Scenario | Status | pass | fail | findings | skip |
+|---|---|---|---|---|---|
+| S1 | PASS | 3 | 0 | 0 | 0 |
+| S2 | PASS | 4 | 0 | 0 | 0 |
+| S3 | PASS | 7 | 0 | 0 | 0 |
+| S4 | PASS | 6 | 0 | 0 | 0 |
+| S5 | PASS | 10 | 0 | 0 | 0 |
+| S6 | PASS | 9 | 0 | 2 | 0 |
+| S7 | PASS | 3 | 0 | 0 | 0 |
+| N1 | PASS | 14 | 0 | 1 | 0 |
+| N3 | PASS | 7 | 0 | 1 | 0 |
+| CATALOG | PASS | 5 | 0 | 0 | 0 |
+| ci_catalog | PASS | 1 | 0 | 0 | 0 |
+| ci_public_execute | PASS | 2 | 0 | 0 | 0 |
+| ci_drift | PASS | 1 | 0 | 4 | 0 |

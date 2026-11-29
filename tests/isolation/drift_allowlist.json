@@ -1,0 +1,6 @@
+{
+ "tbl:automation_flow_runs:indexes": "Production also has the partial unique index flow_one_awaiting_input_per_conversation, created when supabase/proposals/flow_durable_button_ingress.review.sql was applied live. Migration 20261029125000 deliberately omits it (header lines 16-20). Production-only index; repo chain lacks it.",
+ "fn:flow_ai_generation_commit:whitespace": "Production body has CRLF line endings; repo migration 20261029310000 uses LF. Same text otherwise.",
+ "fn:flow_ai_generation_release:comments": "Repo migration 20261029310000 has comments inside the function body; the production body has none. Executable text identical.",
+ "fn:flow_ai_generation_reserve:comments": "Repo migration 20261029310000 has comments inside the function body; the production body has none. Executable text identical."
+}

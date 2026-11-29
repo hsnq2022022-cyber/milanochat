@@ -1,0 +1,384 @@
+{
+ "extracted": "2026-11-29",
+ "project": "nmhefwvhoholcjrbbila",
+ "method": "read-only SELECT on pg_catalog via the Supabase connector",
+ "function_count": 48,
+ "functions": {
+  "consume_flow_reply": {
+   "prosrc_md5": "5847d210dc57b3b798207ca68565e444",
+   "secdef": true,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "b553a51c93aa1ea59dfffcf66c049e47"
+  },
+  "flow_activate_revision": {
+   "prosrc_md5": "365673115a22b53c61535152c37c78f8",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "3b11ae1b179956791b1d13a663b03b03"
+  },
+  "flow_ai_generation_commit": {
+   "prosrc_md5": "bdb52d3829e63bbe237689926e7e20b6",
+   "secdef": true,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "9c86fdd22331da10981808266852716c"
+  },
+  "flow_ai_generation_release": {
+   "prosrc_md5": "9d7fbf5ba01bbd3ab67fdc31265fa3f9",
+   "secdef": true,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "a2d2c047499798f8b2a0c24fcddf51f1"
+  },
+  "flow_ai_generation_reserve": {
+   "prosrc_md5": "2a8d0852322cc3d92e6d9361b526f018",
+   "secdef": true,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "0da8f8d86cbca4f68156e543f05a7028"
+  },
+  "flow_apply_internal_effect": {
+   "prosrc_md5": "fa8c86694f1c74dd10b1679b7ac0a237",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "eaa434ee15ff86074367b5d8c8dec3b8"
+  },
+  "flow_begin_comment_run": {
+   "prosrc_md5": "3ad1f7b0f24183c5734486f40712f226",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "ef41a6d291316386a28e2dc8f0650dc3"
+  },
+  "flow_begin_delivery": {
+   "prosrc_md5": "87d1249af2217804bb4dbf6bb50bd13a",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "f0342b70f5e25dd86674741597a39c50"
+  },
+  "flow_begin_durable_run": {
+   "prosrc_md5": "549101d4592e22bc05c20570141f972a",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "1b8bbc385d536e1ff829ad6043a31e65"
+  },
+  "flow_begin_durable_run_superseding": {
+   "prosrc_md5": "526c9b3c04d9632fbf7d187ce9c5c658",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "08d4eccd3e8c2acdccbd1bef59d39c73"
+  },
+  "flow_cancel_run": {
+   "prosrc_md5": "3712952db2add805666822d85f810679",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "79ee2805c6b4334c9c19e564c773d307"
+  },
+  "flow_channel_temporarily_paused": {
+   "prosrc_md5": "9cf2e5d1568032d181bf3a0afbafb627",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "39f190d002ee7e84d07a1a592323e437"
+  },
+  "flow_claim_begin_durable_run": {
+   "prosrc_md5": "8e6012dc287951754d059775d3cb58d8",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "81a36b5162803ced5e86b95aafe8a63f"
+  },
+  "flow_claim_comment_reply": {
+   "prosrc_md5": "dd1eca86c5daab73e142d9e07ab7fc61",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "f9442db8fadc05912543bbd30f8e98a8"
+  },
+  "flow_claim_inbound": {
+   "prosrc_md5": "d67fcf35e9042857c4f488d45cd9f9b9",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "cced049e635e02b5a0be1353704b5020"
+  },
+  "flow_claim_inbound_durable": {
+   "prosrc_md5": "513ba8d3e94680dc0e97e8958501230c",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "c9299f42239a6a4f275ba4be61e04b9d"
+  },
+  "flow_claim_outbox_ai": {
+   "prosrc_md5": "3cead25b871ed54e1a5e2126cb8de2ee",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "1879f1add45002a546f9924216fcb266"
+  },
+  "flow_commit_run_step": {
+   "prosrc_md5": "aa304ad2f783a1c202a06693ac250e0e",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "792f53c13ea7da1ddb15dd28b7251cfc"
+  },
+  "flow_conversation_human_takeover": {
+   "prosrc_md5": "672f8fc3daa1225af8a88f3102f9d29b",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "adbcda27d519d0a57a8ed0aed864cafd"
+  },
+  "flow_deactivate_revision": {
+   "prosrc_md5": "4cf99a57ab6b17e336d53fafdb5f9778",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "c24977b58a9873b3946c25d186fad9d4"
+  },
+  "flow_end_stale_paused_runs": {
+   "prosrc_md5": "537b2febab8b3341d4b98eee87b1ff70",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "3c73a9a945101b64b6fcf7696546bb25"
+  },
+  "flow_expire_waiting_runs": {
+   "prosrc_md5": "4397b9588093462f6833b87ac217edce",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "1931b86c8347b6b6e425ef1f2f28126a"
+  },
+  "flow_fail_outbox_delivery": {
+   "prosrc_md5": "88e8e7a89becc6613664d3c30e503351",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "d2a81dda62fd43b336e3a07dbe6ef13d"
+  },
+  "flow_finish_comment_reply": {
+   "prosrc_md5": "003a370ff52cf7e01692eb0e79022073",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "c93316d0ff81274811d4cdefc8e56ee6"
+  },
+  "flow_finish_delivery": {
+   "prosrc_md5": "f11373ebf6348ffab3d5415e43d74dcf",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "9c3ef202cfbfb05ecc257a504d7f56a4"
+  },
+  "flow_finish_outbox_ai": {
+   "prosrc_md5": "ccf6e43d96205a70c6801a7331760ab5",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "ca09f079efac56a444aa015faf7314bc"
+  },
+  "flow_finish_outbox_delivery": {
+   "prosrc_md5": "be3da784068b4d98acf6bcbd711021fd",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "1c6ec477519f8c91c24fc2ab82d4b9c4"
+  },
+  "flow_guard_one_active_run": {
+   "prosrc_md5": "f99e536cd6a1b1fd79caf98372070976",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "92c8b817372d662bf88dc8bb3e508845"
+  },
+  "flow_inbound_recovery_finish": {
+   "prosrc_md5": "8a2e673d24e1053003a035c4d59956a0",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "cf208534b81d64a7dd0fd7e1768d0142"
+  },
+  "flow_inbound_recovery_lease": {
+   "prosrc_md5": "71ff7ce20d02e7160fcf2e2f4902cb35",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "407b44aceb8afd6c7674d28c1d89cc0b"
+  },
+  "flow_inbound_recovery_live_resolved": {
+   "prosrc_md5": "c5c702a25f8bdc19df3c2c11171ef44a",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "1eb9748741d9a0bf37736f2c4219c840"
+  },
+  "flow_inbound_routing_failed": {
+   "prosrc_md5": "1e4ba0b42fe698b74647b4a7030685a5",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "0fd176d432d9a7008bacf8cd75dcb4d2"
+  },
+  "flow_inbound_routing_resolved": {
+   "prosrc_md5": "a573df5843836d9b12205c5df7d36eee",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "762b7e1a84df93bd0e3331314ffd5e22"
+  },
+  "flow_lease_due_runs": {
+   "prosrc_md5": "548d5ad3bf1a88025ee5457a632b824c",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "71ad64971138c2b5dd24d785df20aec6"
+  },
+  "flow_publication_rate_allow": {
+   "prosrc_md5": "c6b8a1fedb0933f87435af8b11c99a71",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "539eecaaa05b083eda3b402e5b8b2193"
+  },
+  "flow_publish_revision": {
+   "prosrc_md5": "32fad2b386e36e44e635989c9fa07bd5",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "0af572406d18d48d737d89fe4aa6b4db"
+  },
+  "flow_queue_outbox_human_review": {
+   "prosrc_md5": "32a1fe31eb6410c42a2e1471fc161864",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "e773015d6f7d8addf6d836bad63f61c7"
+  },
+  "flow_queue_uncertain_deliveries": {
+   "prosrc_md5": "1ebb56dc8f737342b2fd0013edda2531",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "e9a188b4ef4bd7c7c7851227d5f768f1"
+  },
+  "flow_record_meta_delivery": {
+   "prosrc_md5": "bcb007a685555f8692c09f2169414467",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "d8980b99b1922faf0d8c56486dd0df8a"
+  },
+  "flow_registry_blocks_run": {
+   "prosrc_md5": "0a0712ab152dc8d78f95020f6e3d28a3",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "d4c6ef0577139cedaa217ec41eb42170"
+  },
+  "flow_reserve_outbox_delivery": {
+   "prosrc_md5": "0ca73aa826e2088dffd8879964c6ee47",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "dda2d36ae3146fca8a1306bcb8c59d84"
+  },
+  "flow_resolve_duplicate_active_runs": {
+   "prosrc_md5": "38970f8a97e8552f95083a6fd20f4944",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "1a4a3d1502161849d063cee59ab745ee"
+  },
+  "flow_resume_button_run": {
+   "prosrc_md5": "971af0ec215a68a2281ac8791194edf4",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "0d4917f27cece556b549c5ca0c7046a2"
+  },
+  "flow_skip_blocked_outbox": {
+   "prosrc_md5": "b19044e4c14f6d7b03c03d4b021a81f2",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "38622855fbb486c370913e0796d6975b"
+  },
+  "flow_skip_outbox_effect": {
+   "prosrc_md5": "a6870de5fd80c2dbb8cc419c879c76e6",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "0f2ce29386bbacf71a53c44c0e71809d"
+  },
+  "flow_staff_can": {
+   "prosrc_md5": "02d990366a9e299a14424af08813b278",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "1b95528765ddc1f7667310e6e5d117f6"
+  },
+  "flow_store_outbox_ai_answer": {
+   "prosrc_md5": "b7a9f2ffd707af246aa55c3a7f450ce6",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "4bb615424b923323b511abbc3ca1bfb2"
+  },
+  "reject_automation_flow_revision_mutation": {
+   "prosrc_md5": "634dc03983d8b5803327b4efa97dc60c",
+   "secdef": false,
+   "search_path_pinned": true,
+   "acl": "{postgres=X/postgres,service_role=X/postgres}",
+   "prosrc_ws_md5": "e1c6bb4463e7f40ad0adae67f40efdb4"
+  }
+ },
+ "tables": {
+  "automation_flow_activations": {
+   "columns_md5": "a4fe48fb89caa54427a9dd739abd138c",
+   "constraints_md5": "236b8124e09a4e6882cb1839ff353bb4",
+   "indexes_md5": "ca1721c66872ab63ad114b0b89a6b6fc",
+   "acl": "{postgres=arwdDxtm/postgres,service_role=arwdDxtm/postgres}"
+  },
+  "automation_flow_delivery_attempts": {
+   "columns_md5": "2452fc26b922fdb435f1df237b6e2190",
+   "constraints_md5": "d003ef9bf416f8f7977f6383348d13ae",
+   "indexes_md5": "8db5ffa0780073e4260368938c1abe0c",
+   "acl": "{postgres=arwdDxtm/postgres,service_role=arwdDxtm/postgres}"
+  },
+  "automation_flow_outbox": {
+   "columns_md5": "6963fd79620506ec329aa430fe782f6c",
+   "constraints_md5": "ce5621701dfe07f143fcdacae384d935",
+   "indexes_md5": "c503a851ba60bd8fdcba3908f359984f",
+   "acl": "{postgres=arwdDxtm/postgres,service_role=arwdDxtm/postgres}"
+  },
+  "automation_flow_publications": {
+   "columns_md5": "8645060a2f9fb2f69665ae33e640dd94",
+   "constraints_md5": "3e6e5d6f71e32e0c1b273be801ef5b29",
+   "indexes_md5": "4bbab5513a7ae097beebc3f9a167b010",
+   "acl": "{postgres=arwdDxtm/postgres,service_role=arwdDxtm/postgres}"
+  },
+  "automation_flow_runs": {
+   "columns_md5": "fbfa30ca90e3302455fed3fa822691a4",
+   "constraints_md5": "e2325da767df14349846dc0bcda211c3",
+   "indexes_md5": "52245108d413eddafca23aaedeb888e6",
+   "acl": "{postgres=arwdDxtm/postgres,service_role=arwdDxtm/postgres}"
+  },
+  "automation_message_claims": {
+   "columns_md5": "e8ac976996df76f20b4cddc02e349f07",
+   "constraints_md5": "46a0946c46c27d3ac6779967755ec24a",
+   "indexes_md5": "e2fed817795ec542f01cd9011f72dd30",
+   "acl": "{postgres=arwdDxtm/postgres,service_role=arwdDxtm/postgres}"
+  }
+ },
+ "table_md5_definition": "columns: string_agg(attname:format_type:notnull:default,'|' order by attname) ; constraints: string_agg(conname:pg_get_constraintdef,'|' order by conname) ; indexes: string_agg(pg_get_indexdef,'|' order by indexdef), all md5",
+ "ws_md5_definition": "md5(btrim(regexp_replace(prosrc,'[[:space:]]+',' ','g')))"
+}
