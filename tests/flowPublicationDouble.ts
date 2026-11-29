@@ -68,7 +68,7 @@ export function server(initial:{acts?:Act[];pubs?:Pub[];
  /** Tables whose reads return a database error. */
  failTables?:string[];
  /** Switch rows (default: global on, tenant enabled + production_approved). null = no row. */
- globalSwitch?:{enabled:boolean}|null;tenantSwitch?:{enabled:boolean;production_approved:boolean}|null;
+ globalSwitch?:{enabled:boolean}|null;tenantSwitch?:{enabled:boolean;production_approved:boolean;test_only?:boolean}|null;
  /** Channel account overrides by id (e.g. paused auto reply). */
  accountPatch?:Record<string,Record<string,unknown>>;
  /**

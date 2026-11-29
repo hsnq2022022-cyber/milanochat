@@ -34,7 +34,7 @@ test("facebook comment flows: server-owned flags, stored comment graph, DM gatin
  assert.match(branch,/if\(!gate\.ok\)return respond\(gate\.body,gate\.status\);/);
  const block=readFileSync("supabase/functions/flow-publication/activationGates.ts","utf8");
  assert.doesNotMatch(block,/\.rpc\(|\.insert\(|\.update\(|\.delete\(/);
- assert.match(block,/if\(!canary&&!production&&!commentPlatformAuthorized\)\n\s*return error\("Publication activation is disabled",423\);/);
+ assert.match(block,/if\(!canary&&!production&&!testMode&&!commentPlatformAuthorized\)\n\s*return error\("Publication activation is disabled",423\);/);
  // Comment branch needs the stored document's comment plan; no instagram hardcode.
  const cStart=block.indexOf("const commentGraph=");
  const comment=block.slice(cStart,block.indexOf("if(commentFlow)",cStart));
@@ -44,9 +44,10 @@ test("facebook comment flows: server-owned flags, stored comment graph, DM gatin
  assert.doesNotMatch(comment,/platform==="instagram"/);
  // Any non-comment flow: exactly the previous DM rule before the simple/durable path.
  const after=block.slice(block.indexOf("if(commentFlow)"));
- const dmRule=after.search(/if\(!canary&&!production\)\n\s*return error\("Publication activation is disabled",423\);/);
+ const dmRule=after.search(/if\(!canary&&!production&&!testMode\)\n\s*return error\("Publication activation is disabled",423\);/);
  assert.ok(dmRule>0&&dmRule<after.indexOf("if(!durable){"));
  // Accounts: canActivate keeps the DM rule; comments are a separate hint.
- assert.match(p,/canActivate:accountReady&&\n\s*productionActivationAuthorized\(a\.platform,globalSwitch\.data\?\.enabled,\n\s*tenantSwitch\.data\?\.enabled,tenantSwitch\.data\?\.production_approved\),/);
+ // ADR-011 Q1: the DM rule is production OR database test mode (basic set only).
+ assert.match(p,/canActivate:accountReady&&\n\s*\(productionActivationAuthorized\(a\.platform,globalSwitch\.data\?\.enabled,\n\s*tenantSwitch\.data\?\.enabled,tenantSwitch\.data\?\.production_approved\)\|\|\n\s*testModeActivationAuthorized\(a\.platform,/);
  assert.match(p,/canActivateComments:accountReady&&/);
 });

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {makeNode,edgeFor,importFlow} from "./model.ts";
 import type {FlowDocument} from "./model.ts";
 import {
- providerPlatform,preparePublishedDocument,publicationCanActivate,testCanaryArmed,productionActivationAuthorized,
+ providerPlatform,preparePublishedDocument,publicationCanActivate,testCanaryArmed,productionActivationAuthorized,testModeActivationAuthorized,
  commentTriggerProviderPlatform
 } from "./serverPublicationValidation.ts";
 import type {FlowCapability} from "./publicationGate.ts";
@@ -74,6 +74,20 @@ test("production activation requires operator-approved and enabled tenant plus g
  }
  assert.equal(productionActivationAuthorized("facebook",true,true,true),false);
  assert.equal(productionActivationAuthorized("whatsapp",true,true,true),false);
+});
+
+test("test-mode activation (ADR-011 Q1): global ON + tenant enabled + test_only + NOT production, Instagram only",()=>{
+ assert.equal(testModeActivationAuthorized("instagram",true,true,true,false),true);
+ assert.equal(testModeActivationAuthorized("instagram",true,true,true,undefined),true);
+ for(const f of [
+  [false,true,true,false],[true,false,true,false],[true,true,false,false],
+  [null,true,true,false],[true,"true",true,false],[true,true,"true",false],[undefined,true,true,false],
+  [true,true,true,true]
+ ] as const){
+  assert.equal(testModeActivationAuthorized("instagram",...f),false,JSON.stringify(f));
+ }
+ assert.equal(testModeActivationAuthorized("facebook",true,true,true,false),false);
+ assert.equal(testModeActivationAuthorized("whatsapp",true,true,true,false),false);
 });
 
 const COMMENT_ON={commentTrigger:true,commentAutomationEnabled:true,multichannelEnabled:true};
