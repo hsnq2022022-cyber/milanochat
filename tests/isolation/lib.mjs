@@ -282,17 +282,17 @@ export function tableViolations(st,db){
   FROM pg_class c CROSS JOIN (VALUES('anon'),('authenticated')) r(role)
   CROSS JOIN (VALUES('SELECT'),('INSERT'),('UPDATE'),('DELETE'),('TRUNCATE'),('REFERENCES'),('TRIGGER')) p(priv)
   WHERE c.relnamespace='public'::regnamespace AND c.relkind IN('r','p','v','m')
-   AND (c.relname LIKE 'automation\\_%' OR c.relname LIKE 'flow\\_%')
+   AND (c.relname LIKE 'automation\\_%' OR c.relname LIKE 'flow\\_%' OR c.relname LIKE 'system\\_alert%')
    AND c.relname<>ALL(ARRAY[${CLIENT_ALLOWLIST.map(L).join(",")}])
    AND has_table_privilege(r.role,c.oid,p.priv)
   UNION ALL SELECT c.relname,'PUBLIC','ACL' FROM pg_class c
   WHERE c.relnamespace='public'::regnamespace AND c.relkind IN('r','p','v','m')
-   AND (c.relname LIKE 'automation\\_%' OR c.relname LIKE 'flow\\_%')
+   AND (c.relname LIKE 'automation\\_%' OR c.relname LIKE 'flow\\_%' OR c.relname LIKE 'system\\_alert%')
    AND c.relname<>ALL(ARRAY[${CLIENT_ALLOWLIST.map(L).join(",")}])
    AND EXISTS(SELECT 1 FROM aclexplode(c.relacl) a WHERE a.grantee=0)
   UNION ALL SELECT table_name,grantee,privilege_type||'(column)' FROM information_schema.column_privileges
   WHERE table_schema='public' AND grantee IN('anon','authenticated','PUBLIC')
-   AND (table_name LIKE 'automation\\_%' OR table_name LIKE 'flow\\_%')
+   AND (table_name LIKE 'automation\\_%' OR table_name LIKE 'flow\\_%' OR table_name LIKE 'system\\_alert%')
    AND table_name<>ALL(ARRAY[${CLIENT_ALLOWLIST.map(L).join(",")}])
   ORDER BY 1,2,3`);
 }

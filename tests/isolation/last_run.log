@@ -40,7 +40,7 @@ PASS    S4: flow_begin_durable_run_superseding(tenant A, B's account/conversatio
         evidence: returned=null
 PASS    S4: B's run still awaiting_input
 PASS    S4: positive control: tenant B can start its own flow with its own event
-        evidence: [{"run_id":"866a9aab-4d42-4cf8-b9a2-84ed9c9f7847","acquired":true}]
+        evidence: [{"run_id":"55472f8c-e9f2-4405-a342-eb55c2f41775","acquired":true}]
 == S4 tenant A cannot execute tenant B's flow: PASS (6 pass, 0 fail, 0 findings, 0 skip)
 PASS    S5: flow_reserve_outbox_delivery(tenant A, outbox of B): refused, no row changed
         evidence: returned=false
@@ -105,7 +105,7 @@ PASS    N1: [documents current behavior] neither function has a tenant argument 
 PASS    N1: [documents current behavior] flow_begin_delivery(B's claim id) -> true: the call is accepted for ANY existing claim id
         evidence: returned=true
 PASS    N1: the attempt row is written under the CLAIM's tenant (B) and the claim's outgoing_message_id: no cross-tenant row mixing
-        evidence: [{"status":"attempting","tenant_id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","outgoing_message_id":"9f5c907c-6b8b-46c9-8261-38d643f23acb"}]
+        evidence: [{"status":"attempting","tenant_id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb","outgoing_message_id":"4a22fdad-691a-49fb-acc0-c12ab451bfeb"}]
 PASS    N1: [documents current behavior] A state change for tenant B happened without any tenant check (as designed: claim id = bearer token)
         evidence: data fingerprint changed
 PASS    N1: second begin for the same claim -> false (no duplicate attempt)
