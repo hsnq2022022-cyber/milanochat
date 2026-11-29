@@ -1,6 +1,6 @@
 # Context handoff
 
-Last updated: 2026-11-29
+Last updated: 2026-11-29 (Inbound Recovery live)
 
 ## Completed
 - F-1: Flow System completion and global-readiness audit — `docs/audits/F-1-flow-completion.md`
@@ -29,7 +29,8 @@ DEFERRED. If a similar auth incident recurs, the threshold would cause **loss** 
 - **P0-2:** no detection of stuck `sleeping` runs past `wake_at`. Code-complete (same function); ACTIVE in production since 2026-11-29. The P0-2 path has not fired in production (no stuck runs); only P0-1 was exercised by the drill.
 
 ## Next task
-P1 queue: F-5 (migration history sync), index.ts:2934, F-4, Inbound Recovery, Provisioning, Canary consolidation
+P1 queue: F-5 (migration history sync), index.ts:2934, Provisioning, Canary consolidation
+(F-4 / F-4b Builder UI done; PRs #236, #237, #238. Inbound Recovery is LIVE, see below.)
 (P0-observability rollout is done.)
 
 ## Rollout state
@@ -42,6 +43,13 @@ P1 queue: F-5 (migration history sync), index.ts:2934, F-4, Inbound Recovery, Pr
 
 ## Operational note
 Operator must poll `system_alerts_status` daily until proactive notification is built (ADR-008 gap).
+
+## Inbound Recovery: LIVE, 24h monitoring (started 2026-11-29 17:50:42Z)
+- ADR-004 ACCEPTED: all tenants, operator-approved (no customers exist). ADR preconditions (isolated SQL tests, Meta redelivery policy) were not re-verified; operator accepted the risk.
+- 10 of 10 tenants registered `enabled=true` (`enabled_at` 17:50:42Z; only later messages are recovered). `FLOW_INBOUND_RECOVERY_ENABLED=true` set by the operator.
+- Cron `milanochat-inbound-recovery-v1`, jobid 4, every 5 minutes. First manual tick: HTTP 200, `counters {}`.
+- Monitoring: four snapshots at +6h/+12h/+18h/+24h (23:56Z, 05:56Z, 11:56Z, 17:56Z). Intervene only on a new alert or a tick non-200 rate above 5%, and ask before rolling back. Final success requires 24h clean.
+- Rollback: `SELECT cron.unschedule('milanochat-inbound-recovery-v1'); UPDATE public.automation_inbound_recovery_tenants SET enabled=false;` then set `FLOW_INBOUND_RECOVERY_ENABLED=false`.
 
 ## Must NOT be reopened
 - Q3 (uncertain delivery lifecycle): CLOSED.
