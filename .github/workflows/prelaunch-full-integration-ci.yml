@@ -510,6 +510,7 @@ jobs:
             tests/flow-engine-version-selection.test.ts
             tests/flow-inbound-recovery-terminal.test.ts
             tests/flow-inbound-recovery.test.ts
+            tests/flow-provisioning.test.ts
             tests/flow-inbound-retry.test.ts
             tests/flow-internal-worker.test.ts
             tests/flow-keyword-trigger.test.ts
@@ -570,6 +571,7 @@ jobs:
           files=(
             tests/deploy-functions.test.mjs
             tests/flow-ai-generations-sql.test.mjs
+            tests/flow-provisioning-sql.test.mjs
             tests/flow-canary-claim-durable.test.mjs
             tests/flow-channel-reliability.test.mjs
             tests/flow-claim-begin-durable-run.test.mjs

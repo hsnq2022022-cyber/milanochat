@@ -29,7 +29,7 @@ DEFERRED. If a similar auth incident recurs, the threshold would cause **loss** 
 - **P0-2:** no detection of stuck `sleeping` runs past `wake_at`. Code-complete (same function); ACTIVE in production since 2026-11-29. The P0-2 path has not fired in production (no stuck runs); only P0-1 was exercised by the drill.
 
 ## Next task
-P1 queue: F-5 (migration history sync), index.ts:2934, Provisioning, Canary consolidation
+P1 queue: F-5 (migration history sync), index.ts:2934, Canary consolidation (Provisioning: draft PR in review)
 (F-4 / F-4b Builder UI done; PRs #236, #237, #238. Inbound Recovery is LIVE, see below.)
 (P0-observability rollout is done.)
 
@@ -50,6 +50,12 @@ Operator must poll `system_alerts_status` daily until proactive notification is 
 - Cron `milanochat-inbound-recovery-v1`, jobid 4, every 5 minutes. First manual tick: HTTP 200, `counters {}`.
 - Monitoring: four snapshots at +6h/+12h/+18h/+24h (23:56Z, 05:56Z, 11:56Z, 17:56Z). Intervene only on a new alert or a tick non-200 rate above 5%, and ask before rolling back. Final success requires 24h clean.
 - Rollback: `SELECT cron.unschedule('milanochat-inbound-recovery-v1'); UPDATE public.automation_inbound_recovery_tenants SET enabled=false;` then set `FLOW_INBOUND_RECOVERY_ENABLED=false`.
+
+## Provisioning automation: ready for review (DRAFT PR #240, NOT merged, NOT deployed)
+- Operator-approved path for the manual enablement steps: Edge Function `flow-provisioning` -> atomic SQL functions (migration `20261130090000_flow_provisioning`, audit table, rollback) -> operator page `#/admin/flow-provisioning`. ADR-010 is ACCEPTED (operator decisions 2026-11-29).
+- Two separate steps: `provision_tenant` = TEST MODE only (`enabled=true, test_only=true, production_approved=false`); `approve_production` = a separate action that needs the typed tenant name. Provisioning never grants production approval.
+- The `FLOW_DURABLE_CANARY_ACCOUNT_ID` secret step stays manual by design: the page reports `partial` and lists the exact ids to add or remove.
+- Still needed before it goes live: merge, apply the migration, register and deploy the function (each its own explicit go). Nothing was applied to production.
 
 ## Must NOT be reopened
 - Q3 (uncertain delivery lifecycle): CLOSED.

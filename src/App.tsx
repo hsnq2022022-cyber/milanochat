@@ -17,6 +17,7 @@ const Settings = lazy(() => import("./pages/Settings"));
 const Widgets = lazy(() => import("./pages/Widgets"));
 const FlowBuilder = lazy(() => import("./pages/FlowBuilder"));
 const AdminPanel = lazy(() => import("./pages/AdminPanel"));
+const AdminFlowProvisioning = lazy(() => import("./pages/AdminFlowProvisioning"));
 
 export default function App() {
   const [route, setRoute] = useState(() => window.location.hash);
@@ -31,6 +32,11 @@ export default function App() {
   if (route.startsWith("#/flows")) {
     /* محرر كامل الشاشة: Sidebar على سطح المكتب فقط؛ BottomNav مخفي كي لا يغطي لوحاته السفلية */
     return <AppShell hideBottomNav><FlowErrorBoundary><Suspense fallback={<div className="min-h-screen bg-night" />}><FlowBuilder /></Suspense></FlowErrorBoundary></AppShell>;
+  }
+
+  /* تفعيل التدفقات للعملاء (مشغّل فقط؛ الصلاحية في الخادم): #/admin/flow-provisioning */
+  if (route.startsWith("#/admin/flow-provisioning")) {
+    return <AppShell hideBottomNav><RouteErrorBoundary key="admin-flow-provisioning"><Suspense fallback={<div className="min-h-screen bg-night" />}><AdminFlowProvisioning /></Suspense></RouteErrorBoundary></AppShell>;
   }
 
   /* إدارة تجارية يدوية: #/admin — الصلاحية تُتحقق في الخادم؛ غير المشرفين يرون رسالة عدم صلاحية فقط. */
