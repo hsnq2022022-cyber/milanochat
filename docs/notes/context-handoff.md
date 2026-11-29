@@ -1,6 +1,6 @@
 # Context handoff
 
-Last updated: 2026-11-29 (Inbound Recovery live)
+Last updated: 2026-11-29 (ADR-011 ACCEPTED; P2 merged, not deployed; ADR-012 PROPOSED)
 
 ## Completed
 - F-1: Flow System completion and global-readiness audit — `docs/audits/F-1-flow-completion.md`
@@ -29,9 +29,18 @@ DEFERRED. If a similar auth incident recurs, the threshold would cause **loss** 
 - **P0-2:** no detection of stuck `sleeping` runs past `wake_at`. Code-complete (same function); ACTIVE in production since 2026-11-29. The P0-2 path has not fired in production (no stuck runs); only P0-1 was exercised by the drill.
 
 ## Next task
-P1 queue: F-5 (migration history sync), index.ts:2934, Canary consolidation (Provisioning: draft PR in review)
-(F-4 / F-4b Builder UI done; PRs #236, #237, #238. Inbound Recovery is LIVE, see below.)
-(P0-observability rollout is done.)
+1. **C2 (ADR-012, PROPOSED, awaiting operator approval).** Move the 4 secret-based sites (durable-vs-V2 in `flowDurableIngress.ts`, `allowlistOnlyHold`, `ALLOWLIST_PARK_MINUTES`) to the registry, in one change. No code until the operator answers R1-R4 in `docs/decisions/ADR-012-allowlist-source-registry.md` and ACCEPTS it.
+2. **Deploys, each needing its own explicit go** (nothing below is deployed): `flow-publication` (test-mode activation, PR #242; allowlist seam, PR #243), the workers (worker-release helper, PR #241), and `salla-webhook` (P2 fix, PR #245).
+3. P1 queue: F-5 (migration history sync), `milan-api/index.ts:2934` (the WhatsApp durable-replies allowlist read, now behind the C1 seam), P1b / P4 (ADR-011, not started).
+(F-4 / F-4b Builder UI done; PRs #236, #237, #238. Inbound Recovery is LIVE, see below. P0-observability rollout is done. Provisioning automation, PR #240, is merged but NOT deployed.)
+
+## Canary and gate model (ADR-011 ACCEPTED 2026-11-29)
+- Q1 done (PR #242): a database test-mode tenant activates the BASIC set (Instagram text and condition) only. `FLOW_PUBLICATION_CANARY_*` is not retired yet.
+- Q2 = option B (registry replaces the secret): C1 seam done (PR #243); C2 = ADR-012 (PROPOSED).
+- Q3: `FLOW_DURABLE_ACTIVATION_READY` stays as a permanent kill switch.
+- Q4: `FLOW_SHADOW_MODE`, `FLOW_RUNTIME_MODE=message_only`, `VITE_ENABLE_FLOW_CANARY_CONTROLS` treated as UNSET/OFF (operator assertion, not verified by tooling); P6 may retire them in its own task.
+- Q5: P2 APPROVED and the code is merged (PR #245): `salla-webhook` no longer attaches an unmatched merchant to a hardcoded tenant (`salla-webhook/authorize.ts`, `tests/salla-webhook-authorize.test.ts`). **Not deployed.** The one production Salla account (the developer's test tenant, created 2026-10-24) is untouched. Still open for a separate Salla security review: no replay protection, the tenant id in a log line, the cross-tenant uninstall delete, and whether Salla verifies the merchant email (`docs/audits/canary-gates-inventory.md` section 8).
+- Q6 done (PR #241): one `workersReleased` helper.
 
 ## Rollout state
 - PR #232 merged: 2026-11-29 10:40:57 UTC
@@ -51,11 +60,11 @@ Operator must poll `system_alerts_status` daily until proactive notification is 
 - Monitoring: four snapshots at +6h/+12h/+18h/+24h (23:56Z, 05:56Z, 11:56Z, 17:56Z). Intervene only on a new alert or a tick non-200 rate above 5%, and ask before rolling back. Final success requires 24h clean.
 - Rollback: `SELECT cron.unschedule('milanochat-inbound-recovery-v1'); UPDATE public.automation_inbound_recovery_tenants SET enabled=false;` then set `FLOW_INBOUND_RECOVERY_ENABLED=false`.
 
-## Provisioning automation: ready for review (DRAFT PR #240, NOT merged, NOT deployed)
+## Provisioning automation: PR #240 merged, NOT deployed
 - Operator-approved path for the manual enablement steps: Edge Function `flow-provisioning` -> atomic SQL functions (migration `20261130090000_flow_provisioning`, audit table, rollback) -> operator page `#/admin/flow-provisioning`. ADR-010 is ACCEPTED (operator decisions 2026-11-29).
 - Two separate steps: `provision_tenant` = TEST MODE only (`enabled=true, test_only=true, production_approved=false`); `approve_production` = a separate action that needs the typed tenant name. Provisioning never grants production approval.
 - The `FLOW_DURABLE_CANARY_ACCOUNT_ID` secret step stays manual by design: the page reports `partial` and lists the exact ids to add or remove.
-- Still needed before it goes live: merge, apply the migration, register and deploy the function (each its own explicit go). Nothing was applied to production.
+- Still needed before it goes live: apply the migration, register and deploy the function (each its own explicit go). Nothing was applied to production.
 
 ## Must NOT be reopened
 - Q3 (uncertain delivery lifecycle): CLOSED.
