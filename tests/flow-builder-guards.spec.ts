@@ -116,6 +116,18 @@ test("unsaved edits (autosave failed): beforeunload is armed and the back link a
   await expect.poll(() => page.url()).not.toContain("#/flows");
 });
 
+test("a freshly opened, untouched flow never warns (automatic first layout is not an edit), even when autosave is broken", async ({ page }) => {
+  await breakAutosave(page);
+  await page.goto("/milanochat/#/flows");
+  await expect(page.locator(".react-flow__node").first()).toBeVisible();
+  expect(await fireBeforeUnload(page)).toBe(false);
+  let prompted = false;
+  page.on("dialog", (d) => { prompted = true; void d.dismiss(); });
+  await page.getByRole("link", { name: "رجوع" }).click();
+  await expect.poll(() => page.url()).not.toContain("#/flows");
+  expect(prompted).toBe(false);
+});
+
 test("saved work: no beforeunload warning and no leave prompt", async ({ page }) => {
   await page.goto("/milanochat/#/flows");
   await page.locator(".react-flow__node").nth(1).click();

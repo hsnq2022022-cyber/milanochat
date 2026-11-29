@@ -104,6 +104,7 @@ function Editor(){
   useEffect(()=>{const media=window.matchMedia("(max-width: 767px)");const update=()=>setIsCompact(media.matches);update();media.addEventListener("change",update);return()=>media.removeEventListener("change",update);},[]);
   const [notice,setNotice]=useState(""),[edgeMenu,setEdgeMenu]=useState<EdgeMenu>(null),[showIssues,setShowIssues]=useState(false);
   const addRequest=useAddStepMenu(s=>s.request),openAdd=useAddStepMenu(s=>s.open),closeAdd=useAddStepMenu(s=>s.close);
+  const autoLayoutPast=useRef<unknown>(null); // the automatic first-open arrangement is not a user edit
   const input=useRef<HTMLInputElement>(null),clipboard=useRef<FlowNode|null>(null),reconnectOk=useRef(true),justReconnected=useRef(false);
   const instance=useReactFlow<FlowNode,FlowEdge>();
   const issues=useMemo(()=>validateForRuntime(doc,flows),[doc,flows]);
@@ -158,6 +159,7 @@ function Editor(){
       const key="social_flow_dagre_arranged_v2_"+activeFlowId;
       if(!localStorage.getItem(key)){
         store().replace(arrangeFlow(store().doc,useLayoutDirection.getState().direction));
+        autoLayoutPast.current=store().past;
         localStorage.setItem(key,"1");
         window.setTimeout(()=>instance.fitView({padding:.20,maxZoom:.85,duration:0}),350);
       }
@@ -279,8 +281,16 @@ function Editor(){
   },[doc,protectStoredLibrary]);
   // Unsaved work: edits whose browser autosave has not completed (pending, failed or paused), or a
   // loaded cloud draft the local flow has diverged from. Guards reload/close and the back link.
-  const [edited,setEdited]=useState(false),[cloudDirty,setCloudDirty]=useState(false),firstDoc=useRef(true);
-  useEffect(()=>{if(firstDoc.current){firstDoc.current=false;return;}setEdited(true);},[doc]);
+  // Edits = undo-history changes (add/change/delete/connect/drag/undo...). React Flow's own
+  // measurement/selection updates rewrite `doc` without touching history, so they never count.
+  const history=useFlowStore(s=>s.past);
+  const [edited,setEdited]=useState(false),[cloudDirty,setCloudDirty]=useState(false),seenHistory=useRef(history);
+  useEffect(()=>{
+    if(history===seenHistory.current)return; // first render, and StrictMode's repeated effect run
+    seenHistory.current=history;
+    if(history===autoLayoutPast.current)return;
+    setEdited(true);
+  },[history]);
   const unsaved=hasUnsavedWork({edited,saveState,cloudDirty});
   useEffect(()=>{
     if(!unsaved)return;
