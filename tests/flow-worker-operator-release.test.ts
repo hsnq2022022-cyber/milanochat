@@ -8,7 +8,7 @@ const source=(name:string)=>readFileSync(
 test("durable wake Cron requires distinct operator release after authentication, before leasing",()=>{
  const code=source("flow-runtime-worker");
  const auth=code.indexOf("acceptsFlowWorkerBearer(authorization,service,cronKey)");
- const gate=code.indexOf('Deno.env.get("FLOW_WORKERS_OPERATOR_RELEASE")!=="production-canary-approved"');
+ const gate=code.indexOf('!workersReleased(k=>Deno.env.get(k))');
  const existing=code.indexOf('Deno.env.get("FLOW_DURABLE_SCHEDULER_ENABLED")!=="true"');
  const db=code.indexOf("const sb=createClient(base,service)");
  const lease=code.indexOf('sb.rpc("flow_lease_due_runs"');
@@ -19,7 +19,7 @@ test("durable wake Cron requires distinct operator release after authentication,
 test("outbox Cron requires same distinct operator release before any DB or provider send",()=>{
  const code=source("flow-outbox-worker");
  const auth=code.indexOf("acceptsFlowWorkerBearer(req.headers.get");
- const gate=code.indexOf('env("FLOW_WORKERS_OPERATOR_RELEASE")!=="production-canary-approved"');
+ const gate=code.indexOf('!workersReleased(env)');
  const existing=code.indexOf('env("FLOW_OUTBOX_SEND_ENABLED")!=="true"');
  const db=code.indexOf("const sb=createClient(base,secret");
  // Text and image sends share one executeOnce `send` (image-send commit),
@@ -41,7 +41,11 @@ test("outbox Cron requires same distinct operator release before any DB or provi
 test("default-off operator release cannot be bypassed by an unrelated worker switch",()=>{
  for(const name of ["flow-runtime-worker","flow-outbox-worker"]){
   const code=source(name);
-  assert.equal((code.match(/FLOW_WORKERS_OPERATOR_RELEASE/g)??[]).length,1);
-  assert.equal((code.match(/production-canary-approved/g)??[]).length,1);
+  // the gate is called exactly once per worker; its definition lives in ONE shared helper
+  assert.equal((code.match(/workersReleased\(/g)??[]).length,1);
+  assert.equal((code.match(/FLOW_WORKERS_OPERATOR_RELEASE|production-canary-approved/g)??[]).length,0);
  }
+ const helper=readFileSync("supabase/functions/_shared/workerRelease.ts","utf8").replace(/\/\*[\s\S]*?\*\//g,"");
+ assert.equal((helper.match(/FLOW_WORKERS_OPERATOR_RELEASE/g)??[]).length,1);
+ assert.equal((helper.match(/production-canary-approved/g)??[]).length,1);
 });

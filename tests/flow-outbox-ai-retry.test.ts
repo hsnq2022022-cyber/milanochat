@@ -356,7 +356,7 @@ test("worker: list reads retry_wait only when due; AI claim precedes the model; 
  // Non-AI retry_wait rows are never dispatched by this worker.
  assert.match(code,/if\(effect\.delivery_status==="retry_wait"&&payload\.source!=="knowledge_ai"\)\{\s*report\("blocked"\);continue;/);
  // Kill switches and gates are still checked before any AI work.
- for(const s of ['env("FLOW_WORKERS_OPERATOR_RELEASE")!=="production-canary-approved"',
+ for(const s of ['!workersReleased(env)',
   'env("FLOW_OUTBOX_SEND_ENABLED")!=="true"','sb.rpc("flow_skip_blocked_outbox"','!canDispatchOutbox({'])
   assert(code.indexOf(s)>0&&code.indexOf(s)<claim,s);
 });

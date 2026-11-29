@@ -3,6 +3,7 @@
  * NOT deployed. Requires owner-approved runtime+publication SQL and an
  * explicit per-function deployment GO. Legacy milan-api is untouched.
  */
+import {workersReleased} from "../_shared/workerRelease.ts";
 import {createClient} from "npm:@supabase/supabase-js@2";
 import {
  preparePublishedDocument,productionActivationAuthorized,
@@ -282,7 +283,7 @@ export async function handleFlowPublication(req:Request,
     activationReady:env("FLOW_DURABLE_ACTIVATION_READY")==="true",
     durableIngress:env("FLOW_DURABLE_INGRESS_ENABLED")==="true",
     canaryMatched:durableRuntimeAccepts(allowlisted,registry),
-    operatorReleased:env("FLOW_WORKERS_OPERATOR_RELEASE")==="production-canary-approved",
+    operatorReleased:workersReleased(env),
     outboxEnabled:env("FLOW_OUTBOX_SEND_ENABLED")==="true",
     atomicDebitReady:env("FLOW_ATOMIC_CONSUME_READY")==="true",
     encryptionConfigured:env("FIELD_ENCRYPTION_KEY").length>0,
@@ -350,7 +351,7 @@ export async function handleFlowPublication(req:Request,
     durableIngress:env("FLOW_DURABLE_INGRESS_ENABLED")==="true",
     activationApproved:env("FLOW_DURABLE_ACTIVATION_READY")==="true",
     canaryMatched:durableRuntimeAccepts(allowlisted,registry),
-    operatorReleased:env("FLOW_WORKERS_OPERATOR_RELEASE")==="production-canary-approved",
+    operatorReleased:workersReleased(env),
     schedulerEnabled:env("FLOW_DURABLE_SCHEDULER_ENABLED")==="true",
     outboxEnabled:env("FLOW_OUTBOX_SEND_ENABLED")==="true",
     atomicDebitReady:env("FLOW_ATOMIC_CONSUME_READY")==="true",
