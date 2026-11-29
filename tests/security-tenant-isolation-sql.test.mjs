@@ -153,6 +153,7 @@ CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE
 GRANT USAGE ON SCHEMA auth, public TO anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION auth.uid() TO anon, authenticated, service_role;
 ${schema.replace("create extension if not exists vector;\n",VECTOR_STUB)}
+${src("tests/sql/fixtures/legacy-policies-schema-sql.sql")}
 CREATE TABLE public.widgets(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE, responses_used integer NOT NULL DEFAULT 0);
 ${cut(p2,"CREATE TABLE IF NOT EXISTS public.ai_usage (","\n);\n")}

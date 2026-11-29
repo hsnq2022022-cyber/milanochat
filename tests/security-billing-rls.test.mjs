@@ -109,10 +109,12 @@ function schemaExcerpt(){
  const block=start=>{const a=s.indexOf(start);assert.ok(a>=0,start);return s.slice(a,s.indexOf("\n);\n",a)+4);};
  const stmt=start=>{const a=s.indexOf(start);assert.ok(a>=0,start);return s.slice(a,s.indexOf(";\n",a)+2);};
  const fn=start=>{const a=s.indexOf(start);assert.ok(a>=0,start);return s.slice(a,s.indexOf("$$;\n",a)+4);};
+ const L=src("tests/sql/fixtures/legacy-policies-schema-sql.sql");
+ const legacy=start=>{const a=L.indexOf(start);assert.ok(a>=0,start);return L.slice(a,L.indexOf(";\n",a)+2);};
  return [block("create table public.tenants ("),block("create table if not exists public.wa_bindings ("),
   fn("create or replace function public.grant_credits("),
   stmt("alter table public.tenants               enable row level security;"),
-  stmt("create policy tenants_owner_all on public.tenants"),stmt("create policy tenants_claim_link on public.tenants")].join("\n");
+  legacy("create policy tenants_owner_all on public.tenants"),legacy("create policy tenants_claim_link on public.tenants")].join("\n");
 }
 const FIXTURE=()=>`
 CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN; CREATE ROLE service_role NOLOGIN BYPASSRLS;
