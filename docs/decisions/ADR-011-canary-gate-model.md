@@ -47,6 +47,19 @@ The audit (`docs/audits/canary-gates-inventory.md`, 38 controls) found:
 | P5 | Database allowlist (option B); retire the 200-id ceiling | Q2 |
 | P6 | Retire `FLOW_DURABLE_ACTIVATION_READY`, `FLOW_SHADOW_MODE`, `VITE_ENABLE_FLOW_CANARY_CONTROLS` | Q3, Q4 |
 
+## Task C split: allowlist read (P5 / Q2 option B), 2026-11-29
+The 14 allowlist reads are split. Nothing in C2 may be coded before ADR-012 is PROPOSED.
+
+**C1 (done in code, behavior-neutral seam).** `durableAccountAllowedFromEnv(get, accountId)` in `supabase/functions/_shared/durableAccounts.ts` is now the one place that names `FLOW_DURABLE_CANARY_ACCOUNT_ID`. The 10 inline reads (`flow-publication` activation gates x2 and index x3, `milan-api` x4: WhatsApp durable replies, Instagram postbacks, comment ingress, durable ingress) call it. The 4 reads that get the raw value by injection (outbox `productionGate`, internal effects, wake eligibility x2) already go through `durableAccountAllowed` and are unchanged. Same parser, same fail-closed rules, same positions. The allowlist SOURCE is still the secret.
+
+**C2 (DEFERRED, needs ADR-012 PROPOSED first).** Moving the source to `automation_flow_canary_accounts` changes semantics, not just spelling, at these points:
+- **Durable vs V2 routing:** `durableIngressConfigured` and `attemptDurableInstagram` (`milan-api/flowDurableIngress.ts`) decide whether an account is served by the durable engine or falls back to V2. A registry read there is a per-event database read on the hot path, and `durableIngressConfigured` is synchronous today.
+- **`allowlistOnlyHold`** (`flow-runtime-worker/eligibility.ts`): "the ONLY refusal is the allowlist" has no meaning once the allowlist is the registry; it collapses into `registryOnlyHold` (release the lease, keep the retry budget).
+- **`ALLOWLIST_PARK_MINUTES`:** the park-the-lease behavior exists only for the allowlist hold; its fate follows the previous point.
+- Also open for ADR-012: test-only tenants (the registry is not required for them today, while internal effects and wake still require the allowlist), the loss of the 409 "not enabled / another account" messages for unregistered accounts, and `flow-provisioning` / `AdminFlowProvisioning` (the manual secret step and the `partial` state).
+
+**Interim risk (until C2).** A gate that reads the registry could disagree with one that reads the secret, which is the "shows live while the AI answers" failure that `registryGate.ts` closed. This is why C1 is a seam only: no gate changes source until C2 moves them together.
+
 ## Consequences
 - Nothing changes until approved; the audit and this ADR are documentation.
 - Approving P1 touches 7 production Edge sources (a pure refactor) and 3 tests; each Edge Function would need a normal reviewed deploy.
