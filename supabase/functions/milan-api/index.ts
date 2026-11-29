@@ -2931,7 +2931,7 @@ const milanApiHandler = (async (req: Request) => {
             const durableReplies =
               multichannelEnabled() &&
               typeof account.id === "string" &&
-              account.id === env("FLOW_DURABLE_CANARY_ACCOUNT_ID")
+              durableAccountAllowed(env("FLOW_DURABLE_CANARY_ACCOUNT_ID"), String(account.id))
                 ? new Map(
                     normalizeMetaMessages({
                       object: "whatsapp_business_account",
