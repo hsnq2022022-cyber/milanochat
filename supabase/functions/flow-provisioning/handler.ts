@@ -1,6 +1,8 @@
 /**
  * SERVER ONLY. flow-provisioning: operator-approved tenant provisioning (ADR-010, PROPOSED).
- * Actions: operator_status, list_status, provision_tenant, deprovision_tenant.
+ * Actions: operator_status, list_status, provision_tenant, approve_production, deprovision_tenant.
+ * provision_tenant leaves a tenant in TEST MODE only; production approval is the separate approve_production
+ * action (exact tenant name required) and is never implied by provisioning.
  *
  * - Identity is ONLY the verified auth user id (never a body field), checked against
  *   FLOW_OPERATOR_USER_IDS on every request (same fail-closed rule as flow-publication).
@@ -12,7 +14,7 @@
  *   flow-publication's "operator is never cross-tenant" rule and needs explicit owner approval.
  */
 import {parseOperatorAllowlist,isOperator} from "../flow-publication/operatorAuth.ts";
-import {parseRequest,readSecret,deriveState,parseStatusRows,actionsAfterProvision,actionsAfterDeprovision,
+import {parseRequest,readSecret,deriveState,parseStatusRows,actionsAfterProvision,actionsAfterApprove,actionsAfterDeprovision,
  type AccountRef} from "./provisioning.ts";
 
 export const APPROVED_ORIGIN="https://hsnq2022022-cyber.github.io";
@@ -39,13 +41,13 @@ export type Deps={
 
 const SQL_CODE_STATUS:Record<string,number>={
  invalid_arguments:400,tenant_not_found:404,tenant_inactive:409,no_connected_channel:409,
- registry_conflict:409,name_mismatch:409,rate_limited:429,
+ registry_conflict:409,name_mismatch:409,not_provisioned:409,rate_limited:429,
 };
 const CODE_TEXT:Record<string,string>={
  invalid_arguments:"Invalid arguments",tenant_not_found:"Tenant not found",tenant_inactive:"Tenant is not active",
  no_connected_channel:"Tenant has no connected channel account for this platform",
  registry_conflict:"Another channel account is already registered for this tenant and platform",
- name_mismatch:"Tenant name does not match",rate_limited:"Provisioning is limited to one per minute per operator",
+ name_mismatch:"Tenant name does not match",not_provisioned:"Tenant is not provisioned (provision it in test mode first)",rate_limited:"Provisioning is limited to one per minute per operator",
 };
 
 export async function handleProvisioning(req:Request,deps:Deps):Promise<Response>{
@@ -108,6 +110,21 @@ export async function handleProvisioning(req:Request,deps:Deps):Promise<Response
   const account:AccountRef={channel_account_id:parsed.channelAccountId,platform:parsed.platform};
   return respond({ok:true,outcome:r.outcome,tenantId:parsed.tenantId,channelAccountId:parsed.channelAccountId,
    platform:parsed.platform,secretActions:actionsAfterProvision(account,secret)});
+ }
+
+ if(parsed.action==="approve_production"){
+  const r=sqlResult(await call("flow_approve_production",{
+   p_operator:user.id,p_tenant:parsed.tenantId,p_confirm_name:parsed.confirmName}));
+  if(!r)return fail("Approval failed; nothing was changed",500);
+  if(r.ok!==true){
+   const code=typeof r.code==="string"?r.code:"invalid_arguments";
+   const retry=typeof r.retry_after_seconds==="number"?r.retry_after_seconds:undefined;
+   return respond({ok:false,error:CODE_TEXT[code]??"Approval refused",code,
+    ...(retry!==undefined?{retryAfterSeconds:retry}:{})},SQL_CODE_STATUS[code]??409,
+    retry!==undefined?{"Retry-After":String(retry)}:{});
+  }
+  const accounts=Array.isArray(r.accounts)?(r.accounts as AccountRef[]).filter(a=>a&&typeof a.channel_account_id==="string"):[];
+  return respond({ok:true,outcome:r.outcome,tenantId:parsed.tenantId,secretActions:actionsAfterApprove(accounts,secret)});
  }
 
  // deprovision_tenant

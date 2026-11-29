@@ -1,4 +1,5 @@
-// 20261130090000_flow_provisioning: atomic, idempotent, rate-limited operator provisioning.
+// 20261130090000_flow_provisioning: atomic, idempotent, rate-limited operator provisioning (TEST MODE only)
+// plus the separate, explicit flow_approve_production step (ADR-010).
 // Static checks always run; behavioural checks run against a THROWAWAY local PostgreSQL cluster
 // (temporary data dir, unix socket only, removed afterwards), like the other flow SQL suites.
 // Fixture tables mirror the production shape of tenants / channel_accounts / automation_flow_tenant_switches /
@@ -22,19 +23,30 @@ const A1="11111111-1111-4111-8111-111111111111", A1B="12121212-1212-4212-8212-12
 const OP1="aaaa0000-0000-4000-8000-000000000001", OP2="aaaa0000-0000-4000-8000-000000000002";
 
 // ---------------------------------------------------------------- static
+test("DECOUPLED: provisioning source can never set the production approval; only flow_approve_production does",()=>{
+ const m=noComments(src(MIG));
+ const body=name=>{const i=m.indexOf("CREATE OR REPLACE FUNCTION public."+name+"(");assert.ok(i>=0,name);return m.slice(i,m.indexOf("END $f$;",i));};
+ for(const fn of ["flow_provision_tenant","flow_deprovision_tenant"]){
+  assert.doesNotMatch(body(fn),/production_approved\s*=\s*true/i,fn+" must not grant production approval");
+  assert.doesNotMatch(body(fn),/test_only\s*=\s*false/i,fn+" must not leave test mode");
+ }
+ assert.match(body("flow_approve_production"),/SET production_approved=true,test_only=false/);
+});
+
 test("migration and rollback exist, are marked, and never grant table writes to service_role",()=>{
  assert.ok(existsSync(MIG));assert.ok(existsSync(RB));
  const m=noComments(src(MIG));
  assert.ok(src(MIG).includes(MARK));
  assert.doesNotMatch(m,/GRANT\s+(INSERT|UPDATE|DELETE|ALL)[^;]*TO\s+(service_role|anon|authenticated)/i);
  assert.doesNotMatch(m,/GRANT[^;]*ON\s+(TABLE\s+)?public\.automation_flow_(canary_accounts|tenant_switches)/i);
- for(const fn of ["flow_provision_tenant(uuid,uuid,uuid,text,text)","flow_deprovision_tenant(uuid,uuid,text)","flow_provisioning_status()"]){
+ for(const fn of ["flow_provision_tenant(uuid,uuid,uuid,text,text)","flow_deprovision_tenant(uuid,uuid,text)","flow_approve_production(uuid,uuid,text)","flow_provisioning_status()"]){
   assert.ok(m.includes(`REVOKE ALL ON FUNCTION public.${fn} FROM PUBLIC,anon,authenticated`),`revoke ${fn}`);
   assert.ok(m.includes(`GRANT EXECUTE ON FUNCTION public.${fn} TO service_role`),`grant ${fn}`);
  }
- assert.equal((m.match(/SECURITY DEFINER SET search_path = pg_catalog, public/g)||[]).length,3);
+ assert.equal((m.match(/SECURITY DEFINER SET search_path = pg_catalog, public/g)||[]).length,4);
  const rb=noComments(src(RB));
  assert.match(rb,/DROP FUNCTION IF EXISTS public\.flow_provision_tenant/);
+ assert.match(rb,/DROP FUNCTION IF EXISTS public\.flow_approve_production/);
  assert.doesNotMatch(rb,/DROP TABLE/i,"rollback must keep the audit trail unless explicitly edited");
 });
 
@@ -118,12 +130,13 @@ const count=(db,sql)=>Number(val(db,sql));
 const sw=db=>val(db,`SELECT coalesce(json_agg(s)::text,'[]') FROM public.automation_flow_tenant_switches s`);
 const skip=live?false:"no local PostgreSQL server binaries";
 
-test("provision applies switch + registry + audit in one step",{skip},()=>{
+const flags=(db,t)=>val(db,`SELECT coalesce((SELECT enabled::text||'/'||test_only::text||'/'||production_approved::text FROM public.automation_flow_tenant_switches WHERE tenant_id='${t}'),'none')`,"postgres");
+const approve=(db,op,t,name)=>J(db,`SELECT public.flow_approve_production('${op}','${t}',$$${name}$$)`);
+test("provision applies switch (TEST MODE) + registry + audit in one step",{skip},()=>{
  const db=clone();
  const r=prov(db,OP1,T1,A1);
  assert.deepEqual([r.ok,r.outcome,r.tenant_id,r.channel_account_id],[true,"applied",T1,A1]);
- assert.deepEqual(J(db,`SELECT to_json(s) FROM public.automation_flow_tenant_switches s WHERE tenant_id='${T1}'`,"postgres"),
-  {...J(db,`SELECT to_json(s) FROM public.automation_flow_tenant_switches s WHERE tenant_id='${T1}'`,"postgres"),enabled:true,production_approved:true,test_only:false});
+ assert.equal(flags(db,T1),"true/true/false","enabled, test_only, NOT production_approved");
  const reg=J(db,`SELECT to_json(r) FROM public.automation_flow_canary_accounts r WHERE tenant_id='${T1}'`,"postgres");
  assert.equal(reg.channel_account_id,A1);assert.equal(reg.approved_by,`operator:${OP1}`);
  const audit=J(db,`SELECT to_json(a) FROM public.automation_flow_provisioning_audit a`,"postgres");
@@ -223,7 +236,7 @@ test("deprovision: disables only the switch, keeps every row, returns accounts f
  const r=deprov(db,OP2,T1,"  متجر الأول  ");
  assert.deepEqual([r.ok,r.outcome],[true,"applied"]);
  assert.deepEqual(r.accounts,[{channel_account_id:A1,platform:"instagram"}]);
- assert.equal(val(db,`SELECT enabled::text||production_approved::text FROM public.automation_flow_tenant_switches WHERE tenant_id='${T1}'`),"falsetrue");
+ assert.equal(flags(db,T1),"false/true/false","only enabled changed");
  assert.equal(count(db,"SELECT count(*) FROM public.automation_flow_canary_accounts"),1,"registry row kept for audit");
  // idempotent
  assert.equal(deprov(db,OP2,T1,"متجر الأول").outcome,"noop");
@@ -270,7 +283,7 @@ test("status read model: switch, registry and connected accounts per tenant",{sk
  const rows=J(db,"SELECT public.flow_provisioning_status()");
  assert.equal(rows.length,3);
  const t1=rows.find(r=>r.tenant_id===T1),t2=rows.find(r=>r.tenant_id===T2);
- assert.deepEqual(t1.switch,{enabled:true,production_approved:true,test_only:false});
+ assert.deepEqual(t1.switch,{enabled:true,production_approved:false,test_only:true});
  assert.deepEqual(t1.registry,[{channel_account_id:A1,platform:"instagram"}]);
  assert.equal(t1.connected_accounts.length,2);
  assert.equal(t2.switch,null);
@@ -292,4 +305,126 @@ test("concurrency: two operators provisioning the same tenant serialize to one a
  assert.deepEqual(outcomes,["applied","noop"]);
  assert.equal(count(db,"SELECT count(*) FROM public.automation_flow_canary_accounts"),1);
  assert.equal(count(db,"SELECT count(*) FROM public.automation_flow_provisioning_audit WHERE outcome='applied'"),1);
+});
+
+test("provisioning NEVER grants production: new tenant, re-provision after deprovision, and an already-live tenant",{skip},()=>{
+ // new tenant -> test mode
+ let db=clone();
+ prov(db,OP1,T1,A1);
+ assert.equal(flags(db,T1),"true/true/false");
+ // a previously APPROVED but disabled tenant comes back in TEST mode (deprovision -> provision cannot resurrect production)
+ db=clone();
+ ok(db,{sql:`INSERT INTO public.automation_flow_tenant_switches(tenant_id,enabled,test_only,production_approved) VALUES('${T1}',false,false,true);
+  INSERT INTO public.automation_flow_canary_accounts(tenant_id,channel_account_id,platform,approved_by) VALUES('${T1}','${A1}','instagram','old')`},"seed");
+ assert.equal(prov(db,OP1,T1,A1).outcome,"applied");
+ assert.equal(flags(db,T1),"true/true/false","re-enabled in test mode; production must be approved again");
+ // an already-live tenant is left exactly as it is: noop, flags untouched
+ db=clone();
+ ok(db,{sql:`INSERT INTO public.automation_flow_tenant_switches(tenant_id,enabled,test_only,production_approved) VALUES('${T1}',true,false,true);
+  INSERT INTO public.automation_flow_canary_accounts(tenant_id,channel_account_id,platform,approved_by) VALUES('${T1}','${A1}','instagram','old')`},"seed live");
+ const live=prov(db,OP1,T1,A1);
+ assert.deepEqual([live.ok,live.outcome],[true,"noop"]);
+ assert.equal(flags(db,T1),"true/false/true","a live tenant is neither downgraded nor touched");
+ // enabled + approved but registry missing (repair): the registry row is added, the flags are NOT changed
+ db=clone();
+ ok(db,{sql:`INSERT INTO public.automation_flow_tenant_switches(tenant_id,enabled,test_only,production_approved) VALUES('${T1}',true,false,true)`},"seed repair");
+ assert.equal(prov(db,OP1,T1,A1).outcome,"applied");
+ assert.equal(flags(db,T1),"true/false/true");
+ assert.equal(count(db,"SELECT count(*) FROM public.automation_flow_canary_accounts"),1);
+});
+
+test("APPROVE PRODUCTION: separate step; sets production_approved=true and test_only=false, audited, idempotent",{skip},()=>{
+ const db=clone();
+ prov(db,OP1,T1,A1);
+ assert.equal(flags(db,T1),"true/true/false");
+ const r=approve(db,OP1,T1,"  متجر الأول ");
+ assert.deepEqual([r.ok,r.outcome],[true,"applied"]);
+ assert.deepEqual(r.accounts,[{channel_account_id:A1,platform:"instagram"}]);
+ assert.equal(flags(db,T1),"true/false/true");
+ assert.equal(val(db,"SELECT count(*) FROM public.automation_flow_canary_accounts"),"1","registry untouched");
+ // idempotent (another operator, so the rate window is not what answers)
+ const again=approve(db,OP2,T1,"متجر الأول");
+ assert.deepEqual([again.ok,again.outcome],[true,"noop"]);
+ assert.equal(val(db,`SELECT string_agg(action||':'||outcome||':'||reason,',' ORDER BY id) FROM public.automation_flow_provisioning_audit`,"postgres"),
+  "provision:applied:provisioned,approve_production:applied:production_approved,approve_production:noop:already_approved");
+ // deprovision keeps the flags; the next provision brings it back in TEST mode, never production
+ assert.equal(deprov(db,OP2,T1,"متجر الأول").outcome,"applied");
+ assert.equal(flags(db,T1),"false/false/true");
+});
+
+test("approve refuses: unknown/inactive tenant, wrong name, not provisioned, disconnected channel, invalid args; every refusal changes nothing",{skip},()=>{
+ const db=clone();
+ const snap=()=>val(db,"SELECT coalesce(json_agg(s ORDER BY tenant_id)::text,'[]') FROM public.automation_flow_tenant_switches s","postgres");
+ // not provisioned: no switch / switch disabled / switch enabled but no registry row
+ assert.equal(approve(db,OP1,T2,"Second Store").code,"not_provisioned");
+ ok(db,{sql:`INSERT INTO public.automation_flow_tenant_switches(tenant_id,enabled,test_only,production_approved) VALUES('${T2}',false,true,false)`},"seed disabled");
+ assert.equal(approve(db,OP2,T2,"Second Store").code,"not_provisioned");
+ ok(db,{sql:`UPDATE public.automation_flow_tenant_switches SET enabled=true WHERE tenant_id='${T2}'`},"enable without registry");
+ assert.equal(approve(db,"aaaa0000-0000-4000-8000-000000000003",T2,"Second Store").code,"not_provisioned");
+ const s0=snap();
+ assert.equal(approve(db,"aaaa0000-0000-4000-8000-000000000004",TOFF,"Inactive Store").code,"tenant_inactive");
+ assert.equal(approve(db,"aaaa0000-0000-4000-8000-000000000005","dddddddd-dddd-4ddd-8ddd-dddddddddddd","x").code,"tenant_not_found");
+ assert.equal(J(db,`SELECT public.flow_approve_production(NULL,'${T1}','x')`).code,"invalid_arguments");
+ assert.equal(J(db,`SELECT public.flow_approve_production('${OP1}','${T1}',NULL)`).code,"invalid_arguments");
+ assert.equal(snap(),s0,"refusals wrote no switch change");
+ // wrong name on a provisioned tenant
+ const db2=clone();
+ prov(db2,OP1,T1,A1);
+ for(const wrong of ["wrong","","متجر","  Second Store "]){
+  const r=approve(db2,"aaaa0000-0000-4000-8000-000000000009",T1,wrong);
+  assert.equal(r.code,"name_mismatch",JSON.stringify(wrong));
+ }
+ assert.equal(flags(db2,T1),"true/true/false","wrong names change nothing");
+ // the registered channel is no longer connected
+ ok(db2,{sql:`UPDATE public.channel_accounts SET status='needs_reauth' WHERE id='${A1}'`},"disconnect");
+ assert.equal(approve(db2,"aaaa0000-0000-4000-8000-000000000010",T1,"متجر الأول").code,"no_connected_channel");
+ assert.equal(flags(db2,T1),"true/true/false");
+ assert.equal(val(db2,`SELECT string_agg(DISTINCT reason,',' ORDER BY reason) FROM public.automation_flow_provisioning_audit WHERE action='approve_production' AND outcome='rejected'`,"postgres"),
+  "name_mismatch,no_connected_channel");
+});
+
+test("approve rate limit: one applied approval per minute per operator, separate from the provision window",{skip},()=>{
+ const db=clone();
+ prov(db,OP1,T1,A1);                       // provision window starts for OP1
+ prov(db,OP2,T2,A2);
+ assert.equal(approve(db,OP1,T1,"متجر الأول").outcome,"applied","approving right after provisioning is NOT throttled by the provision window");
+ const limited=approve(db,OP1,T2,"Second Store");
+ assert.deepEqual([limited.ok,limited.code],[false,"rate_limited"]);
+ assert.ok(limited.retry_after_seconds>=1&&limited.retry_after_seconds<=60);
+ assert.equal(flags(db,T2),"true/true/false","throttled approval changed nothing");
+ assert.equal(approve(db,OP2,T2,"Second Store").outcome,"applied","another operator is not throttled");
+ // expired window
+ const db2=clone();
+ prov(db2,OP1,T1,A1);
+ ok(db2,{sql:`INSERT INTO public.automation_flow_provisioning_audit(operator_user_id,action,outcome,reason,tenant_id,created_at)
+  VALUES('${OP1}','approve_production','applied','production_approved','${T2}',now()-interval '61 seconds')`},"old row");
+ assert.equal(approve(db2,OP1,T1,"متجر الأول").outcome,"applied");
+});
+
+test("approve ALL-OR-NOTHING: a failure after the switch update, or in the audit insert, rolls back everything",{skip},()=>{
+ let db=clone();
+ prov(db,OP1,T1,A1);
+ ok(db,{sql:`CREATE FUNCTION public.boom() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'audit failure'; END $$;
+  CREATE TRIGGER boom BEFORE INSERT ON public.automation_flow_provisioning_audit FOR EACH ROW
+   WHEN (NEW.action='approve_production' AND NEW.outcome='applied') EXECUTE FUNCTION public.boom();`},"inject");
+ fails(db,{sql:`SELECT public.flow_approve_production('${OP2}','${T1}','متجر الأول')`,role:"service_role"},/audit failure/);
+ assert.equal(flags(db,T1),"true/true/false","the switch update was rolled back with the failed audit insert");
+ assert.equal(count(db,"SELECT count(*) FROM public.automation_flow_provisioning_audit WHERE action='approve_production'"),0);
+ db=clone();
+ prov(db,OP1,T1,A1);
+ ok(db,{sql:`CREATE FUNCTION public.boom() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'update failure'; END $$;
+  CREATE TRIGGER boom BEFORE UPDATE ON public.automation_flow_tenant_switches FOR EACH ROW EXECUTE FUNCTION public.boom();`},"inject");
+ fails(db,{sql:`SELECT public.flow_approve_production('${OP2}','${T1}','متجر الأول')`,role:"service_role"},/update failure/);
+ assert.equal(flags(db,T1),"true/true/false");
+ assert.equal(count(db,"SELECT count(*) FROM public.automation_flow_provisioning_audit WHERE action='approve_production'"),0);
+});
+
+test("approve privileges: only service_role may execute it",{skip},()=>{
+ const db=clone();
+ for(const role of ["anon","authenticated"])
+  fails(db,{sql:`SELECT public.flow_approve_production('${OP1}','${T1}','x')`,role},/permission denied/);
+ assert.equal(val(db,`SELECT has_function_privilege('public','public.flow_approve_production(uuid,uuid,text)','EXECUTE')`),"f");
+ assert.equal(val(db,`SELECT has_function_privilege('service_role','public.flow_approve_production(uuid,uuid,text)','EXECUTE')`),"t");
+ // service_role still has no direct write on the switches: approval can only happen through the audited function
+ fails(db,{sql:`UPDATE public.automation_flow_tenant_switches SET production_approved=true`,role:"service_role"},/permission denied/);
 });

@@ -51,11 +51,11 @@ Operator must poll `system_alerts_status` daily until proactive notification is 
 - Monitoring: four snapshots at +6h/+12h/+18h/+24h (23:56Z, 05:56Z, 11:56Z, 17:56Z). Intervene only on a new alert or a tick non-200 rate above 5%, and ask before rolling back. Final success requires 24h clean.
 - Rollback: `SELECT cron.unschedule('milanochat-inbound-recovery-v1'); UPDATE public.automation_inbound_recovery_tenants SET enabled=false;` then set `FLOW_INBOUND_RECOVERY_ENABLED=false`.
 
-## Provisioning automation: ready for review (DRAFT PR, NOT merged, NOT deployed)
-- Operator-approved path for the 3 manual enablement steps: Edge Function `flow-provisioning` -> atomic SQL functions (migration `20261130090000_flow_provisioning`, audit table, rollback) -> operator page `#/admin/flow-provisioning`. ADR-010 is PROPOSED.
-- Step 3 (the `FLOW_DURABLE_CANARY_ACCOUNT_ID` secret) stays manual by design: the page reports `partial` and lists the exact ids to add or remove.
-- Needs owner approval before merge: operators become cross-tenant for this purpose, and the canary registry becomes writable through an audited definer function.
-- Not registered in any deploy script or workflow; nothing was applied to production.
+## Provisioning automation: ready for review (DRAFT PR #240, NOT merged, NOT deployed)
+- Operator-approved path for the manual enablement steps: Edge Function `flow-provisioning` -> atomic SQL functions (migration `20261130090000_flow_provisioning`, audit table, rollback) -> operator page `#/admin/flow-provisioning`. ADR-010 is ACCEPTED (operator decisions 2026-11-29).
+- Two separate steps: `provision_tenant` = TEST MODE only (`enabled=true, test_only=true, production_approved=false`); `approve_production` = a separate action that needs the typed tenant name. Provisioning never grants production approval.
+- The `FLOW_DURABLE_CANARY_ACCOUNT_ID` secret step stays manual by design: the page reports `partial` and lists the exact ids to add or remove.
+- Still needed before it goes live: merge, apply the migration, register and deploy the function (each its own explicit go). Nothing was applied to production.
 
 ## Must NOT be reopened
 - Q3 (uncertain delivery lifecycle): CLOSED.

@@ -3,7 +3,10 @@
 --
 -- WHAT THIS ADDS (nothing here changes any existing object or row):
 --   * automation_flow_provisioning_audit  append-only log (who / what / outcome).
---   * flow_provision_tenant(...)          ONE atomic, idempotent, rate-limited operation.
+--   * flow_provision_tenant(...)          ONE atomic, idempotent, rate-limited operation. TEST MODE ONLY:
+--                                         enabled=true, test_only=true, production_approved=false.
+--   * flow_approve_production(...)        SEPARATE, explicit step: production_approved=true, test_only=false.
+--                                         Needs the exact tenant name; never implied by provisioning.
 --   * flow_deprovision_tenant(...)        disables the tenant switch; keeps every row.
 --   * flow_provisioning_status()          read model for the operator page.
 --
@@ -11,12 +14,14 @@
 --   The registry automation_flow_canary_accounts was deliberately writable ONLY by
 --   the table owner (migration 20261029170000: "no Edge Function or leaked service
 --   key can register a canary"). This migration does NOT grant any table privilege
---   to service_role. Instead the three functions below are SECURITY DEFINER, owned
+--   to service_role. Instead the functions below are SECURITY DEFINER, owned
 --   by the migration role, EXECUTE-able by service_role ONLY (revoked from PUBLIC,
 --   anon and authenticated), and each one:
 --     - takes an explicit operator id and writes an audit row for every call,
 --     - validates the tenant, the channel account and the platform itself,
 --     - can only ever write the exact rows described above, nothing else.
+--   The production approval is deliberately NOT part of provisioning (operator decision): a provisioned tenant
+--   stays in test mode until someone runs flow_approve_production with the typed tenant name.
 --   The Edge Function flow-provisioning authenticates the operator (verified auth
 --   user id in FLOW_OPERATOR_USER_IDS) before calling them. This is a conscious,
 --   narrow relaxation of the "owner only" rule and needs explicit owner approval.
@@ -52,7 +57,7 @@ CREATE TABLE IF NOT EXISTS public.automation_flow_provisioning_audit(
  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  operator_user_id uuid NOT NULL,
  action text NOT NULL CONSTRAINT automation_flow_provisioning_audit_action_chk
-  CHECK(action IN ('provision','deprovision')),
+  CHECK(action IN ('provision','deprovision','approve_production')),
  outcome text NOT NULL CONSTRAINT automation_flow_provisioning_audit_outcome_chk
   CHECK(outcome IN ('applied','noop','rejected')),
  reason text NOT NULL CONSTRAINT automation_flow_provisioning_audit_reason_chk
@@ -65,8 +70,8 @@ CREATE TABLE IF NOT EXISTS public.automation_flow_provisioning_audit(
 );
 COMMENT ON TABLE public.automation_flow_provisioning_audit IS 'CREATED_BY_20261130090000_FLOW_PROVISIONING';
 CREATE INDEX IF NOT EXISTS automation_flow_provisioning_audit_rate_idx
- ON public.automation_flow_provisioning_audit(operator_user_id,created_at DESC)
- WHERE action='provision' AND outcome='applied';
+ ON public.automation_flow_provisioning_audit(operator_user_id,action,created_at DESC)
+ WHERE outcome='applied' AND action IN ('provision','approve_production');
 CREATE INDEX IF NOT EXISTS automation_flow_provisioning_audit_tenant_idx
  ON public.automation_flow_provisioning_audit(tenant_id,created_at DESC);
 
@@ -99,7 +104,8 @@ DECLARE
  v_last timestamptz;
  v_active boolean;
  v_registered uuid;
- v_sw_on boolean := false;
+ v_sw_exists boolean;
+ v_sw_enabled boolean;
 BEGIN
  IF p_operator IS NULL OR p_tenant IS NULL OR p_account IS NULL OR p_platform IS NULL
   OR p_platform NOT IN ('instagram','whatsapp','facebook')
@@ -147,18 +153,25 @@ BEGIN
   RETURN jsonb_build_object('ok',false,'code','registry_conflict');
  END IF;
 
- SELECT (s.enabled AND s.production_approved AND NOT s.test_only) INTO v_sw_on
+ SELECT true,s.enabled INTO v_sw_exists,v_sw_enabled
   FROM public.automation_flow_tenant_switches s WHERE s.tenant_id=p_tenant;
- IF v_registered=p_account AND coalesce(v_sw_on,false) THEN
+ -- Already provisioned (switch enabled + this account registered): change NOTHING, whatever its approval state.
+ IF v_registered=p_account AND coalesce(v_sw_enabled,false) THEN
   INSERT INTO public.automation_flow_provisioning_audit(operator_user_id,action,outcome,reason,tenant_id,channel_account_id,platform)
    VALUES(p_operator,'provision','noop','already_provisioned',p_tenant,p_account,p_platform);
   RETURN jsonb_build_object('ok',true,'outcome','noop','tenant_id',p_tenant,'channel_account_id',p_account,'platform',p_platform);
  END IF;
 
- INSERT INTO public.automation_flow_tenant_switches(tenant_id,enabled,production_approved,test_only)
-  VALUES(p_tenant,true,true,false)
-  ON CONFLICT (tenant_id) DO UPDATE
-   SET enabled=true,production_approved=true,test_only=false,updated_at=now();
+ -- TEST MODE ONLY. Provisioning never grants the production approval. A switch that is already
+ -- enabled keeps its flags untouched (a live tenant is never downgraded or upgraded here); a missing or
+ -- disabled switch starts in test mode, so deprovision -> provision cannot silently bring production back.
+ IF v_sw_exists IS NULL THEN
+  INSERT INTO public.automation_flow_tenant_switches(tenant_id,enabled,test_only,production_approved)
+   VALUES(p_tenant,true,true,false);
+ ELSIF NOT v_sw_enabled THEN
+  UPDATE public.automation_flow_tenant_switches
+   SET enabled=true,test_only=true,production_approved=false,updated_at=now() WHERE tenant_id=p_tenant;
+ END IF;
  INSERT INTO public.automation_flow_canary_accounts(tenant_id,channel_account_id,platform,approved_by,note)
   VALUES(p_tenant,p_account,p_platform,'operator:'||p_operator::text,v_note)
   ON CONFLICT (tenant_id,platform) DO NOTHING;
@@ -209,6 +222,86 @@ BEGIN
 END $f$;
 COMMENT ON FUNCTION public.flow_deprovision_tenant(uuid,uuid,text) IS 'CREATED_BY_20261130090000_FLOW_PROVISIONING';
 
+-- ------------------------------------------------------- approve production
+-- SEPARATE from provisioning. Requires a provisioned tenant (switch enabled + registry row), a connected
+-- channel for every registered account and the exact tenant name. Rate limited like provisioning
+-- (one applied approval per minute per operator). Idempotent.
+CREATE OR REPLACE FUNCTION public.flow_approve_production(
+ p_operator uuid,p_tenant uuid,p_confirm_name text
+) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $f$
+DECLARE
+ v_name text;
+ v_active boolean;
+ v_last timestamptz;
+ v_enabled boolean;
+ v_approved boolean;
+ v_test_only boolean;
+ v_accounts jsonb;
+BEGIN
+ IF p_operator IS NULL OR p_tenant IS NULL OR p_confirm_name IS NULL THEN
+  RETURN jsonb_build_object('ok',false,'code','invalid_arguments');
+ END IF;
+ PERFORM pg_advisory_xact_lock(pg_catalog.hashtextextended('flow_provisioning_op:'||p_operator::text,0));
+ PERFORM pg_advisory_xact_lock(pg_catalog.hashtextextended('flow_provisioning_tenant:'||p_tenant::text,0));
+
+ SELECT max(a.created_at) INTO v_last FROM public.automation_flow_provisioning_audit a
+  WHERE a.operator_user_id=p_operator AND a.action='approve_production' AND a.outcome='applied';
+ IF v_last IS NOT NULL AND v_last > now() - interval '60 seconds' THEN
+  INSERT INTO public.automation_flow_provisioning_audit(operator_user_id,action,outcome,reason,tenant_id)
+   VALUES(p_operator,'approve_production','rejected','rate_limited',p_tenant);
+  RETURN jsonb_build_object('ok',false,'code','rate_limited',
+   'retry_after_seconds',greatest(1,ceil(extract(epoch FROM (v_last + interval '60 seconds' - now())))::int));
+ END IF;
+
+ SELECT t.business_name,t.is_active INTO v_name,v_active FROM public.tenants t WHERE t.id=p_tenant;
+ IF NOT FOUND THEN
+  INSERT INTO public.automation_flow_provisioning_audit(operator_user_id,action,outcome,reason,tenant_id)
+   VALUES(p_operator,'approve_production','rejected','tenant_not_found',p_tenant);
+  RETURN jsonb_build_object('ok',false,'code','tenant_not_found');
+ END IF;
+ IF btrim(p_confirm_name) IS DISTINCT FROM btrim(v_name) THEN
+  INSERT INTO public.automation_flow_provisioning_audit(operator_user_id,action,outcome,reason,tenant_id)
+   VALUES(p_operator,'approve_production','rejected','name_mismatch',p_tenant);
+  RETURN jsonb_build_object('ok',false,'code','name_mismatch');
+ END IF;
+ IF v_active IS DISTINCT FROM true THEN
+  INSERT INTO public.automation_flow_provisioning_audit(operator_user_id,action,outcome,reason,tenant_id)
+   VALUES(p_operator,'approve_production','rejected','tenant_inactive',p_tenant);
+  RETURN jsonb_build_object('ok',false,'code','tenant_inactive');
+ END IF;
+
+ SELECT s.enabled,s.production_approved,s.test_only INTO v_enabled,v_approved,v_test_only
+  FROM public.automation_flow_tenant_switches s WHERE s.tenant_id=p_tenant;
+ SELECT coalesce(jsonb_agg(jsonb_build_object('channel_account_id',r.channel_account_id,'platform',r.platform)
+   ORDER BY r.platform),'[]'::jsonb) INTO v_accounts
+  FROM public.automation_flow_canary_accounts r WHERE r.tenant_id=p_tenant;
+ IF coalesce(v_enabled,false) IS NOT TRUE OR v_accounts='[]'::jsonb THEN
+  INSERT INTO public.automation_flow_provisioning_audit(operator_user_id,action,outcome,reason,tenant_id)
+   VALUES(p_operator,'approve_production','rejected','not_provisioned',p_tenant);
+  RETURN jsonb_build_object('ok',false,'code','not_provisioned');
+ END IF;
+ -- Every registered account must still be a connected channel of this tenant.
+ IF EXISTS(SELECT 1 FROM public.automation_flow_canary_accounts r WHERE r.tenant_id=p_tenant AND NOT EXISTS(
+   SELECT 1 FROM public.channel_accounts c WHERE c.id=r.channel_account_id AND c.tenant_id=p_tenant
+    AND c.platform=r.platform AND c.is_active IS NOT FALSE AND c.status IS NOT DISTINCT FROM 'active')) THEN
+  INSERT INTO public.automation_flow_provisioning_audit(operator_user_id,action,outcome,reason,tenant_id)
+   VALUES(p_operator,'approve_production','rejected','no_connected_channel',p_tenant);
+  RETURN jsonb_build_object('ok',false,'code','no_connected_channel');
+ END IF;
+ IF v_approved IS TRUE AND v_test_only IS FALSE THEN
+  INSERT INTO public.automation_flow_provisioning_audit(operator_user_id,action,outcome,reason,tenant_id)
+   VALUES(p_operator,'approve_production','noop','already_approved',p_tenant);
+  RETURN jsonb_build_object('ok',true,'outcome','noop','tenant_id',p_tenant,'accounts',v_accounts);
+ END IF;
+ UPDATE public.automation_flow_tenant_switches
+  SET production_approved=true,test_only=false,updated_at=now() WHERE tenant_id=p_tenant;
+ INSERT INTO public.automation_flow_provisioning_audit(operator_user_id,action,outcome,reason,tenant_id)
+  VALUES(p_operator,'approve_production','applied','production_approved',p_tenant);
+ RETURN jsonb_build_object('ok',true,'outcome','applied','tenant_id',p_tenant,'accounts',v_accounts);
+END $f$;
+COMMENT ON FUNCTION public.flow_approve_production(uuid,uuid,text) IS 'CREATED_BY_20261130090000_FLOW_PROVISIONING';
+
 -- ------------------------------------------------------------------- status
 CREATE OR REPLACE FUNCTION public.flow_provisioning_status() RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public AS $f$
@@ -232,9 +325,11 @@ COMMENT ON FUNCTION public.flow_provisioning_status() IS 'CREATED_BY_20261130090
 
 REVOKE ALL ON FUNCTION public.flow_provision_tenant(uuid,uuid,uuid,text,text) FROM PUBLIC,anon,authenticated;
 REVOKE ALL ON FUNCTION public.flow_deprovision_tenant(uuid,uuid,text) FROM PUBLIC,anon,authenticated;
+REVOKE ALL ON FUNCTION public.flow_approve_production(uuid,uuid,text) FROM PUBLIC,anon,authenticated;
 REVOKE ALL ON FUNCTION public.flow_provisioning_status() FROM PUBLIC,anon,authenticated;
 REVOKE ALL ON FUNCTION public.flow_provisioning_audit_immutable() FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.flow_provision_tenant(uuid,uuid,uuid,text,text) TO service_role;
 GRANT EXECUTE ON FUNCTION public.flow_deprovision_tenant(uuid,uuid,text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.flow_approve_production(uuid,uuid,text) TO service_role;
 GRANT EXECUTE ON FUNCTION public.flow_provisioning_status() TO service_role;
 COMMIT;

@@ -50,7 +50,7 @@ test("origin, method, bearer, body and JWT problems are refused before any datab
 });
 
 test("OPERATOR AUTH ENFORCED: a non-operator is refused on every action with zero rpc calls",async()=>{
- for(const body of [{action:"list_status"},PROVISION,{action:"deprovision_tenant",tenantId:T,confirmName:"x"}]){
+ for(const body of [{action:"list_status"},PROVISION,{action:"approve_production",tenantId:T,confirmName:"x"},{action:"deprovision_tenant",tenantId:T,confirmName:"x"}]){
   const h=harness({user:OTHER});
   const r=await h.call(body);
   assert.equal(r.status,403);
@@ -84,6 +84,12 @@ test("identity is the verified JWT user: operator ids smuggled in the body are i
  assert.equal(h.calls.length,1);
  assert.equal(h.calls[0].args.p_operator,OP);
  assert.deepEqual(Object.keys(h.calls[0].args).sort(),["p_account","p_note","p_operator","p_platform","p_tenant"]);
+ // DECOUPLED: provisioning can never carry (or be tricked into carrying) a production approval
+ const h2=harness();
+ await h2.call({...PROVISION,production_approved:true,productionApproved:true,test_only:false,testOnly:false,approve:true});
+ assert.equal(h2.calls.length,1);
+ assert.equal(h2.calls[0].fn,"flow_provision_tenant");
+ assert.doesNotMatch(JSON.stringify(h2.calls[0].args),/approv|test_only|testOnly/i);
 });
 
 // ------------------------------------------------------------- validation
@@ -92,7 +98,9 @@ test("invalid input never reaches the database",async()=>{
   {...PROVISION,tenantId:"x"},{...PROVISION,channelAccountId:"x"},{...PROVISION,platform:"telegram"},{...PROVISION,platform:undefined},
   {...PROVISION,note:"n".repeat(501)},{...PROVISION,note:5},
   {action:"deprovision_tenant",tenantId:T},{action:"deprovision_tenant",tenantId:T,confirmName:"  "},
-  {action:"deprovision_tenant",tenantId:"x",confirmName:"a"}];
+  {action:"deprovision_tenant",tenantId:"x",confirmName:"a"},
+  {action:"approve_production",tenantId:T},{action:"approve_production",tenantId:T,confirmName:"  "},
+  {action:"approve_production",tenantId:"x",confirmName:"a"},{action:"approve_production",tenantId:T,confirmName:"n".repeat(201)}];
  for(const b of bad){
   const h=harness();
   const r=await h.call(b);
@@ -150,6 +158,47 @@ test("idempotent noop is a success and still reports pending secret work",async(
  assert.equal(j.secretActions.length,1);
 });
 
+// ------------------------------------------------------- approve production
+test("APPROVE: exactly ONE rpc with the typed name; identity from the JWT; separate from provisioning",async()=>{
+ const accounts=[{channel_account_id:A,platform:"instagram"},{channel_account_id:A2,platform:"whatsapp"}];
+ const h=harness({secret:A2,rpc:()=>({data:{ok:true,outcome:"applied",accounts},error:null})});
+ const r=await h.call({action:"approve_production",tenantId:T,confirmName:"Store",operatorId:OTHER,p_operator:OTHER,production_approved:false});
+ const j=await body(r);
+ assert.equal(r.status,200);
+ assert.deepEqual(h.calls.map(c=>[c.fn,c.args]),[["flow_approve_production",{p_operator:OP,p_tenant:T,p_confirm_name:"Store"}]]);
+ assert.equal(j.outcome,"applied");
+ // only the registered accounts missing from the secret still have to be added
+ assert.deepEqual(j.secretActions,[{action:"add",channelAccountId:A,platform:"instagram"}]);
+ const inSecret=harness({secret:`${A},${A2}`,rpc:()=>({data:{ok:true,outcome:"noop",accounts},error:null})});
+ assert.deepEqual((await body(await inSecret.call({action:"approve_production",tenantId:T,confirmName:"Store"}))).secretActions,[]);
+ const unreadable=harness({secret:undefined,rpc:()=>({data:{ok:true,outcome:"applied",accounts},error:null})});
+ assert.equal((await body(await unreadable.call({action:"approve_production",tenantId:T,confirmName:"Store"}))).secretActions.length,2);
+});
+
+test("APPROVE: SQL refusals map to precise statuses (name mismatch, not provisioned, no channel, rate limit with Retry-After)",async()=>{
+ const cases:Array<[string,number]>=[["name_mismatch",409],["not_provisioned",409],["no_connected_channel",409],["tenant_inactive",409],["tenant_not_found",404],["rate_limited",429],["invalid_arguments",400],["something_new",409]];
+ for(const [code,status] of cases){
+  const h=harness({rpc:()=>({data:{ok:false,code,retry_after_seconds:code==="rate_limited"?17:undefined},error:null})});
+  const r=await h.call({action:"approve_production",tenantId:T,confirmName:"Store"});
+  assert.equal(r.status,status,code);
+  const j=await body(r);
+  assert.equal(j.ok,false);assert.equal(j.code,code);
+  if(code==="rate_limited"){assert.equal(r.headers.get("retry-after"),"17");assert.equal(j.retryAfterSeconds,17);}
+ }
+});
+
+test("APPROVE ALL-OR-NOTHING at the API: an rpc failure is one 500 with no second call and no leak",async()=>{
+ for(const rpc of [()=>({data:null,error:{code:"XX000"}}),()=>new Error("network"),()=>({data:"nonsense",error:null})]){
+  const h=harness({rpc});
+  const r=await h.call({action:"approve_production",tenantId:T,confirmName:"Store"});
+  const j=await body(r);
+  assert.equal(r.status,500);
+  assert.match(j.error,/nothing was changed/);
+  assert.equal(h.calls.length,1);
+  assert.doesNotMatch(JSON.stringify(j),/XX000|network/);
+ }
+});
+
 // ----------------------------------------------------------- deprovision
 test("DEPROVISION cleanup: one rpc with the typed name, and only still-allowlisted ids are listed for removal",async()=>{
  const h=harness({secret:`${A},${A2}`,rpc:()=>({data:{ok:true,outcome:"applied",accounts:[
@@ -177,7 +226,15 @@ test("status derivation: enabled / disabled / partial and the exact secret actio
  assert.deepEqual(deriveState(row({registry:[]}),s(A)).issues,["registry_missing"]);
  // never provisioned, or test-only, or deprovisioned and cleaned up
  assert.equal(deriveState(row({switch:null,registry:[]}),s(A2)).state,"disabled");
- assert.equal(deriveState(row({switch:{enabled:true,production_approved:false,test_only:true}}),s(A2)).state,"disabled");
+ // provisioned in TEST MODE (not production-approved): its own state, with the same registry/secret checks
+ const TEST={enabled:true,production_approved:false,test_only:true};
+ assert.deepEqual(deriveState(row({switch:TEST}),s(A)),{state:"test",issues:[],secretActions:[]});
+ assert.deepEqual(deriveState(row({switch:TEST}),s(A2)),{state:"partial",issues:["secret_missing"],secretActions:[{action:"add",channelAccountId:A,platform:"instagram"}]});
+ assert.deepEqual(deriveState(row({switch:TEST,registry:[]}),s(A)).issues,["registry_missing"]);
+ assert.deepEqual(deriveState(row({switch:TEST}),s(undefined)).issues,["secret_unreadable"]);
+ assert.equal(deriveState(row({switch:{enabled:true,production_approved:true,test_only:true}}),s(A)).state,"test","approved but still test_only is NOT production");
+ assert.equal(deriveState(row({switch:{enabled:true,production_approved:false,test_only:false}}),s(A)).state,"test","enabled without approval is NOT production");
+ assert.equal(deriveState(row({switch:{enabled:false,production_approved:false,test_only:true}}),s(A2)).state,"disabled");
  assert.equal(deriveState(row({switch:{enabled:false,production_approved:true,test_only:false}}),s(A2)).state,"disabled");
  // deprovisioned but the id is still in the secret => partial: remove it
  assert.deepEqual(deriveState(row({switch:{enabled:false,production_approved:true,test_only:false}}),s(A)),
@@ -207,4 +264,13 @@ test("the handler has NO table access: Deps exposes only rpc, and the source nev
  assert.match(src,/rpc:\(fn:string,args:Record<string,unknown>\)/);
  const idx=readFileSync("supabase/functions/flow-provisioning/index.ts","utf8");
  assert.doesNotMatch(idx,/\.from\(/);
+});
+
+test("parseRequest: approve_production needs a UUID tenant and a confirmation name, like deprovision",()=>{
+ assert.deepEqual(parseRequest({action:"approve_production",tenantId:T,confirmName:"Store"}),{ok:true,action:"approve_production",tenantId:T,confirmName:"Store"});
+ assert.equal(parseRequest({action:"approve_production",tenantId:T}).ok,false);
+ assert.equal(parseRequest({action:"approve_production",tenantId:"x",confirmName:"a"}).ok,false);
+ // production fields on a provision request are not part of the parsed shape at all
+ const p=parseRequest({...PROVISION,production_approved:true,test_only:false}) as any;
+ assert.deepEqual(Object.keys(p).sort(),["action","channelAccountId","note","ok","platform","tenantId"]);
 });

@@ -4,19 +4,20 @@ import { FUNCTIONS_BASE } from "../lib/api";
 
 /* تفعيل التدفقات المتقدمة للعملاء — للمشغّل فقط (ADR-010، مقترح).
    الصلاحية تُتحقق في الخادم (FLOW_OPERATOR_USER_IDS)؛ هذه الصفحة لا تكتب في قاعدة البيانات أبدًا،
-   وكل تغيير هو طلب واحد إلى الدالة flow-provisioning يُسجَّل باسم المشغّل. */
+   وكل تغيير هو طلب واحد إلى الدالة flow-provisioning يُسجَّل باسم المشغّل.
+   التفعيل تجريبي فقط؛ الاعتماد للإنتاج خطوة منفصلة تتطلب كتابة اسم العميل. */
 type Ref = { channel_account_id: string; platform: string };
 type SecretAction = { action: "add" | "remove"; channelAccountId: string; platform: string };
 type Row = {
   tenant_id: string; business_name: string; is_active: boolean;
   switch: { enabled: boolean; production_approved: boolean; test_only: boolean } | null;
   registry: Ref[]; connected_accounts: Ref[];
-  state: "enabled" | "disabled" | "partial"; issues: string[]; secretActions: SecretAction[];
+  state: "enabled" | "test" | "disabled" | "partial"; issues: string[]; secretActions: SecretAction[];
 };
-type Dialog = { kind: "provision" | "deprovision"; row: Row; account?: Ref } | null;
+type Dialog = { kind: "provision" | "approve" | "deprovision"; row: Row; account?: Ref } | null;
 
 const SECRET = "FLOW_DURABLE_CANARY_ACCOUNT_ID";
-const STATE_TEXT = { enabled: "مفعّل", disabled: "غير مفعّل", partial: "ناقص — يحتاج إجراء" } as const;
+const STATE_TEXT = { enabled: "مفعّل للإنتاج", test: "تجريبي (غير معتمد للإنتاج)", disabled: "غير مفعّل", partial: "ناقص — يحتاج إجراء" } as const;
 const ISSUE_TEXT: Record<string, string> = {
   switch_off: "مفتاح العميل مغلق", registry_missing: "الحساب غير مسجّل في السجل",
   secret_missing: `معرّف الحساب غير موجود في السر ${SECRET}`, secret_stale: `معرّف الحساب ما زال في السر ${SECRET}`,
@@ -25,11 +26,13 @@ const ISSUE_TEXT: Record<string, string> = {
 const ERROR_TEXT: Record<string, string> = {
   tenant_not_found: "العميل غير موجود", tenant_inactive: "العميل غير مفعّل في المنصة",
   no_connected_channel: "لا يوجد حساب قناة متصل لهذا العميل", registry_conflict: "حساب آخر مسجّل لهذا العميل والمنصة",
-  name_mismatch: "اسم العميل المكتوب لا يطابق", invalid_arguments: "بيانات غير صالحة",
+  name_mismatch: "اسم العميل المكتوب لا يطابق", not_provisioned: "فعّل العميل تجريبيًا أولًا ثم اعتمده للإنتاج", invalid_arguments: "بيانات غير صالحة",
 };
 const env = ((import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {});
 const platformName = (p: string) => (p === "instagram" ? "Instagram" : p === "facebook" ? "Facebook" : p === "whatsapp" ? "WhatsApp" : p);
 const shortId = (id: string) => id.slice(0, 8);
+const provisioned = (r: Row) => r.switch?.enabled === true && r.registry.length > 0;
+const inProduction = (r: Row) => r.switch?.enabled === true && r.switch.production_approved && !r.switch.test_only;
 
 async function post<T>(token: string, body: Record<string, unknown>): Promise<T> {
   const res = await fetch(`${FUNCTIONS_BASE}/flow-provisioning`, {
@@ -83,16 +86,20 @@ export default function AdminFlowProvisioning() {
   const confirm = async () => {
     if (!token || !dialog || busy) return;
     const { kind, row, account } = dialog;
-    if (kind === "deprovision" && typed.trim() !== row.business_name.trim()) return;
+    if (kind !== "provision" && typed.trim() !== row.business_name.trim()) return;
     setBusy(true); setMsg(null);
     try {
+      type Reply = { outcome: string; secretActions: SecretAction[] };
+      // Provisioning sends NO approval field of any kind: production approval is only ever the separate action below.
       const r = kind === "provision" && account
-        ? await post<{ outcome: string; secretActions: SecretAction[] }>(token, {
-          action: "provision_tenant", tenantId: row.tenant_id, channelAccountId: account.channel_account_id, platform: account.platform })
-        : await post<{ outcome: string; secretActions: SecretAction[] }>(token, {
-          action: "deprovision_tenant", tenantId: row.tenant_id, confirmName: typed });
+        ? await post<Reply>(token, { action: "provision_tenant", tenantId: row.tenant_id, channelAccountId: account.channel_account_id, platform: account.platform })
+        : kind === "approve"
+          ? await post<Reply>(token, { action: "approve_production", tenantId: row.tenant_id, confirmName: typed })
+          : await post<Reply>(token, { action: "deprovision_tenant", tenantId: row.tenant_id, confirmName: typed });
       setTodo(r.secretActions ?? []);
-      setMsg({ ok: true, text: r.outcome === "noop" ? "لا تغيير: الحالة المطلوبة قائمة بالفعل" : kind === "provision" ? "تم التفعيل وسُجّل باسمك" : "تم الإيقاف وسُجّل باسمك" });
+      setMsg({ ok: true, text: r.outcome === "noop" ? "لا تغيير: الحالة المطلوبة قائمة بالفعل"
+        : kind === "provision" ? "تم التفعيل التجريبي وسُجّل باسمك؛ الاعتماد للإنتاج خطوة منفصلة"
+        : kind === "approve" ? "تم الاعتماد للإنتاج وسُجّل باسمك" : "تم الإيقاف وسُجّل باسمك" });
       setDialog(null); setTyped("");
       await load();
     } catch (e) {
@@ -158,8 +165,10 @@ export default function AdminFlowProvisioning() {
                       </select>
                     </label>)}
                 <div className="flex flex-wrap gap-2">
-                  <button type="button" className={btn} data-testid={`flow-prov-provision-${row.tenant_id}`} disabled={busy || !acc || !row.is_active || row.state === "enabled"}
-                    onClick={() => acc && setDialog({ kind: "provision", row, account: acc })}>تفعيل</button>
+                  <button type="button" className={btn} data-testid={`flow-prov-provision-${row.tenant_id}`} disabled={busy || !acc || !row.is_active || provisioned(row)}
+                    onClick={() => acc && setDialog({ kind: "provision", row, account: acc })}>تفعيل تجريبي</button>
+                  <button type="button" className={btn} data-testid={`flow-prov-approve-${row.tenant_id}`} disabled={busy || !provisioned(row) || inProduction(row)}
+                    onClick={() => { setTyped(""); setDialog({ kind: "approve", row }); }}>اعتماد للإنتاج</button>
                   <button type="button" className={btn} data-testid={`flow-prov-deprovision-${row.tenant_id}`} disabled={busy || row.state === "disabled"}
                     onClick={() => { setTyped(""); setDialog({ kind: "deprovision", row }); }}>إيقاف</button>
                 </div>
@@ -173,23 +182,25 @@ export default function AdminFlowProvisioning() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3" dir="rtl">
           <section role="dialog" aria-modal="true" aria-labelledby="flow-prov-dialog-title" data-testid="flow-prov-dialog"
             className="w-full max-w-md rounded-2xl border border-verde/30 bg-pine p-5 text-bone">
-            <h2 id="flow-prov-dialog-title" className="font-bold mb-2">{dialog.kind === "provision" ? "تأكيد التفعيل" : "تأكيد الإيقاف"}</h2>
+            <h2 id="flow-prov-dialog-title" className="font-bold mb-2">{dialog.kind === "provision" ? "تأكيد التفعيل التجريبي" : dialog.kind === "approve" ? "تأكيد الاعتماد للإنتاج" : "تأكيد الإيقاف"}</h2>
             {dialog.kind === "provision" && dialog.account ? (
               <p className="text-sm mb-4">
-                سيُفعَّل التدفق المتقدم للعميل <b data-testid="flow-prov-dialog-name">{dialog.row.business_name}</b> على حساب {platformName(dialog.account.platform)} ({shortId(dialog.account.channel_account_id)}).
-                سيبدأ العمل فعليًا بعد إضافة المعرّف إلى السر.
+                سيُفعَّل التدفق المتقدم للعميل <b data-testid="flow-prov-dialog-name">{dialog.row.business_name}</b> على حساب {platformName(dialog.account.platform)} ({shortId(dialog.account.channel_account_id)}) في <b>الوضع التجريبي فقط</b>.
+                لن يخدم عملاء حقيقيين حتى تعتمده للإنتاج بخطوة منفصلة، ويلزم أيضًا إضافة المعرّف إلى السر.
               </p>
             ) : (
               <>
-                <p className="text-sm mb-2">سيُغلق مفتاح العميل <b data-testid="flow-prov-dialog-name">{dialog.row.business_name}</b> ويبقى السجل للتدقيق. اكتب اسم العميل للتأكيد:</p>
+                <p className="text-sm mb-2">{dialog.kind === "approve"
+                  ? <>سيُعتمد العميل <b data-testid="flow-prov-dialog-name">{dialog.row.business_name}</b> للإنتاج: سيخدم التدفق ردودًا حقيقية لعملائه. اكتب اسم العميل للتأكيد:</>
+                  : <>سيُغلق مفتاح العميل <b data-testid="flow-prov-dialog-name">{dialog.row.business_name}</b> ويبقى السجل للتدقيق. اكتب اسم العميل للتأكيد:</>}</p>
                 <input data-testid="flow-prov-name-input" aria-label="اسم العميل للتأكيد" autoFocus value={typed} onChange={(e) => setTyped(e.target.value)}
                   className="w-full min-h-[44px] rounded-xl bg-night/60 border border-verde/20 px-3 text-bone mb-4" />
               </>
             )}
             <div className="flex gap-2">
               <button type="button" className={btn} data-testid="flow-prov-confirm" onClick={() => void confirm()}
-                disabled={busy || (dialog.kind === "deprovision" && typed.trim() !== dialog.row.business_name.trim())}>
-                {dialog.kind === "provision" ? "تفعيل" : "إيقاف"}</button>
+                disabled={busy || (dialog.kind !== "provision" && typed.trim() !== dialog.row.business_name.trim())}>
+                {dialog.kind === "provision" ? "تفعيل تجريبي" : dialog.kind === "approve" ? "اعتماد للإنتاج" : "إيقاف"}</button>
               <button type="button" className={btn} data-testid="flow-prov-cancel" onClick={closeDialog} disabled={busy}>إلغاء</button>
             </div>
           </section>
