@@ -91,7 +91,7 @@ export default function CloudDraftPanel({ onClose, language, onDirtyChange }: Pr
         setNotice(english ? "A newer cloud revision exists. Reload and review." : "توجد مراجعة سحابية أحدث؛ أعد التحميل والمراجعة.");
       } else {
         // Raw status/code stays in the dev console only; users get a plain sentence.
-        if (import.meta.env?.DEV) console.warn("[cloud-draft] save failed:", result);
+        if ((import.meta as ImportMeta & { env?: Record<string, unknown> }).env?.DEV) console.warn("[cloud-draft] save failed:", result);
         setNotice(cloudSaveFailureText(result, english));
       }
     } catch {
