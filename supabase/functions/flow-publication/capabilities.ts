@@ -6,7 +6,7 @@
  * Output: booleans + stable reason codes. Never env names/values or ids.
  * Fail closed: anything not exactly true is OFF.
  */
-import {productionActivationAuthorized,type ProviderPlatform} from "../../../src/flow/serverPublicationValidation.ts";
+import {productionActivationAuthorized,testModeActivationAuthorized,type ProviderPlatform} from "../../../src/flow/serverPublicationValidation.ts";
 import {CAPABILITIES,type Capability,type AvailabilityEntry} from "../../../src/flow/requirements.ts";
 
 export type CapabilityReason=
@@ -17,6 +17,8 @@ export type CapabilityInputs={
  platform:ProviderPlatform;
  tenantActive:boolean;accountActive:boolean;agentEnabled:boolean;autoReply:boolean;
  globalEnabled:boolean;tenantEnabled:boolean;productionApproved:boolean;
+ /** automation_flow_tenant_switches.test_only (ADR-011 Q1: test mode activates the basic set). Optional: absent = false. */
+ testOnly?:boolean;
  /** FLOW_DURABLE_ACTIVATION_READY / INGRESS / canary account match / operator release / outbox / atomic debit / encryption key. */
  activationReady:boolean;durableIngress:boolean;canaryMatched:boolean;operatorReleased:boolean;
  outboxEnabled:boolean;atomicDebitReady:boolean;encryptionConfigured:boolean;
@@ -45,8 +47,10 @@ const COMMENT:Capability[]=["comment_trigger","public_reply","private_reply"];
 export function capabilityAvailability(i:CapabilityInputs):CapabilityReport{
  const t=(v:unknown)=>v===true;
  const accountReady=t(i.tenantActive)&&t(i.accountActive)&&t(i.agentEnabled)&&t(i.autoReply);
- const approved=t(i.globalEnabled)&&t(i.tenantEnabled)&&t(i.productionApproved);
  const production=productionActivationAuthorized(i.platform,i.globalEnabled,i.tenantEnabled,i.productionApproved);
+ const testMode=testModeActivationAuthorized(i.platform,i.globalEnabled,i.tenantEnabled,i.testOnly,i.productionApproved);
+ const approved=(t(i.globalEnabled)&&t(i.tenantEnabled)&&t(i.productionApproved))||
+  (t(i.globalEnabled)&&t(i.tenantEnabled)&&t(i.testOnly));
  const commentAuthorized=productionActivationAuthorized(i.platform,i.globalEnabled,i.tenantEnabled,i.productionApproved,
   {commentTrigger:true,commentAutomationEnabled:t(i.commentAutomation),multichannelEnabled:t(i.multichannel)});
  const ops=t(i.activationReady)&&t(i.durableIngress)&&t(i.canaryMatched)&&t(i.operatorReleased)&&
@@ -58,7 +62,7 @@ export function capabilityAvailability(i:CapabilityInputs):CapabilityReport{
   let reason:CapabilityReason|null;
   if(c==="unsupported_block")reason="not_supported";
   else if(account)reason=account;
-  else if(BASIC.includes(c))reason=production?null:"channel_not_supported";
+  else if(BASIC.includes(c))reason=production||testMode?null:"channel_not_supported";
   else if(COMMENT.includes(c))
    reason=i.platform==="whatsapp"?"channel_not_supported":
     !t(i.commentAutomation)||!commentAuthorized?"comments_not_enabled":!ops?"advanced_not_enabled":null;

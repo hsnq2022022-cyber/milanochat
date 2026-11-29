@@ -13,7 +13,7 @@
 import {workersReleased} from "../_shared/workerRelease.ts";
 import {durableAccountAllowed} from "../_shared/durableAccounts.ts";
 import {
- publicationCanActivate,testCanaryArmed,productionActivationAuthorized,
+ publicationCanActivate,testCanaryArmed,productionActivationAuthorized,testModeActivationAuthorized,
  type ProviderPlatform,
  messageScopeActivationProblem,MESSAGE_SCOPE_PROBLEM_MESSAGES
 } from "../../../src/flow/serverPublicationValidation.ts";
@@ -81,11 +81,15 @@ export async function evaluateActivationGates(input:ActivationGateInput):Promise
   client.from("automation_flow_global_switch").select("enabled")
    .eq("singleton",true).maybeSingle(),
   client.from("automation_flow_tenant_switches")
-   .select("enabled,production_approved").eq("tenant_id",scope.tenantId)
+   .select("enabled,test_only,production_approved").eq("tenant_id",scope.tenantId)
    .maybeSingle()
  ]);
  if(globalSwitch.error||tenantSwitch.error)
   return error("Automation switches unavailable",503);
+ // ADR-011 Q1: database test mode activates the basic (text/condition) set only.
+ const testMode=testModeActivationAuthorized(
+  scope.platform,globalSwitch.data?.enabled,tenantSwitch.data?.enabled,
+  tenantSwitch.data?.test_only,tenantSwitch.data?.production_approved);
  const production=productionActivationAuthorized(
   scope.platform,globalSwitch.data?.enabled,
   tenantSwitch.data?.enabled,tenantSwitch.data?.production_approved);
@@ -97,7 +101,7 @@ export async function evaluateActivationGates(input:ActivationGateInput):Promise
   scope.platform,globalSwitch.data?.enabled,
   tenantSwitch.data?.enabled,tenantSwitch.data?.production_approved,
   {commentTrigger:true,...switches});
- if(!canary&&!production&&!commentPlatformAuthorized)
+ if(!canary&&!production&&!testMode&&!commentPlatformAuthorized)
   return error("Publication activation is disabled",423);
 
  // `any` as before (the untyped Db row): publicationCanActivate takes it unchanged.
@@ -179,7 +183,7 @@ export async function evaluateActivationGates(input:ActivationGateInput):Promise
  if(commentFlow)return {ok:true};
  // Not a comment flow: DM gating exactly as before (facebook/whatsapp DM
  // flows are never production-authorized; only the test canary remains).
- if(!canary&&!production)
+ if(!canary&&!production&&!testMode)
   return error("Publication activation is disabled",423);
  // V2 shape (text-only / condition): text-independent check, so a keyword
  // trigger is accepted only with >= 1 valid keyword (matched at reply time).

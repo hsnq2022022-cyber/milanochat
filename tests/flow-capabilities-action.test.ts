@@ -153,3 +153,25 @@ test("PARITY with the activate action: activates iff nothing required is unavail
  }
  assert.ok(checked===Object.keys(envs).length*Object.keys(DOCS).length&&activated>=20&&checked-activated>=40,checked+"/"+activated);
 });
+
+test("capabilities (ADR-011 Q1): test-mode tenant reports the BASIC set available, advanced blocks unavailable; same as the activate gate",async()=>{
+ const base={platform:"instagram" as const,tenantActive:true,accountActive:true,agentEnabled:true,autoReply:true,
+  globalEnabled:true,tenantEnabled:true,productionApproved:false,testOnly:true,activationReady:true,durableIngress:true,
+  canaryMatched:true,operatorReleased:true,outboxEnabled:true,atomicDebitReady:true,encryptionConfigured:true,
+  richButtons:true,scheduler:true,internalActions:true,mediaAllowed:true,aiStep:true,commentAutomation:true,multichannel:true};
+ const on=capabilityAvailability(base);
+ assert.equal(on.capabilities.text.available,true);
+ assert.equal(on.canPublish.basic,true);
+ assert.equal(on.canPublish.advanced,false);
+ assert.equal(on.capabilities.buttons.available,false);
+ assert.equal(on.capabilities.delay.available,false);
+ // Without test_only (and no production approval) nothing is approved.
+ const off=capabilityAvailability({...base,testOnly:false});
+ assert.equal(off.capabilities.text.available,false);
+ assert.equal(off.capabilities.text.reason,"account_not_approved");
+ // Omitted testOnly behaves exactly as before.
+ const {testOnly:_t,...legacy}=base;
+ assert.equal(capabilityAvailability(legacy).canPublish.basic,false);
+ // A paused account still wins.
+ assert.equal(capabilityAvailability({...base,autoReply:false}).capabilities.text.reason,"account_paused");
+});

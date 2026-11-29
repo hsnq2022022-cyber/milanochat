@@ -6,7 +6,7 @@
 import {workersReleased} from "../_shared/workerRelease.ts";
 import {createClient} from "npm:@supabase/supabase-js@2";
 import {
- preparePublishedDocument,productionActivationAuthorized,
+ preparePublishedDocument,productionActivationAuthorized,testModeActivationAuthorized,
  UUID_REGEX,VALID_FLOW_KEY,type ProviderPlatform,
  messageScopeActivationProblem,MESSAGE_SCOPE_PROBLEM_MESSAGES,runtimeUnsupportedRejection
 } from "../../../src/flow/serverPublicationValidation.ts";
@@ -217,7 +217,7 @@ export async function handleFlowPublication(req:Request,
     client.from("automation_flow_global_switch").select("enabled")
      .eq("singleton",true).maybeSingle(),
     client.from("automation_flow_tenant_switches")
-     .select("enabled,production_approved").eq("tenant_id",tenant.id).maybeSingle()
+     .select("enabled,test_only,production_approved").eq("tenant_id",tenant.id).maybeSingle()
    ]);
    if(accounts.error||globalSwitch.error||tenantSwitch.error)
     return error("Account list unavailable",503);
@@ -229,9 +229,13 @@ export async function handleFlowPublication(req:Request,
       return {
        id:a.id,platform:a.platform,is_active:a.is_active,
        // Unchanged: DM (any flow) activation for this account.
+       // ADR-011 Q1: also true for database test mode (basic flow set).
        canActivate:accountReady&&
-        productionActivationAuthorized(a.platform,globalSwitch.data?.enabled,
-         tenantSwitch.data?.enabled,tenantSwitch.data?.production_approved),
+        (productionActivationAuthorized(a.platform,globalSwitch.data?.enabled,
+         tenantSwitch.data?.enabled,tenantSwitch.data?.production_approved)||
+         testModeActivationAuthorized(a.platform,globalSwitch.data?.enabled,
+         tenantSwitch.data?.enabled,tenantSwitch.data?.test_only,
+         tenantSwitch.data?.production_approved)),
        // UI hint only: a comment-trigger flow could be activated on this
        // account. The activate action re-derives it from the stored document.
        canActivateComments:accountReady&&
@@ -268,7 +272,7 @@ export async function handleFlowPublication(req:Request,
     client.from("automation_flow_global_switch").select("enabled")
      .eq("singleton",true).maybeSingle(),
     client.from("automation_flow_tenant_switches")
-     .select("enabled,production_approved").eq("tenant_id",scope.tenantId).maybeSingle()
+     .select("enabled,test_only,production_approved").eq("tenant_id",scope.tenantId).maybeSingle()
    ]);
    if(globalSwitch.error||tenantSwitch.error)return error("Capabilities unavailable",503);
    const allowlisted=durableAccountAllowed(env("FLOW_DURABLE_CANARY_ACCOUNT_ID"),scope.accountId);
@@ -280,6 +284,7 @@ export async function handleFlowPublication(req:Request,
     agentEnabled:account.agent_enabled===true,autoReply:account.auto_reply===true,
     globalEnabled:globalSwitch.data?.enabled===true,tenantEnabled:tenantSwitch.data?.enabled===true,
     productionApproved:tenantSwitch.data?.production_approved===true,
+    testOnly:tenantSwitch.data?.test_only===true,
     activationReady:env("FLOW_DURABLE_ACTIVATION_READY")==="true",
     durableIngress:env("FLOW_DURABLE_INGRESS_ENABLED")==="true",
     canaryMatched:durableRuntimeAccepts(allowlisted,registry),

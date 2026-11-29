@@ -190,6 +190,25 @@ export function productionActivationAuthorized(
 }
 
 /**
+ * ADR-011 Q1 (P3): database test mode (ADR-010 `provision_tenant`) may activate
+ * the BASIC flow set (text and condition, Instagram). Same inputs as the
+ * transactional check in flow_activate_revision: global switch ON, tenant
+ * switch enabled, test_only. A tenant that is production-approved is decided by
+ * productionActivationAuthorized instead. Never durable/advanced/comment.
+ * Anything not exactly true is NOT authorized (fail closed).
+ */
+export function testModeActivationAuthorized(
+ platform:ProviderPlatform,
+ globalEnabled:unknown,
+ tenantEnabled:unknown,
+ testOnly:unknown,
+ productionApproved:unknown
+):boolean {
+ return platform==="instagram"&&globalEnabled===true&&tenantEnabled===true&&
+  testOnly===true&&productionApproved!==true;
+}
+
+/**
  * Provider platform of a document's single comment trigger, else null.
  * A UI hint only (account selection / showing controls); never an
  * authorization: the server re-derives everything from the stored document.

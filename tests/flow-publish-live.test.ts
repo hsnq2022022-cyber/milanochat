@@ -50,6 +50,30 @@ test("live: creates the revision, then activates exactly the returned revision",
  assert.equal(s.pubs.find(p=>p.flow_key===KEY&&p.revision===2)!.document,publish.p_document);
 });
 
+test("test mode (ADR-011 Q1): a database test-only tenant activates a basic flow with NO canary env; advanced stays blocked",async()=>{
+ const testOnly={enabled:true,test_only:true,production_approved:false};
+ const s=server({tenantSwitch:testOnly});
+ const r=await s.call(live(v2Doc("HI")),"jwt-a",{});
+ assert.deepEqual(r.body,{ok:true,status:"live",revision:1});
+ assert.deepEqual(rpcs(s),["flow_publish_revision","flow_activate_revision"]);
+ // Advanced (durable) flows are never activated by test mode.
+ const d=server({tenantSwitch:testOnly});
+ const dr=await d.call(live(delayFlowDoc()),"jwt-a",PROD_ENV);
+ assert.equal((dr.body as any).status,"saved_not_live");
+ assert.deepEqual(rpcs(d),["flow_publish_revision"]);
+ // Test mode needs the tenant switch ENABLED, the global switch ON, and test_only.
+ for(const c of [
+  server({tenantSwitch:{enabled:false,test_only:true,production_approved:false}}),
+  server({tenantSwitch:{enabled:true,test_only:false,production_approved:false}}),
+  server({globalSwitch:{enabled:false},tenantSwitch:testOnly}),
+  server({tenantSwitch:testOnly,accountPatch:{[A.a]:{auto_reply:false}}})
+ ]){
+  const cr=await c.call(live(v2Doc("HI")),"jwt-a",{});
+  assert.equal((cr.body as any).status,"saved_not_live");
+  assert.deepEqual(rpcs(c),["flow_publish_revision"]);
+ }
+});
+
 test("live: activates the exact returned revision, never the latest stored one",async()=>{
  const s=server({pubs:[pub(T.a,A.a,KEY,8,v2Doc("NEWER"))],
   publishRpc:(args)=>{s.pubs.push(pub(args.p_tenant_id,args.p_account_id,args.p_flow_key,5,args.p_document));return {data:5,error:null};}});
@@ -304,4 +328,15 @@ test("source: publish_live evaluates gates before its only publish/activate call
  assert.match(branch,/document:doc,action:"activate"\}\)/);
  assert.match(branch,/p_revision:revision,/);
  assert.doesNotMatch(branch,/automation_flow_publications|\.order\(|latest/i);
+});
+
+test("accounts canActivate (ADR-011 Q1): true for test mode, agrees with the activation gate; false when not test_only",async()=>{
+ const flags=async(tenantSwitch:any)=>{
+  const r=await server({tenantSwitch}).call({action:"accounts"},"jwt-a",{});
+  return (r.body as any).accounts.find((a:any)=>a.id===A.a).canActivate;
+ };
+ assert.equal(await flags({enabled:true,test_only:true,production_approved:false}),true);
+ assert.equal(await flags({enabled:true,test_only:false,production_approved:false}),false);
+ assert.equal(await flags({enabled:false,test_only:true,production_approved:false}),false);
+ assert.equal(await flags({enabled:true,production_approved:true}),true);
 });
