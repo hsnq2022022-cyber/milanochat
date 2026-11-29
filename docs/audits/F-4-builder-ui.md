@@ -6,7 +6,7 @@ Date: 2026-11-29 · Mode: READ-ONLY (no code, no production, no migration) · Br
 
 - Scope read in full: `src/pages/FlowBuilder.tsx` (the Builder page), `src/flow/FlowPublicationPanel.tsx`, `src/flow/CloudDraftPanel.tsx`, `src/flow/FlowSwitcher.tsx`, plus the logic files `library.ts`, `cloudDraft.ts`, `revisionSelection.ts`. `NodeEditor`, `MessageBlocksEditor`, `ButtonActionEditor`, `FlowSimulator`, `AiFlowAssistant` and `WorkspaceTools` are **out of scope** and not counted.
 - **Verdict basis is a static trace** (handler → store/API call → visible effect). Nothing was run: not the app, not Playwright. Server behaviour behind `flow-publication` was not re-audited (see F-1); a control that calls it is judged by the request it sends and the result it displays.
-- Verdicts: WORKS = traced end to end in the UI layer. PARTIAL = works but has a concrete defect. UNKNOWN = a link in the chain was not traced (named in the note). BROKEN = none found. DISABLED = none unconditionally; conditional gates are noted (`VITE_ENABLE_CLOUD_FLOW_DRAFTS`, `VITE_ENABLE_FLOW_CANARY_CONTROLS`, `productionReady`, capability gates, `flows.length<2`).
+- Verdicts: WORKS = traced end to end in the UI layer. PARTIAL = works but has a concrete defect. FIXED = was PARTIAL and resolved in F-4b. UNKNOWN = a link in the chain was not traced (named in the note). BROKEN = none found. DISABLED = none unconditionally; conditional gates are noted (`VITE_ENABLE_CLOUD_FLOW_DRAFTS`, `VITE_ENABLE_FLOW_CANARY_CONTROLS`, `productionReady`, capability gates, `flows.length<2`).
 - A “control” is a distinct element with its own handler; repeated list rows sharing one handler count once.
 - **Playwright “yes” means a spec in `tests/flow-*.spec.ts` references the control by test id, role/title/label, or text.** It is grep-level evidence of presence, not proof the spec passes. Specs for the operator panel, activation and revisions are `test.skip(!mock host)`: they run only when `VITE_SUPABASE_URL=http://mock.supabase.test` (`playwright.config.ts` does not set it; `.github/workflows/prelaunch-full-integration-ci.yml:444` does).
 - Unit tests exist for the logic files: `src/flow/cloudDraft.test.ts`, `tests/flow-revision-selection.test.ts`. There is **no test file for `library.ts`**.
@@ -14,8 +14,8 @@ Date: 2026-11-29 · Mode: READ-ONLY (no code, no production, no migration) · Br
 ## Summary
 
 - Total controls: **70**
-- WORKS **61** | BROKEN **0** | PARTIAL **5** | DISABLED **0** | UNKNOWN **4**
-- Playwright coverage: **42 / 70** controls have a spec reference (28 have none)
+- WORKS **61** | FIXED **5** (was PARTIAL; F-4b) | BROKEN **0** | PARTIAL **0** | DISABLED **0** | UNKNOWN **4**
+- Playwright coverage: **47 / 70** controls have a spec reference (23 have none; 5 gained specs in F-4b)
 
 ## Per-control verdicts
 ### FlowBuilder
@@ -34,7 +34,7 @@ Date: 2026-11-29 · Mode: READ-ONLY (no code, no production, no migration) · Br
 | 10 | Toolbar flow select | `src/pages/FlowBuilder.tsx:340` | **WORKS** | yes | →`switchTo`. `flow-editor.spec.ts:93`. |
 | 11 | Create flow (+) | `src/pages/FlowBuilder.tsx:343` | **WORKS** | yes | cap 30 handled (`:297-298`). `flow-builder-skin.spec.ts:50`. |
 | 12 | Blank flow | `src/pages/FlowBuilder.tsx:344` | **WORKS** | yes | `flow-editor.spec.ts:134`. |
-| 13 | Duplicate flow | `src/pages/FlowBuilder.tsx:345` | **PARTIAL** | no | `store.duplicateFlow` returns `null` at 30 flows (`src/flow/store.ts:76`) but the handler ignores the result and always shows “independent copy created” → false success at the cap. Also appends ` (نسخة)` with no 100-char name check. |
+| 13 | Duplicate flow | `src/pages/FlowBuilder.tsx:345` | **FIXED** | yes (`tests/flow-builder-guards.spec.ts`) | `store.duplicateFlow` returns `null` at 30 flows (`src/flow/store.ts:76`) but the handler ignores the result and always shows “independent copy created” → false success at the cap. Also appends ` (نسخة)` with no 100-char name check. **FIXED — F-4b commit: 1d7b77f, 03987d3** (guard `src/flow/builderGuards.ts`; unit `src/flow/builderGuards.test.ts`). |
 | 14 | Delete flow | `src/pages/FlowBuilder.tsx:346` | **WORKS** | no | `disabled` when <2 flows; confirm; `store.deleteFlow` (`store.ts:92`). Untested. |
 | 15 | Activation toggle (operator) | `src/pages/FlowBuilder.tsx:354` | **WORKS** | yes | →`toggleActivation`→`invokeService` deactivate/activate (`useFlowActivation.ts:228,251`); confirm on stop; blocks on validation errors. `flow-activation-toggle.spec.ts` (mock-host only). |
 | 16 | Update to latest (operator) | `src/pages/FlowBuilder.tsx:370` | **WORKS** | yes | →`updateToLatest`; readiness then one activate. `flow-activation-toggle.spec.ts:151`. |
@@ -68,8 +68,8 @@ Date: 2026-11-29 · Mode: READ-ONLY (no code, no production, no migration) · Br
 | 44 | Canvas: drop connection on empty pane → palette | `src/pages/FlowBuilder.tsx:471` | **WORKS** | no | →`openAdd` with source/port; no spec. |
 | 45 | Minimap | `src/pages/FlowBuilder.tsx:487` | **UNKNOWN** | no | library widget (pannable/zoomable); hidden `<md`. Only a hidden-on-phone assertion (`flow-mobile-locale.spec.ts:38`). |
 | 46 | Keyboard Ctrl/⌘ + Z / Shift+Z / Y | `src/pages/FlowBuilder.tsx:214` | **WORKS** | yes | `flow-ai-assistant.spec.ts:307` (Ctrl+Z only). |
-| 47 | Keyboard Ctrl/⌘ + C / V | `src/pages/FlowBuilder.tsx:216` | **PARTIAL** | no | paste/dup call `makeNode(kind…)` + `store.addNode` with NO trigger guard (`store.ts:120` has only the 100-cap), so a selected trigger can be duplicated into a 2nd trigger (the palette path guards it at `:121`). At the 100-node cap the store silently no-ops but the toast still says “pasted” (`:218`). Whether validation flags the 2nd trigger was not verified. |
-| 48 | Keyboard Ctrl/⌘ + D | `src/pages/FlowBuilder.tsx:219` | **PARTIAL** | no | same unguarded add as Ctrl+V; no notice at all. |
+| 47 | Keyboard Ctrl/⌘ + C / V | `src/pages/FlowBuilder.tsx:216` | **FIXED** | yes (`tests/flow-builder-guards.spec.ts`) | paste/dup call `makeNode(kind…)` + `store.addNode` with NO trigger guard (`store.ts:120` has only the 100-cap), so a selected trigger can be duplicated into a 2nd trigger (the palette path guards it at `:121`). At the 100-node cap the store silently no-ops but the toast still says “pasted” (`:218`). Whether validation flags the 2nd trigger was not verified. **FIXED — F-4b commit: 1d7b77f, 03987d3** (guard `src/flow/builderGuards.ts`; unit `src/flow/builderGuards.test.ts`). |
+| 48 | Keyboard Ctrl/⌘ + D | `src/pages/FlowBuilder.tsx:219` | **FIXED** | yes (`tests/flow-builder-guards.spec.ts`) | same unguarded add as Ctrl+V; no notice at all. **FIXED — F-4b commit: 1d7b77f, 03987d3** (guard `src/flow/builderGuards.ts`; unit `src/flow/builderGuards.test.ts`). |
 | 49 | Toast (click to dismiss) | `src/pages/FlowBuilder.tsx:553` | **WORKS** | no | `setNotice('')`. |
 
 ### FlowPublicationPanel — customer view
@@ -105,8 +105,8 @@ Date: 2026-11-29 · Mode: READ-ONLY (no code, no production, no migration) · Br
 |---|---|---|---|---|---|
 | 67 | Close ✕ | `src/flow/CloudDraftPanel.tsx:113` | **WORKS** | yes | `flow-cloud-ui.spec.ts:27`. |
 | 68 | Fetch cloud list | `src/flow/CloudDraftPanel.tsx:120` | **WORKS** | yes | tenant resolved from auth (`cloudDraft.ts:62`). Only the failure/not-configured path is tested. |
-| 69 | Save current draft | `src/flow/CloudDraftPanel.tsx:123` | **PARTIAL** | no | saved/conflict paths are correct (optimistic lock `cloudDraft.ts:91-96`, conflict clears list `:82`). But `not_provisioned` / `permission_denied` / `error` print the raw enum to the user (`:85`), and the `error` code is dropped. Spec only asserts the button is disabled. |
-| 70 | Restore inactive copy | `src/flow/CloudDraftPanel.tsx:143` | **PARTIAL** | no | confirm + `restoreCloudCopy` (`store.ts:101`). Button silently disables at 30 flows with no explanation; the capacity message (`:104`) is unreachable from the UI. |
+| 69 | Save current draft | `src/flow/CloudDraftPanel.tsx:123` | **FIXED** | yes (`tests/flow-builder-guards.spec.ts`) | saved/conflict paths are correct (optimistic lock `cloudDraft.ts:91-96`, conflict clears list `:82`). But `not_provisioned` / `permission_denied` / `error` print the raw enum to the user (`:85`), and the `error` code is dropped. Spec only asserts the button is disabled. **FIXED — F-4b commit: 1d7b77f, 03987d3** (guard `src/flow/builderGuards.ts`; unit `src/flow/builderGuards.test.ts`). |
+| 70 | Restore inactive copy | `src/flow/CloudDraftPanel.tsx:143` | **FIXED** | yes (`tests/flow-builder-guards.spec.ts`) | confirm + `restoreCloudCopy` (`store.ts:101`). Button silently disables at 30 flows with no explanation; the capacity message (`:104`) is unreachable from the UI. **FIXED — F-4b commit: 1d7b77f, 03987d3** (guard `src/flow/builderGuards.ts`; unit `src/flow/builderGuards.test.ts`). |
 
 ## Loading / error / empty / unsaved-change states
 
@@ -115,7 +115,7 @@ Date: 2026-11-29 · Mode: READ-ONLY (no code, no production, no migration) · Br
 | Local autosave: saving / saved / paused / failed | `FlowBuilder.tsx:264-272,331` | Yes in code | indicator driven by the 700 ms autosave; no spec reads it (`fs-status` unreferenced). |
 | Autosave storage-full error | `FlowBuilder.tsx:115` | Yes in code | notice only; no spec. |
 | Corrupt/partial local library recovery banner | `FlowBuilder.tsx:432`, `library.ts:20-57` | Yes in code | autosave is paused while the banner shows (`:112,115`); no spec for the banner (specs only seed valid libraries). |
-| Unsaved-change guard on leaving the page | — | **No** | no `beforeunload` or router blocker anywhere in `src/flow` or the page. Local edits survive via 700 ms autosave, but cloud drafts and unpublished edits have no “unsaved” marker or leave-warning. |
+| Unsaved-change guard on leaving the page | `FlowBuilder.tsx` (`beforeunload` + back-link confirm), `CloudDraftPanel.tsx` (`onDirtyChange`) | **FIXED — F-4b commit: 1d7b77f, 03987d3** | warns when an edit's browser autosave is pending/failed/paused, or when the open flow differs from a loaded cloud draft. Limits: the browser Back button / hash navigation is not intercepted (only reload/close and the in-app back link); cloud divergence is tracked only while the cloud panel is open; Playwright `flow-builder-guards.spec.ts`. |
 | Local vs cloud divergence | `CloudDraftPanel.tsx:134-141` | Partial | “identical/different/cloud only” labels appear only after an explicit fetch. |
 | Activation loading / unavailable / busy | `FlowBuilder.tsx:355-363,398` | Yes | “Checking…/Working…”, reason text. `flow-activation-toggle.spec.ts:19,102`. |
 | Publication panel: accounts loading | `FlowPublicationPanel.tsx:125-138` | **Partial** | no loading indicator; Publish/Stop stay disabled silently until accounts arrive. Failure notice exists. |
@@ -127,6 +127,8 @@ Date: 2026-11-29 · Mode: READ-ONLY (no code, no production, no migration) · Br
 
 
 ## Top 3 gaps (P1)
+
+> **F-4b update:** gaps 2 and 3 are resolved (see FIXED rows; F-4b commit: 1d7b77f, 03987d3). Gap 1 (missing coverage for the other 23 controls) is P2 and not part of F-4b.
 
 1. **Operator panel + Builder toolbar lack coverage for write-adjacent actions**: Save, Export, Duplicate/Delete flow, Import-as-local-copy, Preview revision, Copy readiness report, published-flow select, panel Close — none are referenced by any spec, and the whole operator/activation family only runs with the mock Supabase host.
 2. **Misleading success feedback**: Duplicate flow reports success at the 30-flow cap (`FlowBuilder.tsx:345`); Ctrl+V reports “pasted” at the 100-node cap and Ctrl+V/Ctrl+D can create a second trigger that the palette path forbids (`FlowBuilder.tsx:216-220` vs `:121`).

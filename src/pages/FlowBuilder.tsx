@@ -35,6 +35,7 @@ const ACTION_PRESETS:Array<{id:string;ar:string;en:string;hintAr:string;hintEn:s
   {id:"handoff",ar:"تحويل إلى موظف",en:"Hand off to agent",hintAr:"إجراء داخلي",hintEn:"Internal action",preset:{actionType:"handoff"}},
 ];
 import { useFlowStore } from "../flow/store";
+import { addBlockText, addNodeBlock, DUPLICATE_LIMIT_TEXT, DUPLICATE_OK_TEXT, hasUnsavedWork, LEAVE_CONFIRM_TEXT } from "../flow/builderGuards";
 import { getLibraryRecoveryReport, saveLibrary, snapshotLibrary } from "../flow/library";
 import { flowText, flowKindLabel } from "../flow/uiLocale";
 import type { FlowLanguage } from "../flow/uiLocale";
@@ -103,6 +104,7 @@ function Editor(){
   useEffect(()=>{const media=window.matchMedia("(max-width: 767px)");const update=()=>setIsCompact(media.matches);update();media.addEventListener("change",update);return()=>media.removeEventListener("change",update);},[]);
   const [notice,setNotice]=useState(""),[edgeMenu,setEdgeMenu]=useState<EdgeMenu>(null),[showIssues,setShowIssues]=useState(false);
   const addRequest=useAddStepMenu(s=>s.request),openAdd=useAddStepMenu(s=>s.open),closeAdd=useAddStepMenu(s=>s.close);
+  const autoLayoutPast=useRef<unknown>(null); // the automatic first-open arrangement is not a user edit
   const input=useRef<HTMLInputElement>(null),clipboard=useRef<FlowNode|null>(null),reconnectOk=useRef(true),justReconnected=useRef(false);
   const instance=useReactFlow<FlowNode,FlowEdge>();
   const issues=useMemo(()=>validateForRuntime(doc,flows),[doc,flows]);
@@ -117,8 +119,8 @@ function Editor(){
   },[doc,activeFlowId,flows,protectStoredLibrary]);
   const addNode=(kind:Kind,point?:XYPosition,connectFrom?:{source:string;port:string},preset?:Partial<FlowData>)=>{
     const current=useFlowStore.getState().doc;
-    if(current.nodes.length>=100){setNotice("الحد الأقصى 100 خطوة.");return;}
-    if(kind==="trigger"&&current.nodes.some(n=>n.data.kind==="trigger")){setNotice("توجد بداية واحدة بالفعل.");return;}
+    const blocked=addNodeBlock(current.nodes,kind);
+    if(blocked){setNotice(addBlockText(blocked,language==="en"));return;}
     const source=connectFrom?current.nodes.find(n=>n.id===connectFrom.source):null;
     const pos=point||(source
       ? (useLayoutDirection.getState().direction==="LR"
@@ -157,6 +159,7 @@ function Editor(){
       const key="social_flow_dagre_arranged_v2_"+activeFlowId;
       if(!localStorage.getItem(key)){
         store().replace(arrangeFlow(store().doc,useLayoutDirection.getState().direction));
+        autoLayoutPast.current=store().past;
         localStorage.setItem(key,"1");
         window.setTimeout(()=>instance.fitView({padding:.20,maxZoom:.85,duration:0}),350);
       }
@@ -214,11 +217,17 @@ function Editor(){
     if(key==="z"){e.preventDefault();if(e.shiftKey)s.redo();else s.undo();}
     if(key==="y"){e.preventDefault();s.redo();}
     if(key==="c"&&s.selectedId){const n=s.doc.nodes.find(n=>n.id===s.selectedId);if(n){e.preventDefault();clipboard.current=n;setNotice("تم نسخ العقدة.");}}
-    if(key==="v"&&clipboard.current){e.preventDefault();const n=clipboard.current;const draft=makeNode(n.data.kind,{x:n.position.x+cardSize(n).width+85,y:n.position.y+85},{...n.data,options:n.data.options.map(o=>({...o,id:uuid()}))});
-      s.addNode({...draft,position:findOpenPosition(s.doc.nodes,draft,draft.position)});setNotice("تم لصق العقدة.");}
-    if(key==="d"&&s.selectedId){e.preventDefault();const n=s.doc.nodes.find(n=>n.id===s.selectedId);if(n){const draft=makeNode(n.data.kind,{x:n.position.x+cardSize(n).width+85,y:n.position.y+85},{...n.data,options:n.data.options.map(o=>({...o,id:uuid()}))});
-      s.addNode({...draft,position:findOpenPosition(s.doc.nodes,draft,draft.position)});}}
-  },[]);
+    // Paste and duplicate go through the SAME guard as the add-step palette (100-step cap, one start step).
+    const copyNode=(n:FlowNode,done?:string)=>{
+      const blocked=addNodeBlock(s.doc.nodes,n.data.kind);
+      if(blocked){setNotice(addBlockText(blocked,language==="en"));return;}
+      const draft=makeNode(n.data.kind,{x:n.position.x+cardSize(n).width+85,y:n.position.y+85},{...n.data,options:n.data.options.map(o=>({...o,id:uuid()}))});
+      s.addNode({...draft,position:findOpenPosition(s.doc.nodes,draft,draft.position)});
+      if(done)setNotice(done);
+    };
+    if(key==="v"&&clipboard.current){e.preventDefault();copyNode(clipboard.current,"تم لصق العقدة.");}
+    if(key==="d"&&s.selectedId){e.preventDefault();const n=s.doc.nodes.find(n=>n.id===s.selectedId);if(n)copyNode(n);}
+  },[language]);
   useEffect(()=>{window.addEventListener("keydown",onKeyboard);return()=>window.removeEventListener("keydown",onKeyboard);},[onKeyboard]);
   const arrange=()=>{
     store().replace(arrangeFlow(useFlowStore.getState().doc,useLayoutDirection.getState().direction));
@@ -270,6 +279,25 @@ function Editor(){
     },820);
     return()=>window.clearTimeout(timer);
   },[doc,protectStoredLibrary]);
+  // Unsaved work: edits whose browser autosave has not completed (pending, failed or paused), or a
+  // loaded cloud draft the local flow has diverged from. Guards reload/close and the back link.
+  // Edits = undo-history changes (add/change/delete/connect/drag/undo...). React Flow's own
+  // measurement/selection updates rewrite `doc` without touching history, so they never count.
+  const history=useFlowStore(s=>s.past);
+  const [edited,setEdited]=useState(false),[cloudDirty,setCloudDirty]=useState(false),seenHistory=useRef(history);
+  useEffect(()=>{
+    if(history===seenHistory.current)return; // first render, and StrictMode's repeated effect run
+    seenHistory.current=history;
+    if(history===autoLayoutPast.current)return;
+    setEdited(true);
+  },[history]);
+  const unsaved=hasUnsavedWork({edited,saveState,cloudDirty});
+  useEffect(()=>{
+    if(!unsaved)return;
+    const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue="";};
+    window.addEventListener("beforeunload",warn);
+    return()=>window.removeEventListener("beforeunload",warn);
+  },[unsaved]);
   // Phones: keep the selected card visible above the half-height step sheet (viewport pan only).
   useEffect(()=>{
     if(!isCompact||!selectedId)return;
@@ -314,7 +342,8 @@ function Editor(){
   return <div dir={language==="ar"?"rtl":"ltr"} className="flow-skin flex h-[100dvh] flex-col">
     <header className={"fs-topbar"+(toolbarCollapsed?" is-collapsed":"")}>
       <div className="fs-tb-main">
-        <a className="fs-ibtn" href="#/dashboard" aria-label={t("back")}><ArrowRight size={20}/></a>
+        <a className="fs-ibtn" href="#/dashboard" aria-label={t("back")}
+          onClick={e=>{if(unsaved&&!window.confirm(LEAVE_CONFIRM_TEXT[language]))e.preventDefault();}}><ArrowRight size={20}/></a>
         <div className="fs-tb-name">
           <p className="fs-tb-cap"><span className="truncate">{t("designer")}</span></p>
           <input className="fs-name-input" aria-label={t("name")} maxLength={100} value={doc.name} onChange={e=>store().rename(e.target.value)}/>
@@ -342,7 +371,11 @@ function Editor(){
           </select>
           <button className={btn} title={t("create")} aria-label={t("create")} onClick={createNewFlow}><Plus size={16}/></button>
           <button className={btn} title={t("blank")} aria-label={t("blank")} onClick={createBlankFlow}><LayoutGrid size={16}/> <span className="hidden sm:inline">{t("blank")}</span></button>
-          <button className={btn} title={t("duplicate")} aria-label={t("duplicate")} onClick={()=>{store().duplicateFlow();setNotice("تم إنشاء نسخة مستقلة من التدفق.");}}><Copy size={15}/></button>
+          <button className={btn} title={t("duplicate")} aria-label={t("duplicate")} onClick={()=>{
+            // duplicateFlow returns null at the 30-flow cap: never report success then.
+            const copy=store().duplicateFlow();
+            setNotice((copy?DUPLICATE_OK_TEXT:DUPLICATE_LIMIT_TEXT)[language]);
+          }}><Copy size={15}/></button>
           <button className={btn+" fs-btn-danger"} disabled={flows.length<2} title={t("delete")} aria-label={t("delete")} onClick={()=>{
             if(!window.confirm("سيُحذف هذا التدفق المحلي. قد تكون أزرار في تدفقات أخرى مرتبطة به. هل تريد المتابعة؟"))return;
             store().deleteFlow(activeFlowId);setNotice("حُذف التدفق المحلي.");
@@ -427,7 +460,7 @@ function Editor(){
       </div>}
       </div></div>
     </header>
-    {CLOUD_DRAFT_UI_ENABLED&&showCloudDrafts&&<CloudDraftPanel language={language} onClose={()=>setShowCloudDrafts(false)}/>}
+    {CLOUD_DRAFT_UI_ENABLED&&showCloudDrafts&&<CloudDraftPanel language={language} onClose={()=>setShowCloudDrafts(false)} onDirtyChange={setCloudDirty}/>}
     {PUBLICATION_UI_ENABLED&&showPublications&&<FlowPublicationPanel key={activeFlowId+":"+operatorStatus} operator={isOperator} flowKey={activeFlowId} document={doc} language={language} onImportRevision={importPublishedRevision} onPreviewRevision={previewPublishedRevision} onClose={()=>setShowPublications(false)}/>}
     {recovery.messages.length>0&&<div role="alert" className="fs-recovery">
       <strong>تقرير استعادة التدفقات: </strong>{recovery.messages.join(" ")} تم استرجاع {recovery.recovered} وتجاهل {recovery.skipped}.

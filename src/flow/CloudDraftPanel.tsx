@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Cloud, Download, UploadCloud, X } from "lucide-react";
 import { getSupabase } from "../lib/supabase";
 import { useFlowStore } from "./store";
@@ -8,12 +8,13 @@ import {
 } from "./cloudDraft";
 import type { DecodeResult, SaveResult } from "./cloudDraft";
 import type { FlowLanguage } from "./uiLocale";
+import { cloudDraftDirty, cloudSaveFailureText, RESTORE_LIMIT_TEXT } from "./builderGuards";
 import { uuid } from "../lib/uuid.ts";
 
-type Props = { onClose: () => void; language: FlowLanguage };
+type Props = { onClose: () => void; language: FlowLanguage; onDirtyChange?: (dirty: boolean) => void };
 const control = "min-h-11 rounded-xl border border-[#173D30] bg-[#0F2E24] px-3 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40 hover:border-[#3DD189]";
 
-export default function CloudDraftPanel({ onClose, language }: Props) {
+export default function CloudDraftPanel({ onClose, language, onDirtyChange }: Props) {
   const english = language === "en";
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState<DecodeResult | null>(null);
@@ -30,6 +31,13 @@ export default function CloudDraftPanel({ onClose, language }: Props) {
     () => loaded ? compareCloudDrafts(library.flows, loaded) : null,
     [library, loaded]
   );
+
+  // Tell the Builder when the open flow has diverged from its loaded cloud draft (leave-page warning).
+  const dirty = useMemo(() => cloudDraftDirty(comparison, activeFlowId), [comparison, activeFlowId]);
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+    return () => onDirtyChange?.(false);
+  }, [dirty, onDirtyChange]);
 
   const load = async () => {
     const client = getSupabase();
@@ -82,7 +90,9 @@ export default function CloudDraftPanel({ onClose, language }: Props) {
         setLoaded(null);
         setNotice(english ? "A newer cloud revision exists. Reload and review." : "توجد مراجعة سحابية أحدث؛ أعد التحميل والمراجعة.");
       } else {
-        setNotice(english ? "Cloud save unavailable: " + result.status : "تعذّر الحفظ السحابي: " + result.status);
+        // Raw status/code stays in the dev console only; users get a plain sentence.
+        if (import.meta.env?.DEV) console.warn("[cloud-draft] save failed:", result);
+        setNotice(cloudSaveFailureText(result, english));
       }
     } catch {
       setNotice(english ? "Could not prepare a safe draft upload." : "تعذّر تجهيز المسودة للرفع الآمن.");
@@ -141,6 +151,7 @@ export default function CloudDraftPanel({ onClose, language }: Props) {
                 <div className="text-xs text-[#8B9E96]">{descriptions[status]} · {english ? "Revision" : "مراجعة"} {remote.revision}</div>
               </div>
               <button className={control} disabled={busy || library.flows.length >= 30}
+                title={library.flows.length >= 30 ? RESTORE_LIMIT_TEXT[english ? "en" : "ar"] : undefined}
                 onClick={() => restoreCopy(remote.flow.id)}>{english ? "Restore inactive copy" : "استرجاع كنسخة غير مفعّلة"}</button>
             </div>;
           })}
