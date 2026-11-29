@@ -15,6 +15,7 @@
  * applied (CHECK, flow_commit_run_step, flow_reserve_outbox_delivery and the
  * 'rejected' -> dead_letter outcome of flow_finish_outbox_delivery).
  */
+import {workersReleased} from "../_shared/workerRelease.ts";
 import {createClient} from "npm:@supabase/supabase-js@2";
 import {acceptsFlowWorkerBearer} from "../flowWorkerAuth.ts";
 import {sendProviderMessage,decryptAccountToken,encryptMessageBody,deliveredText,type ProviderRequest,
@@ -64,7 +65,7 @@ Deno.serve(async req=>{
   return json({error:"Unauthorized"},401);
  // A separate fail-closed rollout gate prevents existing Cron from sending
  // or charging after this authentication fix is deployed.
- if(env("FLOW_WORKERS_OPERATOR_RELEASE")!=="production-canary-approved")return blocked();
+ if(!workersReleased(env))return blocked();
  if(env("FLOW_OUTBOX_SEND_ENABLED")!=="true"||
     env("FLOW_ATOMIC_CONSUME_READY")!=="true")return blocked();
  const base=env("SUPABASE_URL"),fieldKey=env("FIELD_ENCRYPTION_KEY");

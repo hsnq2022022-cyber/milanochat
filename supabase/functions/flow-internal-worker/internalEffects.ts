@@ -50,6 +50,7 @@
  * pending after INTERNAL_STALE_MINUTES are cancelled 'stale'.
  * Pure helpers have no Deno/npm imports (node --experimental-strip-types).
  */
+import {workersReleased} from "../_shared/workerRelease.ts";
 import {compareOutbox,effectSeq,type OrderRow} from "../flow-outbox-worker/effectOrder.ts";
 import {durableAccountAllowed} from "../_shared/durableAccounts.ts";
 import {durableRegistryStatus,registryRequired} from "../_shared/durableRegistry.ts";
@@ -76,7 +77,7 @@ const CONTROL=/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 /** Operator flags of the executor (checked before any database access). */
 export function internalActionsReleased(get:(k:string)=>string|undefined):boolean{
  return get("FLOW_INTERNAL_ACTIONS_ENABLED")==="true"&&
-  get("FLOW_WORKERS_OPERATOR_RELEASE")==="production-canary-approved";
+  workersReleased(get);
 }
 
 /** Validated execution input, or null (= permanent: dead_letter). */

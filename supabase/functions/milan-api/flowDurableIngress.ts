@@ -3,6 +3,7 @@
  * Disabled until an explicit operator-selected account passes live send tests.
  * Never calls Meta or charges: effects are stored for the separate Outbox.
  */
+import {workersReleased} from "../_shared/workerRelease.ts";
 import type {SupabaseClient} from "npm:@supabase/supabase-js@2";
 import {durableAccountAllowed} from "../_shared/durableAccounts.ts";
 import {createRuntimeState,type RuntimeState} from "../../../src/flow/runtimePlan.ts";
@@ -835,7 +836,7 @@ const WORKER_KINDS=["message","question"];
 export function durableWorkerGatesOpen(needs:{scheduler:boolean;buttons:boolean;internal:boolean}):boolean{
  try{
   const on=(k:string)=>Deno.env.get(k)==="true";
-  return Deno.env.get("FLOW_WORKERS_OPERATOR_RELEASE")==="production-canary-approved"&&
+  return workersReleased(k=>Deno.env.get(k))&&
    on("FLOW_OUTBOX_SEND_ENABLED")&&on("FLOW_ATOMIC_CONSUME_READY")&&
    (Deno.env.get("FIELD_ENCRYPTION_KEY")??"").length>0&&
    (!needs.scheduler||on("FLOW_DURABLE_SCHEDULER_ENABLED"))&&

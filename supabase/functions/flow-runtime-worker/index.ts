@@ -4,6 +4,7 @@
  * Requires installed flow_commit_run_step / flow_lease_due_runs proposal.
  * A scheduler/deployment is NOT approved or configured.
  */
+import {workersReleased} from "../_shared/workerRelease.ts";
 import {createClient} from "npm:@supabase/supabase-js@2";
 import {acceptsFlowWorkerBearer} from "../flowWorkerAuth.ts";
 import type {FlowDocument} from "../../../src/flow/model.ts";
@@ -42,7 +43,7 @@ Deno.serve(async(req)=>{
   return answer("unauthorized",401);
  // Safe to deploy the authentication fix while existing Cron jobs run.
  // Do not lease or process any live work until a separate operator GO.
- if(Deno.env.get("FLOW_WORKERS_OPERATOR_RELEASE")!=="production-canary-approved")
+ if(!workersReleased(k=>Deno.env.get(k)))
   return answer("worker rollout not approved",423);
  // Installation of this endpoint must NEVER start queued production delays.
  // A separate operator-controlled secret enables the scheduler only after E2E.

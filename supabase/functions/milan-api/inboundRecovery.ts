@@ -47,6 +47,7 @@
  * tenant's opt-in time are never touched.
  * Logs carry reason CODES and counters only (no ids, no text).
  */
+import {workersReleased} from "../_shared/workerRelease.ts";
 export const RECOVERY_MAX_AGE_HOURS=48;
 export const RECOVERY_MAX_ATTEMPTS=5;
 /** Backoff after attempt 1, 2, 3, then every further attempt (owned by the SQL finish function). */
@@ -90,7 +91,7 @@ const retry=(reason:string):Decision=>({result:"retry",reason});
 export function inboundRecoveryEnabled(get:(k:string)=>string|undefined):boolean{
  try{
   return get("FLOW_INBOUND_RECOVERY_ENABLED")==="true"&&
-   get("FLOW_WORKERS_OPERATOR_RELEASE")==="production-canary-approved";
+   workersReleased(get);
  }catch{return false;}
 }
 

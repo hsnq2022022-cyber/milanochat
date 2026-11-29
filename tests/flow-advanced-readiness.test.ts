@@ -72,7 +72,7 @@ test("real server activation cannot bypass durable worker gates",()=>{
  const guarded=api.slice(start,end);
  for(const flag of [
   "FLOW_DURABLE_ACTIVATION_READY","FLOW_DURABLE_INGRESS_ENABLED",
-  "FLOW_DURABLE_CANARY_ACCOUNT_ID","FLOW_WORKERS_OPERATOR_RELEASE",
+  "FLOW_DURABLE_CANARY_ACCOUNT_ID","workersReleased(env)",
   "FLOW_OUTBOX_SEND_ENABLED","FLOW_ATOMIC_CONSUME_READY",
   "FIELD_ENCRYPTION_KEY","FLOW_RICH_BUTTONS_ENABLED",
   "FLOW_DURABLE_SCHEDULER_ENABLED"
