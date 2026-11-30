@@ -6,7 +6,6 @@
  * worker), with the same production approval and exact canary account.
  * Test-only keeps legacy canaries.
  */
-import {durableAccountAllowed} from "../_shared/durableAccounts.ts";
 export function canDispatchOutbox(input:{
  globalEnabled:unknown;
  tenantEnabled:unknown;
@@ -14,7 +13,6 @@ export function canDispatchOutbox(input:{
  productionApproved:unknown;
  platform:unknown;
  accountId:unknown;
- canaryAccountId:unknown;
  accountActive:unknown;
  agentEnabled:unknown;
  autoReply:unknown;
@@ -46,6 +44,5 @@ export function canDispatchOutbox(input:{
  return input.testOnly===true||
    (productionPlatform&&input.productionApproved===true&&
     typeof input.accountId==="string"&&input.accountId.length>0&&
-    durableAccountAllowed(input.canaryAccountId,input.accountId)&&
     input.registryRegistered===true);
 }

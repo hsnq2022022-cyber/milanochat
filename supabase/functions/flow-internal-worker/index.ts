@@ -31,7 +31,7 @@ Deno.serve(async req=>{
  const sb=createClient(env("SUPABASE_URL"),key,{
   auth:{persistSession:false,autoRefreshToken:false}
  });
- const status=await runInternalEffects(sb,{canaryAccountId:env("FLOW_DURABLE_CANARY_ACCOUNT_ID")});
+ const status=await runInternalEffects(sb,{});
  if(status.blocked_global)return reply(423,{enabled:false});
  return reply(200,{status,sends:0});
 });

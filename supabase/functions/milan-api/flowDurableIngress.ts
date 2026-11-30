@@ -5,7 +5,7 @@
  */
 import {workersReleased} from "../_shared/workerRelease.ts";
 import type {SupabaseClient} from "npm:@supabase/supabase-js@2";
-import {durableAccountAllowedFromEnv} from "../_shared/durableAccounts.ts";
+import {durableRegistryStatus} from "../_shared/durableRegistry.ts";
 import {createRuntimeState,type RuntimeState} from "../../../src/flow/runtimePlan.ts";
 import {planUntilWait,seedFromEventKey,MAX_CHAIN_EFFECTS,hash32,collectedFields,
  renderCollectedTemplate,type ChainPlan} from "../../../src/flow/runtimeChain.ts";
@@ -872,18 +872,32 @@ export async function durableWorkersStalled(db:Db,event:{tenantId:string;account
  return "ok";
 }
 /**
- * Static part of the durable gate (no IO): FLOW_DURABLE_INGRESS_ENABLED, the
- * operator canary account and the platform rule of validEvent. True does not
- * mean a run starts (switches, prior delivery, waiting runs, the SQL
- * re-checks still apply); it only tells the V2 path that durable documents of
- * this account are ranked by the same selection (flowPrepareMessage.ts
- * PrepareOptions.durableDocument). Fail-closed: any error -> false.
+ * Static part of the durable gate (no IO): FLOW_DURABLE_INGRESS_ENABLED and the platform rule of
+ * validEvent, plus the registry fact the caller already read (ADR-012 S1: the account is allowed
+ * only when the operator registry holds exactly (tenant, account, platform); the secret allowlist is
+ * no longer consulted). True does not mean a run starts (switches, prior delivery, waiting runs, the
+ * SQL re-checks still apply); it only tells the V2 path that durable documents of this account are
+ * ranked by the same selection (flowPrepareMessage.ts PrepareOptions.durableDocument). Fail-closed:
+ * any error, and any registry status other than "registered" (missing, another account, unreadable)
+ * -> false.
  */
-export function durableIngressConfigured(accountId:string,platform:string):boolean{
+export function durableIngressConfigured(platform:string,registered:boolean):boolean{
  try{
-  return Deno.env.get("FLOW_DURABLE_INGRESS_ENABLED")==="true"&&
-   durableAccountAllowedFromEnv(k=>Deno.env.get(k),accountId)&&
+  return registered===true&&Deno.env.get("FLOW_DURABLE_INGRESS_ENABLED")==="true"&&
    (platform==="instagram"||(isMultichannel(platform)&&multichannelEnabled()));
+ }catch{return false;}
+}
+/**
+ * The registry fact for durableIngressConfigured, read only when the cheap static conditions already
+ * hold (so a deployment with durable ingress off, or an unsupported platform, costs no query). One
+ * primary-key read on a small table; never cached across requests (a removed row must stop traffic at
+ * once). A read error is "unavailable" -> not registered (V2 behaves as for an unregistered account).
+ */
+export async function durableRegistered(db:Db,tenantId:string,accountId:string,platform:string):Promise<boolean>{
+ try{
+  if(Deno.env.get("FLOW_DURABLE_INGRESS_ENABLED")!=="true"||
+     !(platform==="instagram"||(isMultichannel(platform)&&multichannelEnabled())))return false;
+  return await durableRegistryStatus(db,{tenantId,accountId,platform})==="registered";
  }catch{return false;}
 }
 /**
@@ -894,9 +908,16 @@ export async function attemptDurableInstagram(
  db:Db,event:DurableEvent
 ):Promise<Result>{
  if(Deno.env.get("FLOW_DURABLE_INGRESS_ENABLED")!=="true"||
-    !durableAccountAllowedFromEnv(k=>Deno.env.get(k),event.accountId)||
     !validEvent(event))return "fallback";
  try{
+  // ADR-012 S2: durable-vs-V2 is decided by the operator registry (exactly this tenant, account and
+  // platform), for test mode and production canary mode alike. An unregistered account costs this one
+  // read and then takes the existing V2/AI path; an unreadable registry is "retry" (redelivered), never
+  // a silent fallback of a registered account. flow_claim_inbound_durable re-checks it per event.
+  const registry=await durableRegistryStatus(db as any,
+   {tenantId:event.tenantId,accountId:event.accountId,platform:event.platform});
+  if(registry==="unavailable")return "retry";
+  if(registry!=="registered")return "fallback";
   const [g,s]=await Promise.all([
    db.from("automation_flow_global_switch").select("enabled")
     .eq("singleton",true).maybeSingle(),

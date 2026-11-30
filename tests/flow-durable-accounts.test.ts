@@ -60,30 +60,31 @@ test("the allowlist is bounded",()=>{
 /* ───────── gates that consume it ───────── */
 const outbox={
  globalEnabled:true,tenantEnabled:true,testOnly:false,productionApproved:true,platform:"instagram",
- accountId:A,canaryAccountId:[A,B].join(","),accountActive:true,agentEnabled:true,autoReply:true,
+ accountId:A,accountActive:true,agentEnabled:true,autoReply:true,
  tenantActive:true,credits:3,revisionActive:true,humanTakeover:false,registryRegistered:true,
 } as const;
-test("Outbox dispatch: every allowlisted account may send, nobody else, and all other gates still apply",()=>{
+test("Outbox dispatch (ADR-012): the registry row decides, the allowlist secret is not read; all other gates still apply",()=>{
  assert.equal(canDispatchOutbox(outbox),true);
- assert.equal(canDispatchOutbox({...outbox,accountId:B}),true);
- assert.equal(canDispatchOutbox({...outbox,accountId:C}),false,"not in the list");
- assert.equal(canDispatchOutbox({...outbox,canaryAccountId:[A,"bad entry"].join(",")}),false,"malformed list");
- assert.equal(canDispatchOutbox({...outbox,canaryAccountId:undefined}),false,"unset secret");
+ assert.equal(canDispatchOutbox({...outbox,accountId:B}),true,"any registered account");
+ assert.equal(canDispatchOutbox({...outbox,registryRegistered:false}),false,"no registry row");
+ assert.equal(canDispatchOutbox({...outbox,registryRegistered:undefined}),false,"unreadable registry");
+ assert.equal(canDispatchOutbox({...outbox,accountId:""}),false);
  for(const [k,v] of [["productionApproved",false],["tenantEnabled",false],["globalEnabled",false],["humanTakeover",true],["credits",0],["revisionActive",false]] as const)
   assert.equal(canDispatchOutbox({...outbox,[k]:v}),false,"still gated by "+k);
 });
 const now=Date.parse("2026-11-24T10:00:00Z");
 const wake:WakeEligibility={
  runPlatform:"instagram",runStatus:"sleeping",runRevision:4,tenantActive:true,tenantSwitchEnabled:true,
- tenantTestOnly:false,tenantProductionApproved:true,globalEnabled:true,accountId:B,canaryAccountId:[A,B].join(","),
+ tenantTestOnly:false,tenantProductionApproved:true,globalEnabled:true,accountId:B,
  accountTenantMatches:true,accountActive:true,agentEnabled:true,autoReply:true,conversationTenantMatches:true,
  conversationAccountMatches:true,humanTransferred:false,humanAgentExpiresAt:null,humanPausedReason:null,
  activeRevision:4,revisionIsActive:true,registryRegistered:true,
 };
-test("scheduled wake: an allowlisted account's sleeping run wakes; others and malformed lists never",()=>{
+test("scheduled wake (ADR-012): a registered account's sleeping run wakes; an unregistered one never",()=>{
  assert.equal(canWakeDurableRun(wake,now),true);
- assert.equal(canWakeDurableRun({...wake,accountId:C},now),false);
- assert.equal(canWakeDurableRun({...wake,canaryAccountId:"x,,y"},now),false);
+ assert.equal(canWakeDurableRun({...wake,registryRegistered:false},now),false);
+ assert.equal(canWakeDurableRun({...wake,registryRegistered:undefined},now),false);
+ assert.equal(canWakeDurableRun({...wake,tenantTestOnly:true,tenantProductionApproved:false,registryRegistered:false},now),false,"test mode needs the registry too");
  assert.equal(canWakeDurableRun({...wake,accountTenantMatches:false},now),false,"tenant/account binding still enforced");
  assert.equal(canWakeDurableRun({...wake,humanTransferred:true,humanPausedReason:"manual_takeover",humanAgentExpiresAt:"2026-11-24T11:00:00Z"},now),false);
 });
@@ -92,23 +93,16 @@ function withEnv<T>(env:Record<string,string|undefined>,fn:()=>T):T{
  g.Deno={env:{get:(k:string)=>env[k]}};
  try{return fn();}finally{g.Deno=prev;}
 }
-test("ingress static gate: allowlisted accounts only, platform rule and master switch unchanged",()=>{
+test("ingress static gate (ADR-012): the registry fact, platform rule and master switch; the secret is ignored",()=>{
  const env={FLOW_DURABLE_INGRESS_ENABLED:"true",FLOW_DURABLE_CANARY_ACCOUNT_ID:[A,B].join(",")};
  withEnv(env,()=>{
-  assert.equal(durableIngressConfigured(A,"instagram"),true);
-  assert.equal(durableIngressConfigured(B,"instagram"),true);
-  assert.equal(durableIngressConfigured(C,"instagram"),false);
-  assert.equal(durableIngressConfigured(A,"facebook"),false,"multichannel flag OFF");
+  assert.equal(durableIngressConfigured("instagram",true),true);
+  assert.equal(durableIngressConfigured("instagram",false),false,"in the secret but not registered");
+  assert.equal(durableIngressConfigured("facebook",true),false,"multichannel flag OFF");
  });
- withEnv({...env,FLOW_MULTICHANNEL_ENABLED:"true"},()=>assert.equal(durableIngressConfigured(A,"facebook"),true));
- withEnv({...env,FLOW_DURABLE_INGRESS_ENABLED:"false"},()=>assert.equal(durableIngressConfigured(A,"instagram"),false,"master switch OFF = everyone OFF"));
- withEnv({...env,FLOW_DURABLE_CANARY_ACCOUNT_ID:undefined},()=>assert.equal(durableIngressConfigured(A,"instagram"),false));
- withEnv({...env,FLOW_DURABLE_CANARY_ACCOUNT_ID:A+",not valid"},()=>assert.equal(durableIngressConfigured(A,"instagram"),false,"typo disables the rollout, never half-applies it"));
- // single legacy value: exactly the old behaviour
- withEnv({...env,FLOW_DURABLE_CANARY_ACCOUNT_ID:A},()=>{
-  assert.equal(durableIngressConfigured(A,"instagram"),true);
-  assert.equal(durableIngressConfigured(B,"instagram"),false);
- });
+ withEnv({...env,FLOW_MULTICHANNEL_ENABLED:"true"},()=>assert.equal(durableIngressConfigured("facebook",true),true));
+ withEnv({...env,FLOW_DURABLE_INGRESS_ENABLED:"false"},()=>assert.equal(durableIngressConfigured("instagram",true),false,"master switch OFF = everyone OFF"));
+ withEnv({FLOW_DURABLE_INGRESS_ENABLED:"true"},()=>assert.equal(durableIngressConfigured("instagram",true),true,"no secret needed"));
 });
 
 /* ───────── no raw single-account comparison left anywhere ───────── */
@@ -129,7 +123,7 @@ test("source pin: every Edge Function use of the canary secret goes through dura
    if(t.startsWith("*")||t.startsWith("//")||t.startsWith("/*"))return; // documentation
    if(line.includes("durableAccountAllowed(")){guarded++;return;}
    if(line.includes("export const DURABLE_ACCOUNT_ALLOWLIST_ENV=")){guarded++;return;} // the single definition (ADR-011 C1 seam)
-   if(/canaryAccountId\s*:\s*(Deno\.)?env(\.get)?\(["']FLOW_DURABLE_CANARY_ACCOUNT_ID["']\)/.test(line)){guarded++;return;} // handed to a guarded consumer
+   if(file.endsWith("flow-provisioning/index.ts")){guarded++;return;} // handed to the shared parser (provisioning report)
    // The WhatsApp inbound-button site is outside this rollout (single account, unchanged on purpose).
    if(file.endsWith("milan-api/index.ts")&&/account\.id\s*===\s*env\(/.test(line)&&
       lines.slice(Math.max(0,i-12),i+14).some(l=>l.includes("whatsapp_business_account")||l.includes("WhatsApp")))return;
@@ -137,18 +131,23 @@ test("source pin: every Edge Function use of the canary secret goes through dura
   });
  }
  assert.deepEqual(offenders,[]);
- assert.ok(guarded>=6,"all known sites are guarded ("+guarded+")");
+ assert.ok(guarded>=2,"remaining sites are guarded ("+guarded+")");
  // ADR-011 C1 seam: the inline reads go through durableAccountAllowedFromEnv, which owns the secret name.
  let seam=0;
  for(const file of walk("supabase/functions"))
   seam+=(readFileSync(file,"utf8").match(/durableAccountAllowedFromEnv\(/g)??[]).length;
- assert.ok(seam>=10,"inline allowlist reads use the seam ("+seam+")");
+ assert.ok(seam>=6,"remaining inline allowlist reads use the seam ("+seam+")");
+ // ADR-012: the durable-vs-V2 gate, the wake worker, the outbox gate and internal effects no longer read it.
+ for(const f of ["supabase/functions/milan-api/flowDurableIngress.ts","supabase/functions/flow-runtime-worker/eligibility.ts",
+  "supabase/functions/flow-runtime-worker/index.ts","supabase/functions/flow-outbox-worker/productionGate.ts",
+  "supabase/functions/flow-outbox-worker/index.ts","supabase/functions/flow-internal-worker/internalEffects.ts",
+  "supabase/functions/flow-internal-worker/index.ts"])
+  assert.doesNotMatch(readFileSync(f,"utf8").replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm,""),/FLOW_DURABLE_CANARY_ACCOUNT_ID|durableAccountAllowed/,f);
 });
 test("source pin: consumers import the shared helper (one implementation, no local copies)",()=>{
  for(const f of [
-  "supabase/functions/milan-api/flowDurableIngress.ts","supabase/functions/milan-api/commentIngress.ts",
+  "supabase/functions/milan-api/commentIngress.ts",
   "supabase/functions/milan-api/index.ts","supabase/functions/flow-publication/index.ts",
-  "supabase/functions/flow-publication/activationGates.ts","supabase/functions/flow-outbox-worker/productionGate.ts",
-  "supabase/functions/flow-runtime-worker/eligibility.ts","supabase/functions/flow-internal-worker/internalEffects.ts",
+  "supabase/functions/flow-publication/activationGates.ts",
  ])assert.match(readFileSync(f,"utf8"),/from "\.\.\/_shared\/durableAccounts\.ts"/,f);
 });

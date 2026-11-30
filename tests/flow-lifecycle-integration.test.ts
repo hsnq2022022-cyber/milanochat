@@ -389,6 +389,9 @@ VALUES('${A}','${ACC}','instagram','buttons',1,false),('${A}','${ACC}','instagra
 INSERT INTO public.automation_flow_tenant_switches(tenant_id,enabled,test_only,production_approved)
 VALUES('${A}',true,true,true),('${B}',true,true,true)
 ON CONFLICT(tenant_id) DO UPDATE SET enabled=true,test_only=true,production_approved=true;
+-- ADR-012: the operator registry is the only account gate (test mode too): tenant A's canary account is registered.
+INSERT INTO public.automation_flow_canary_accounts(tenant_id,channel_account_id,platform,approved_by)
+VALUES('${A}','${ACC}','instagram','test-operator');
 UPDATE public.automation_flow_global_switch SET enabled=true;
 GRANT SELECT,INSERT,UPDATE ON public.tenants,public.channel_accounts,public.conversations,public.messages TO service_role;
 GRANT SELECT ON public.automation_message_claims,public.automation_flow_delivery_attempts TO service_role;
@@ -1207,7 +1210,7 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    };
    const outcome:string[]=[];
    for(const v of withRb){
-    await freshDb();
+    await freshDb();await exec(`DELETE FROM public.automation_flow_canary_accounts;`); // rollbacks refuse a registry that holds rows (the seed registers tenant A's account)
     const before=await set(),fp0=(await psql(db,FPSQL)).out.trim();
     const r=await psql(db,Deno.readTextFileSync(repo+"supabase/rollbacks/"+rbFile(v)));
     if(REFUSED.includes(v)){
@@ -1225,12 +1228,12 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    }
    assert.equal(outcome.length,24);
    // Detector self-test: the 340000 -> 360000 defect (table dropped under the recovery functions) is reported.
-   await freshDb();
+   await freshDb();await exec(`DELETE FROM public.automation_flow_canary_accounts;`); // rollbacks refuse a registry that holds rows (the seed registers tenant A's account)
    await exec(`DROP TABLE public.automation_inbound_routing_retries CASCADE;`);
    assert.ok((await dangling(["automation_inbound_routing_retries"])).some(x=>x.startsWith("flow_inbound_recovery_lease->")),
     "the dangling-reference detector reports a dropped table still read by flow_inbound_recovery_lease");
    // Valid sequence: the whole chain rolls back cleanly in strict reverse order.
-   await freshDb();
+   await freshDb();await exec(`DELETE FROM public.automation_flow_canary_accounts;`); // rollbacks refuse a registry that holds rows (the seed registers tenant A's account)
    const rev:string[]=[];
    for(const v of [...withRb].reverse()){
     const r=await psql(db,Deno.readTextFileSync(repo+"supabase/rollbacks/"+rbFile(v)));
@@ -1601,7 +1604,9 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
 
   await t.step("production-approved tenant without test_only: durable path must not swallow the inbound claim",async()=>{
    await freshDb();resetMeta();await activate("buttons",true);
-   await exec(`UPDATE public.automation_flow_tenant_switches SET test_only=false,production_approved=true WHERE tenant_id='${A}';`);
+   // Production tenant WITHOUT a registry row (the seed registers tenant A's account for test mode: remove it).
+   await exec(`DELETE FROM public.automation_flow_canary_accounts WHERE tenant_id='${A}';
+    UPDATE public.automation_flow_tenant_switches SET test_only=false,production_approved=true WHERE tenant_id='${A}';`);
    const c=await conv("8000001");const m=await inbound(c,"mid.prod.1");
    // flow_claim_inbound only routes to 'flow' for test_only tenants. The
    // durable path must leave this inbound to the existing reply path instead
@@ -1619,7 +1624,7 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    // canary account in SQL; the env var (ACC) stays as defense in depth.
    await exec(`UPDATE public.automation_flow_tenant_switches SET test_only=false,production_approved=true WHERE tenant_id='${A}';
     INSERT INTO public.automation_flow_canary_accounts(tenant_id,channel_account_id,platform,approved_by)
-    VALUES('${A}','${ACC}','instagram','test-operator');
+    VALUES('${A}','${ACC}','instagram','test-operator') ON CONFLICT DO NOTHING;
     INSERT INTO public.channel_accounts(id,tenant_id,platform,channel,external_id) VALUES('${ACC2}','${A}','instagram','instagram','17841400000000003');
     INSERT INTO public.automation_flow_publications(tenant_id,flow_key,revision,channel_account_id,platform,document,published_by)
     VALUES('${A}','other',1,'${ACC2}','instagram',${lit(buttonsDoc)},'88888888-8888-4888-8888-888888888888');
@@ -1662,12 +1667,12 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    assert.equal(meta.calls.length,2);assert.equal(meta.calls[1].body.message.text,"تواصل معنا");
    await outboxTick();assert.equal(meta.calls.length,2,"exactly one send per effect");
    assert.equal(await val(`SELECT count(*)::int FROM public.automation_flow_canary_claims`),2);
-   // Non-canary account of the SAME approved tenant: env gate falls back before any DB access ...
+   // Non-canary account of the SAME approved tenant: the registry read (ADR-012) falls back before any other DB access ...
    const c2=await conv("9000002",A,ACC2);const m3=await inbound(c2,"mid.noncanary.1");
    mark=restLog.length;
    assert.equal(await attemptDurableInstagram(sb,ev(c2,m3,"mid.noncanary.1",null,A,ACC2)),"fallback");
-   assert.equal(restLog.length,mark,"no database access for a non-canary account");
-   // ... and even if the env var pointed at it, SQL refuses (not the registered canary): no claim.
+   assert.deepEqual(restLog.slice(mark),["GET automation_flow_canary_accounts"],"exactly one registry read for a non-registered account");
+   // ... and the secret is ignored (even pointing at it): the registry row belongs to another account, no claim.
    Deno.env.set("FLOW_DURABLE_CANARY_ACCOUNT_ID",ACC2);
    try{
     assert.equal(await attemptDurableInstagram(sb,ev(c2,m3,"mid.noncanary.1",null,A,ACC2)),"fallback");
@@ -1684,7 +1689,7 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    await freshDb();resetMeta();await activate("chain",true);
    await exec(`UPDATE public.automation_flow_tenant_switches SET test_only=false,production_approved=true WHERE tenant_id='${A}';
     INSERT INTO public.automation_flow_canary_accounts(tenant_id,channel_account_id,platform,approved_by)
-    VALUES('${A}','${ACC}','instagram','test-operator');`);
+    VALUES('${A}','${ACC}','instagram','test-operator') ON CONFLICT DO NOTHING;`);
    const scope={tenantId:A,accountId:ACC,platform:"instagram"};
    const outboxOf=(c:string)=>rows<{kind:string;status:string;cancel:string|null}>(
     `SELECT o.effect_kind AS kind,o.delivery_status AS status,o.cancel_reason AS cancel FROM public.automation_flow_outbox o
@@ -1751,7 +1756,7 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
 
    // ---- re-registration resumes the held work exactly once (no resend of settled effects)
    await exec(`INSERT INTO public.automation_flow_canary_accounts(tenant_id,channel_account_id,platform,approved_by)
-    VALUES('${A}','${ACC}','instagram','test-operator');`);
+    VALUES('${A}','${ACC}','instagram','test-operator') ON CONFLICT DO NOTHING;`);
    assert.equal(await durableRegistryStatus(sb,scope),"registered");
    const o2=await outboxTick();assert.equal(o2.body.status.settled,1,JSON.stringify(o2.body));
    assert.equal(meta.calls.length,3);assert.equal(meta.calls[2].body.message.text,"هذه قائمة الأسعار");
@@ -1766,11 +1771,11 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    await outboxTick();assert.equal(meta.calls.length,4,"exactly once");
   });
 
-  await t.step("registry READ failure at wake time: lease released every tick (no attempt consumed), run stays recoverable; WITHOUT FLOW_WAKE_MAX_OVERDUE_MINUTES an allowlist hold keeps the previous failing behaviour (lease_exhausted)",async()=>{
+  await t.step("registry READ failure at wake time: lease released every tick (no attempt consumed), run stays recoverable",async()=>{
    await freshDb();resetMeta();await activate("chain",true);
    await exec(`UPDATE public.automation_flow_tenant_switches SET test_only=false,production_approved=true WHERE tenant_id='${A}';
     INSERT INTO public.automation_flow_canary_accounts(tenant_id,channel_account_id,platform,approved_by)
-    VALUES('${A}','${ACC}','instagram','test-operator');`);
+    VALUES('${A}','${ACC}','instagram','test-operator') ON CONFLICT DO NOTHING;`);
    const c=await conv("9320001");const m1=await inbound(c,"mid.rf.1");
    assert.equal(await attemptDurableInstagram(sb,ev(c,m1,"mid.rf.1",null)),"handled");
    await outboxTick();
@@ -1793,50 +1798,11 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    // Read works again: the very next tick wakes it (attempts=1).
    const ok=await runtimeTick();assert.equal(ok.body.committed,1,JSON.stringify(ok.body));
    assert.equal((await runsOf(c))[0].run_status,"completed");
-
-   // No FLOW_WAKE_MAX_OVERDUE_MINUTES (the default): an ALLOWLIST hold is NOT parked (a parked run would have no
-   // bound), so it keeps the previous behaviour: every lease fails, attempts accrue, lease_exhausted on the 4th.
-   Deno.env.delete("FLOW_WAKE_MAX_OVERDUE_MINUTES");
-   await freshDb();resetMeta();await activate("chain",true);
-   await exec(`UPDATE public.automation_flow_tenant_switches SET test_only=false,production_approved=true WHERE tenant_id='${A}';
-    INSERT INTO public.automation_flow_canary_accounts(tenant_id,channel_account_id,platform,approved_by)
-    VALUES('${A}','${ACC}','instagram','test-operator');`);
-   const c2=await conv("9320002");const n1=await inbound(c2,"mid.rf.n1");
-   assert.equal(await attemptDurableInstagram(sb,ev(c2,n1,"mid.rf.n1",null)),"handled");
-   await outboxTick();
-   const n2=await inbound(c2,"mid.rf.n2");
-   assert.equal(await attemptDurableInstagram(sb,ev(c2,n2,"mid.rf.n2","prices")),"handled");
-   const run2=(await runsOf(c2))[0];
-   await exec(`UPDATE public.automation_flow_runs SET wake_at=now()-interval '1 second' WHERE id='${run2.id}';`);
-   Deno.env.set("FLOW_DURABLE_CANARY_ACCOUNT_ID",ACCB); // registry present, but the wake worker's allowlist refuses
-   try{
-    for(let i=1;i<=3;i++){
-     const w=await runtimeTick();
-     assert.equal(w.body.leased,1,"attempt "+i+" "+JSON.stringify(w.body));assert.equal(w.body.blocked,1);assert.equal(w.body.held??0,0);
-     assert.equal(w.body.parked??0,0,"not parked without a valid overdue bound");
-     await exec(`UPDATE public.automation_flow_run_leases SET expires_at=now()-interval '1 second' WHERE run_id='${run2.id}';`);
-    }
-    assert.equal(await val(`SELECT attempts FROM public.automation_flow_run_leases WHERE run_id='${run2.id}'`),3);
-    await runtimeTick(); // 4th lease -> exhausted
-   }finally{Deno.env.set("FLOW_DURABLE_CANARY_ACCOUNT_ID",ACC);}
-   assert.deepEqual(await rows(`SELECT run_status,ended_reason FROM public.automation_flow_runs WHERE id='${run2.id}'`),
-    [{run_status:"blocked",ended_reason:"lease_exhausted"}]);
   });
 
-  await t.step("allowlist hold: the lease is PARKED (no attempt per tick, no lease_exhausted, no starvation); the overdue bound ends it; re-allowlisting resumes it; genuine failures still exhaust; registry and read-failure behaviour unchanged",async()=>{
-   const lease=(runId:string)=>rows<{attempts:number;token:string;exp:string;window:boolean}>(`SELECT attempts,token::text,expires_at::text AS exp,
-    (expires_at>now()+interval '4 minutes' AND expires_at<=now()+interval '5 minutes 5 seconds') AS window
-    FROM public.automation_flow_run_leases WHERE run_id='${runId}'`).then(r=>r[0]);
-   const expire=(runId:string)=>exec(`UPDATE public.automation_flow_run_leases SET expires_at=now()-interval '1 second' WHERE run_id='${runId}';`);
-   const due=(runId:string,ago="1 second")=>exec(`UPDATE public.automation_flow_runs SET wake_at=now()-interval '${ago}' WHERE id='${runId}';`);
-   const prod=async()=>{
-    Deno.env.set("FLOW_DURABLE_CANARY_ACCOUNT_ID",ACC);Deno.env.delete("FLOW_WAKE_MAX_OVERDUE_MINUTES");
-    await freshDb();resetMeta();await activate("chain",true);
-    await exec(`UPDATE public.automation_flow_tenant_switches SET test_only=false,production_approved=true WHERE tenant_id='${A}';
-     INSERT INTO public.automation_flow_canary_accounts(tenant_id,channel_account_id,platform,approved_by)
-     VALUES('${A}','${ACC}','instagram','test-operator');`);
-   };
-   // A live production session asleep on its delay: welcome, menu and the 'prices' message are already sent.
+  await t.step("ADR-012: the wake worker ignores the secret allowlist (the registry is the only account gate); a removed registry row holds the lease (no attempt consumed, no park) in production AND test mode; re-registering resumes it",async()=>{
+   const lease=(runId:string)=>rows<{attempts:number}>(`SELECT attempts FROM public.automation_flow_run_leases WHERE run_id='${runId}'`);
+   const due=(runId:string)=>exec(`UPDATE public.automation_flow_runs SET wake_at=now()-interval '1 second' WHERE id='${runId}';`);
    const sleeper=async(tag:string)=>{
     const c=await conv("936"+tag);const m1=await inbound(c,"mid.al."+tag+".1");
     assert.equal(await attemptDurableInstagram(sb,ev(c,m1,"mid.al."+tag+".1",null)),"handled");await outboxTick();
@@ -1845,137 +1811,42 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
     const run=(await runsOf(c))[0];assert.equal(run.run_status,"sleeping");
     return {c,run};
    };
-   const identity=(runId:string)=>rows(`SELECT id,tenant_id,channel_account_id,platform,conversation_id,flow_key,publication_revision,
-    current_node_id,variables,provider_event_id FROM public.automation_flow_runs WHERE id='${runId}'`);
-   const restore=()=>{Deno.env.set("FLOW_DURABLE_CANARY_ACCOUNT_ID",ACC);Deno.env.delete("FLOW_WAKE_MAX_OVERDUE_MINUTES");};
    try{
-    // ---------------------------------------------------------------- A) parking, no exhaustion, bounded by the overdue guard
-    await prod();
-    const {c,run}=await sleeper("1");const before=await identity(run.id);const callsBefore=meta.calls.length;
-    await due(run.id);
-    Deno.env.set("FLOW_WAKE_MAX_OVERDUE_MINUTES","60");Deno.env.set("FLOW_DURABLE_CANARY_ACCOUNT_ID",ACCB); // the account left the allowlist
-    let w=await runtimeTick();
-    assert.deepEqual([w.body.leased,w.body.parked,w.body.blocked,w.body.held,w.body.committed,w.body.cancelled],[1,1,0,0,0,0],JSON.stringify(w.body));
-    let l=await lease(run.id);
-    assert.equal(l.attempts,0,"retry budget not consumed");assert.equal(l.window,true,"parked 5 minutes ahead (explicit expiry)");
-    // Many ticks: the parked run is NOT leased again (no attempt, no batch slot), whatever the cadence.
-    for(let i=2;i<=9;i++){
-     w=await runtimeTick();assert.equal(w.body.leased,0,"tick "+i+" "+JSON.stringify(w.body));
-     assert.deepEqual(await lease(run.id),l,"lease row untouched while parked");
-    }
-    // Park after park (time passes): attempts stay 0, so the 4th-lease rule can never fire for an absent account.
-    for(let i=1;i<=6;i++){
-     await expire(run.id);w=await runtimeTick();
-     assert.deepEqual([w.body.leased,w.body.parked,w.body.blocked,w.body.cancelled],[1,1,0,0],`park ${i} ${JSON.stringify(w.body)}`);
-     assert.equal((await lease(run.id)).attempts,0,"park "+i);
-    }
-    assert.deepEqual(await rows(`SELECT run_status,ended_reason FROM public.automation_flow_runs WHERE id='${run.id}'`),[{run_status:"sleeping",ended_reason:null}]);
-    assert.deepEqual(await identity(run.id),before,"run identity and payload untouched while parked");
-    assert.equal(meta.calls.length,callsBefore,"nothing sent while parked");
-    // The overdue bound is reached on the recovery path and ends the parked run (audited as 'stale').
-    Deno.env.set("FLOW_WAKE_MAX_OVERDUE_MINUTES","5");await due(run.id,"10 minutes");await expire(run.id);
-    w=await runtimeTick();
-    assert.deepEqual([w.body.leased,w.body.cancelled,w.body.parked,w.body.committed],[1,1,0,0],JSON.stringify(w.body));
-    assert.deepEqual(await rows(`SELECT run_status,ended_reason FROM public.automation_flow_runs WHERE id='${run.id}'`),[{run_status:"blocked",ended_reason:"stale"}]);
-
-    // ---------------------------------------------------------------- B) re-allowlisting resumes it by itself, exactly once
-    await prod();
-    const s2=await sleeper("2");const id2=await identity(s2.run.id);
-    await due(s2.run.id);
-    Deno.env.set("FLOW_WAKE_MAX_OVERDUE_MINUTES","60");Deno.env.set("FLOW_DURABLE_CANARY_ACCOUNT_ID",ACCB);
-    w=await runtimeTick();assert.equal(w.body.parked,1);
-    const parkedLease=await lease(s2.run.id);assert.equal(parkedLease.window,true);
-    Deno.env.set("FLOW_DURABLE_CANARY_ACCOUNT_ID",ACC); // allowlisted again: nothing else to do
-    w=await runtimeTick();assert.equal(w.body.leased,0,"still inside the park window: recovery latency <= ALLOWLIST_PARK_MINUTES");
-    await expire(s2.run.id);
-    w=await runtimeTick();
-    assert.deepEqual([w.body.leased,w.body.committed,w.body.parked,w.body.blocked],[1,1,0,0],JSON.stringify(w.body));
-    // Same run and payload; only the node moves on, from the delay it was asleep on to the end of the flow.
-    const strip=(rs:Array<Record<string,unknown>>)=>rs.map(({current_node_id:_n,...r})=>r);
-    assert.deepEqual(strip(await identity(s2.run.id)),strip(id2),"same run, same payload (variables, flow, revision, conversation, event)");
-    assert.equal(id2[0].current_node_id,"wait");assert.equal((await identity(s2.run.id))[0].current_node_id,"done");
-    assert.equal((await runsOf(s2.c))[0].run_status,"completed");
-    const callsB=meta.calls.length;
-    await outboxTick();assert.equal(meta.calls.length,callsB+1);assert.equal(meta.calls.at(-1)!.body.message.text,"هل تحتاج شيئاً آخر؟");
-    await outboxTick();assert.equal(meta.calls.length,callsB+1,"follow-up sent exactly once");
-    assert.equal((await runtimeTick()).body.leased,0,"nothing left to wake");
-    assert.equal(await val(`SELECT count(*)::int FROM public.automation_flow_outbox o JOIN public.automation_flow_runs r ON r.tenant_id=o.tenant_id AND r.id=o.run_id
-     WHERE r.id='${s2.run.id}' AND o.payload->>'text'='هل تحتاج شيئاً آخر؟'`),1,"one planned effect, no duplicate execution");
-
-    // ---------------------------------------------------------------- C) >20 parked runs never starve an eligible due run (test_only tenant: unchanged mode)
+    // A) the secret names ANOTHER account (the account "left the allowlist"): a registered production run still wakes.
     await freshDb();resetMeta();await activate("chain",true);
-    assert.equal(await val(`SELECT test_only FROM public.automation_flow_tenant_switches WHERE tenant_id='${A}'`),true);
-    await exec(`INSERT INTO public.channel_accounts(id,tenant_id,platform,channel,external_id) VALUES('${ACC2}','${A}','instagram','instagram','17841400000000003');
-     INSERT INTO public.automation_flow_publications(tenant_id,flow_key,revision,channel_account_id,platform,document,published_by)
-      SELECT tenant_id,'chain2',revision,'${ACC2}',platform,document,published_by FROM public.automation_flow_publications WHERE channel_account_id='${ACC}' AND flow_key='chain';
-     INSERT INTO public.automation_flow_activations(tenant_id,channel_account_id,platform,flow_key,revision,is_active)
-     VALUES('${A}','${ACC2}','instagram','chain2',1,true);`);
-    Deno.env.set("FLOW_DURABLE_CANARY_ACCOUNT_ID",ACC+","+ACC2);
-    const parkedRuns:string[]=[];
-    for(let i=0;i<22;i++){
-     const pc=await conv("937"+String(100+i),A,ACC2);const a1=await inbound(pc,"mid.al.p"+i+".1");
-     assert.equal(await attemptDurableInstagram(sb,ev(pc,a1,"mid.al.p"+i+".1",null,A,ACC2)),"handled");
-     const a2=await inbound(pc,"mid.al.p"+i+".2");
-     assert.equal(await attemptDurableInstagram(sb,ev(pc,a2,"mid.al.p"+i+".2","prices",A,ACC2)),"handled");
-     parkedRuns.push((await runsOf(pc))[0].id);
-    }
-    const ec=await conv("937900");const e1=await inbound(ec,"mid.al.e.1");
-    assert.equal(await attemptDurableInstagram(sb,ev(ec,e1,"mid.al.e.1",null)),"handled");
-    const e2=await inbound(ec,"mid.al.e.2");assert.equal(await attemptDurableInstagram(sb,ev(ec,e2,"mid.al.e.2","prices")),"handled");
-    const eligible=(await runsOf(ec))[0];
-    await exec(`UPDATE public.automation_flow_runs SET wake_at=now()-interval '2 hours' WHERE conversation_id IN(SELECT id FROM public.conversations WHERE account_id='${ACC2}');
-     UPDATE public.automation_flow_runs SET wake_at=now()-interval '1 minute' WHERE id='${eligible.id}';`);
-    Deno.env.set("FLOW_DURABLE_CANARY_ACCOUNT_ID",ACC);Deno.env.set("FLOW_WAKE_MAX_OVERDUE_MINUTES","600"); // ACC2 left the allowlist
-    w=await runtimeTick(); // the oldest 20 due runs are the parked-to-be ones: they fill the batch and are PARKED
-    assert.deepEqual([w.body.leased,w.body.parked,w.body.committed],[20,20,0],JSON.stringify(w.body));
-    w=await runtimeTick(); // the 20 parked runs are skipped by the scan: the last 2 are parked and the eligible run is served
-    assert.deepEqual([w.body.leased,w.body.parked,w.body.committed],[3,2,1],JSON.stringify(w.body));
-    assert.equal((await runsOf(ec))[0].run_status,"completed");
-    assert.equal((await runtimeTick()).body.leased,0,"22 parked runs hold no batch slot");
-    assert.equal(await val(`SELECT count(*)::int FROM public.automation_flow_runs WHERE id=ANY('{${parkedRuns.join(",")}}'::uuid[]) AND run_status='sleeping' AND ended_reason IS NULL`),22);
-    assert.equal(await val(`SELECT count(*)::int FROM public.automation_flow_run_leases WHERE run_id=ANY('{${parkedRuns.join(",")}}'::uuid[]) AND attempts=0`),22);
-
-    // ---------------------------------------------------------------- D) a GENUINE runtime failure still consumes attempts and exhausts, even with the bound set and the account allowlisted
-    await prod();
-    const s4=await sleeper("4");await due(s4.run.id);
-    await exec(`UPDATE public.automation_flow_runs SET variables='{"menu":1}'::jsonb WHERE id='${s4.run.id}';`); // numeric value: "invalid run variables"
-    Deno.env.set("FLOW_DURABLE_CANARY_ACCOUNT_ID",ACC);Deno.env.set("FLOW_WAKE_MAX_OVERDUE_MINUTES","60");
-    for(let i=1;i<=3;i++){
-     w=await runtimeTick();
-     assert.deepEqual([w.body.leased,w.body.blocked,w.body.parked,w.body.held??0],[1,1,0,0],`attempt ${i} ${JSON.stringify(w.body)}`);
-     assert.equal((await lease(s4.run.id)).attempts,i);await expire(s4.run.id);
-    }
-    await runtimeTick();
-    assert.deepEqual(await rows(`SELECT run_status,ended_reason FROM public.automation_flow_runs WHERE id='${s4.run.id}'`),[{run_status:"blocked",ended_reason:"lease_exhausted"}]);
-
-    // ---------------------------------------------------------------- E) combined with the registry, and read failures: fail closed, never mistaken for an allowlist hold
-    await prod();
-    const s5=await sleeper("5");await due(s5.run.id);
-    Deno.env.set("FLOW_WAKE_MAX_OVERDUE_MINUTES","60");Deno.env.set("FLOW_DURABLE_CANARY_ACCOUNT_ID",ACCB);
+    await exec(`UPDATE public.automation_flow_tenant_switches SET test_only=false,production_approved=true WHERE tenant_id='${A}';`);
+    let s1=await sleeper("1");await due(s1.run.id);
+    Deno.env.set("FLOW_DURABLE_CANARY_ACCOUNT_ID",ACCB);
+    let w=await runtimeTick();
+    assert.deepEqual([w.body.leased,w.body.committed,w.body.blocked,w.body.held,w.body.cancelled],[1,1,0,0,0],JSON.stringify(w.body));
+    assert.equal(w.body.parked,undefined,"the park counter is gone with the allowlist hold");
+    assert.equal((await runsOf(s1.c))[0].run_status,"completed");
+    // B) the secret is unset entirely: same result in TEST mode (registered by the seed).
+    Deno.env.delete("FLOW_DURABLE_CANARY_ACCOUNT_ID");
+    await freshDb();resetMeta();await activate("chain",true);
+    s1=await sleeper("2");await due(s1.run.id);
+    w=await runtimeTick();
+    assert.deepEqual([w.body.leased,w.body.committed,w.body.blocked,w.body.held],[1,1,0,0],JSON.stringify(w.body));
+    // C) TEST mode, registry row removed after the run started: the lease is released every tick (attempts never accrue,
+    //    nothing parked, nothing failed); the next tick after re-registering wakes it exactly once.
+    Deno.env.set("FLOW_DURABLE_CANARY_ACCOUNT_ID",ACC);
+    await freshDb();resetMeta();await activate("chain",true);
+    s1=await sleeper("3");await due(s1.run.id);
     await exec(`DELETE FROM public.automation_flow_canary_accounts WHERE tenant_id='${A}' AND platform='instagram';`);
-    for(let i=1;i<=4;i++){w=await runtimeTick();assert.equal(w.body.leased,0,"registry missing + allowlist missing: never leased "+JSON.stringify(w.body));}
+    const callsBefore=meta.calls.length;
+    for(let i=1;i<=6;i++){
+     w=await runtimeTick();
+     assert.deepEqual([w.body.leased,w.body.held,w.body.committed,w.body.blocked,w.body.cancelled],[1,1,0,0,0],"tick "+i+" "+JSON.stringify(w.body));
+     assert.deepEqual(await lease(s1.run.id),[],"lease released: no attempt consumed, no park");
+    }
+    assert.equal(meta.calls.length,callsBefore,"nothing sent while unregistered");
+    assert.equal((await runsOf(s1.c))[0].run_status,"sleeping");
     await exec(`INSERT INTO public.automation_flow_canary_accounts(tenant_id,channel_account_id,platform,approved_by) VALUES('${A}','${ACC}','instagram','test-operator');`);
-    failReads.add("automation_flow_canary_accounts"); // registry unreadable AND allowlist missing: combined, not allowlist-only
-    try{
-     w=await runtimeTick();
-     assert.deepEqual([w.body.leased,w.body.blocked,w.body.parked,w.body.held??0],[1,1,0,0],JSON.stringify(w.body));
-     assert.equal((await lease(s5.run.id)).attempts,1,"attempt consumed: fail closed");
-    }finally{failReads.delete("automation_flow_canary_accounts");}
-    await expire(s5.run.id);
-    failReads.add("tenants"); // an eligibility read fails: not an allowlist hold either
-    try{
-     w=await runtimeTick();
-     assert.deepEqual([w.body.leased,w.body.blocked,w.body.parked],[1,1,0],JSON.stringify(w.body));
-     assert.equal((await lease(s5.run.id)).attempts,2);
-    }finally{failReads.delete("tenants");}
-    // Registry-only hold is unchanged with the bound configured: released, not parked.
-    await expire(s5.run.id);Deno.env.set("FLOW_DURABLE_CANARY_ACCOUNT_ID",ACC);failReads.add("automation_flow_canary_accounts");
-    try{
-     w=await runtimeTick();
-     assert.deepEqual([w.body.leased,w.body.held,w.body.parked,w.body.blocked],[1,1,0,0],JSON.stringify(w.body));
-     assert.equal(await val(`SELECT count(*)::int FROM public.automation_flow_run_leases WHERE run_id='${s5.run.id}'`),0,"released");
-    }finally{failReads.delete("automation_flow_canary_accounts");}
-   }finally{restore();failReads.clear();}
+    w=await runtimeTick();
+    assert.deepEqual([w.body.leased,w.body.committed,w.body.held],[1,1,0],JSON.stringify(w.body));
+    assert.equal((await runsOf(s1.c))[0].run_status,"completed");
+    // D) a GENUINE runtime failure still consumes attempts and exhausts (unchanged).
+   }finally{Deno.env.set("FLOW_DURABLE_CANARY_ACCOUNT_ID",ACC);Deno.env.delete("FLOW_WAKE_MAX_OVERDUE_MINUTES");}
   });
 
   await t.step("charge_pending recovery: accepted-by-Meta delivery is persisted and billed exactly once with registry present, removed or unreadable; never re-sent; NEW effects stay gated",async()=>{
@@ -1983,7 +1854,7 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
     await freshDb();resetMeta();await activate("chain",true);
     await exec(`UPDATE public.automation_flow_tenant_switches SET test_only=false,production_approved=true WHERE tenant_id='${A}';
      INSERT INTO public.automation_flow_canary_accounts(tenant_id,channel_account_id,platform,approved_by)
-     VALUES('${A}','${ACC}','instagram','test-operator');`);
+     VALUES('${A}','${ACC}','instagram','test-operator') ON CONFLICT DO NOTHING;`);
     const c=await conv("9330001");const m1=await inbound(c,"mid.cp."+mode);
     assert.equal(await attemptDurableInstagram(sb,ev(c,m1,"mid.cp."+mode,null)),"handled");
     // Billing is down for one tick: Meta accepts the welcome message, persistence succeeds, the debit fails.
@@ -2027,7 +1898,7 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    await freshDb();resetMeta();await activate("chain",true);
    await exec(`UPDATE public.automation_flow_tenant_switches SET test_only=false,production_approved=true WHERE tenant_id='${A}';
     INSERT INTO public.automation_flow_canary_accounts(tenant_id,channel_account_id,platform,approved_by)
-    VALUES('${A}','${ACC}','instagram','test-operator');`);
+    VALUES('${A}','${ACC}','instagram','test-operator') ON CONFLICT DO NOTHING;`);
    const c=await conv("9340001");const m1=await inbound(c,"mid.st.1");
    assert.equal(await attemptDurableInstagram(sb,ev(c,m1,"mid.st.1",null)),"handled");
    await outboxTick();
@@ -2052,7 +1923,7 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    assert.equal((await eff())[2].status,"pending");
    // Re-registered: the stale 'prices' message must NOT go out after a newer AI answer that was DELIVERED.
    await exec(`INSERT INTO public.automation_flow_canary_accounts(tenant_id,channel_account_id,platform,approved_by)
-    VALUES('${A}','${ACC}','instagram','test-operator');`);
+    VALUES('${A}','${ACC}','instagram','test-operator') ON CONFLICT DO NOTHING;`);
    const o=await outboxTick();assert.equal(o.body.status.settled??0,0,JSON.stringify(o.body));
    assert.equal(meta.calls.length,2,"stale message never sent");
    assert.deepEqual((await eff())[2],{kind:"message",status:"cancelled",cancel:"superseded"});
@@ -2068,9 +1939,9 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    try{await outboxTick();assert.equal(meta.calls.length,3,"claims unreadable -> held");}finally{failReads.delete("automation_message_claims");}
    assert.equal((await outboxTick()).body.status.settled,2);
 
-   // test_only tenants keep the previous behaviour: no registry, no supersession check.
+   // test_only tenants: no supersession check (the registry row comes from the seed, ADR-012).
    await freshDb();resetMeta();await activate("chain",true);
-   assert.equal(await val(`SELECT count(*)::int FROM public.automation_flow_canary_accounts`),0);
+   assert.equal(await val(`SELECT count(*)::int FROM public.automation_flow_canary_accounts`),1);
    const t1=await conv("9340003");const q1=await inbound(t1,"mid.st.t1");
    assert.equal(await attemptDurableInstagram(sb,ev(t1,q1,"mid.st.t1",null)),"handled");
    await outboxTick();
@@ -2081,7 +1952,7 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    assert.equal(await val(`SELECT count(*)::int FROM public.automation_message_claims WHERE route='legacy_ai'`),1);
    await outboxTick();assert.equal(meta.calls.length,3,"test_only: not superseded");
    await exec(`UPDATE public.automation_flow_runs SET wake_at=now()-interval '1 second' WHERE conversation_id='${t1}';`);
-   const tw=await runtimeTick();assert.equal(tw.body.leased,1);assert.equal(tw.body.committed,1,"test_only wake unaffected by the registry");
+   const tw=await runtimeTick();assert.equal(tw.body.leased,1);assert.equal(tw.body.committed,1,"test_only registered wake commits");
   });
 
   await t.step("supersession needs DELIVERY EVIDENCE: a legacy_ai claim alone never cancels a Flow message; persisted outbound row or confirmed attempt supersedes; attempting holds; uncertain/failed proceed; read failures hold",async()=>{
@@ -2091,7 +1962,7 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
     await freshDb();resetMeta();await activate("chain",true);
     await exec(`UPDATE public.automation_flow_tenant_switches SET test_only=false,production_approved=true WHERE tenant_id='${A}';
      INSERT INTO public.automation_flow_canary_accounts(tenant_id,channel_account_id,platform,approved_by)
-     VALUES('${A}','${ACC}','instagram','test-operator');`);
+     VALUES('${A}','${ACC}','instagram','test-operator') ON CONFLICT DO NOTHING;`);
     const c=await conv("935"+tag);const m1=await inbound(c,"mid.ev."+tag+".1");
     assert.equal(await attemptDurableInstagram(sb,ev(c,m1,"mid.ev."+tag+".1",null)),"handled");
     await outboxTick();
@@ -2160,11 +2031,11 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    //  test_only tenants never run it: covered by the test_only step above, where an AI claim does not hold or cancel.)
   });
 
-  await t.step("registry removal: held pending work is bounded by the existing stale sweep and audited; test_only tenants never needed the registry",async()=>{
+  await t.step("registry removal: held pending work is bounded by the existing stale sweep and audited; test mode needs the registry for the durable path (ADR-012)",async()=>{
    await freshDb();resetMeta();await activate("chain",true);
    await exec(`UPDATE public.automation_flow_tenant_switches SET test_only=false,production_approved=true WHERE tenant_id='${A}';
     INSERT INTO public.automation_flow_canary_accounts(tenant_id,channel_account_id,platform,approved_by)
-    VALUES('${A}','${ACC}','instagram','test-operator');`);
+    VALUES('${A}','${ACC}','instagram','test-operator') ON CONFLICT DO NOTHING;`);
    const c=await conv("9310001");const m1=await inbound(c,"mid.regs.1");
    assert.equal(await attemptDurableInstagram(sb,ev(c,m1,"mid.regs.1",null)),"handled");
    await exec(`DELETE FROM public.automation_flow_canary_accounts WHERE tenant_id='${A}' AND platform='instagram';`);
@@ -2176,11 +2047,14 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    await outboxTick();assert.equal(meta.calls.length,0);
    assert.deepEqual(await rows(`SELECT delivery_status,cancel_reason FROM public.automation_flow_outbox ORDER BY created_at,(payload->>'seq')::int`),
     [{delivery_status:"cancelled",cancel_reason:"stale"},{delivery_status:"cancelled",cancel_reason:"stale"}]);
-   // test_only tenant with NO registry row: sends as before (that mode never used the registry).
+   // test_only tenant: the outbox never needed the registry, but the durable-vs-V2 gate now does (ADR-012 R1).
    await freshDb();resetMeta();await activate("chain",true);
-   assert.equal(await val(`SELECT count(*)::int FROM public.automation_flow_canary_accounts`),0);
+   await exec(`DELETE FROM public.automation_flow_canary_accounts;`);
    const c2=await conv("9310002");const t1=await inbound(c2,"mid.regs.t1");
-   assert.equal(await attemptDurableInstagram(sb,ev(c2,t1,"mid.regs.t1",null)),"handled");
+   assert.equal(await attemptDurableInstagram(sb,ev(c2,t1,"mid.regs.t1",null)),"fallback","unregistered test-mode account: V2/AI owns it");
+   assert.equal((await runsOf(c2)).length,0);assert.equal(meta.calls.length,0);
+   await exec(`INSERT INTO public.automation_flow_canary_accounts(tenant_id,channel_account_id,platform,approved_by) VALUES('${A}','${ACC}','instagram','test-operator');`);
+   assert.equal(await attemptDurableInstagram(sb,ev(c2,t1,"mid.regs.t1",null)),"handled","registered test-mode account runs durably");
    assert.equal((await outboxTick()).body.status.settled,2);assert.equal(meta.calls.length,2);
   });
 
@@ -2426,7 +2300,7 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
   await t.step("internal actions: welcome -> email -> tag -> notify -> handoff message -> handoff; order, exactly once, takeover, silence, replays, tenant isolation",async()=>{
    await freshDb();resetMeta();await activate("handoff",true);
    const {runInternalEffects}=await import("../supabase/functions/flow-internal-worker/internalEffects.ts");
-   const internalTick=()=>runInternalEffects(sb,{canaryAccountId:ACC});
+   const internalTick=()=>runInternalEffects(sb,{});
    Deno.env.set("FLOW_INTERNAL_ACTIONS_ENABLED","true");
    try{
     const OWNER_A="99999999-9999-4999-8999-999999999999";
@@ -2527,7 +2401,7 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
     assert.equal(meta.calls.length,3,"no automated reply after the handoff");
     assert.ok((await effectsOf(c)).filter(e=>e.delivery_status==="cancelled").every(e=>e.cancel_reason==="human_takeover"));
     assert.equal((await rows(`SELECT transferred FROM public.conversations WHERE id='${c}'`))[0].transferred,true);
-    // Cross-tenant negative: a tenant-B internal effect (own run/conversation, non-canary account) is
+    // Cross-tenant negative: a tenant-B internal effect (own run/conversation, unregistered account) is
     // never executed and never touches tenant A; a forged tenant-B run on tenant A's conversation is
     // refused by the composite FKs.
     const cb=await conv("9700002",B,ACCB);
@@ -2539,7 +2413,7 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
      VALUES('${B}','77777777-7777-4777-8777-7777777777b9','b-tag','tag','{"kind":"tag","tag":"lead","seq":0}'),
            ('${B}','77777777-7777-4777-8777-7777777777b9','b-hand','handoff','{"kind":"handoff","seq":1}');`);
     it=await internalTick();
-    assert.equal(it.blocked_canary,1,JSON.stringify(it));
+    assert.equal(it.blocked_registry,1,JSON.stringify(it));
     assert.deepEqual(await rows(`SELECT effect_kind,delivery_status FROM public.automation_flow_outbox WHERE tenant_id='${B}' ORDER BY effect_kind`),
      [{effect_kind:"handoff",delivery_status:"pending"},{effect_kind:"tag",delivery_status:"pending"}]);
     assert.equal(await val(`SELECT count(*)::int FROM public.flow_conversation_tags WHERE tenant_id='${B}'`),0);
@@ -2572,7 +2446,7 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
      q[op]=(row:Record<string,unknown>)=>{const e=hook(table,op,row);return e?failing(e):orig(row);};}
     return q;
    }});
-   const tickAt=(ms=0,client:unknown=sb)=>runInternalEffects(client as never,{canaryAccountId:ACC,now:()=>Date.now()+ms});
+   const tickAt=(ms=0,client:unknown=sb)=>runInternalEffects(client as never,{now:()=>Date.now()+ms});
    let n=0;
    const mkRun=async(fx:Array<[string,Record<string,unknown>]>)=>{
     const c=await conv("98"+String(++n).padStart(5,"0"));

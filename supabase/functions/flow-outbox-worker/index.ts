@@ -281,7 +281,6 @@ Deno.serve(async req=>{
        globalEnabled:g?.enabled,tenantEnabled:sw?.enabled,
        testOnly:sw?.test_only,productionApproved:sw?.production_approved,
        platform:account.platform,accountId:account.id,
-       canaryAccountId:env("FLOW_DURABLE_CANARY_ACCOUNT_ID"),
        accountActive:account.is_active,
        agentEnabled:account.agent_enabled,autoReply:account.auto_reply,
        tenantActive:tenant.is_active,credits:tenant.credits_remaining,
@@ -805,7 +804,7 @@ Deno.serve(async req=>{
  // pass, so a handoff/tag that follows a message sent in THIS tick can run in
  // the same tick. Never sends, never bills; OFF unless both operator flags.
  const internal=internalActionsReleased(k=>Deno.env.get(k))?
-  await runInternalEffects(sb,{canaryAccountId:env("FLOW_DURABLE_CANARY_ACCOUNT_ID")}).catch(e=>{
+  await runInternalEffects(sb,{}).catch(e=>{
    // Effects stay pending/leased (reclaimed later); log the type only, never data.
    console.error("[outbox] internal pass failed",{type:e instanceof Error?e.name:"unknown"});
    return {error:1};

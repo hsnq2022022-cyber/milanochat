@@ -1,4 +1,3 @@
-import {durableAccountAllowed} from "../_shared/durableAccounts.ts";
 /** Fail-closed eligibility for one durable wake, independent of the lease RPC. */
 export type WakeEligibility={
   runPlatform:unknown;
@@ -12,7 +11,6 @@ export type WakeEligibility={
   tenantProductionApproved:unknown;
   globalEnabled:unknown;
   accountId:unknown;
-  canaryAccountId:unknown;
   accountTenantMatches:unknown;
   accountActive:unknown;
   agentEnabled:unknown;
@@ -29,13 +27,13 @@ export type WakeEligibility={
   revisionIsActive:unknown;
   /**
    * The operator registry holds exactly this tenant/account/platform (same question as the SQL claim
-   * flow_claim_inbound_durable). Required unless the tenant is test_only (that mode never used it).
+   * flow_claim_inbound_durable). Required in test mode and production alike (ADR-012: the registry is
+   * the only account gate; the secret allowlist is no longer read here).
    * Absent / not exactly true = NOT registered. The REGISTRY is a hold that must not burn the run's
    * retry budget: flow_lease_due_runs (20261115160000) never leases a registry-blocked run, and when
    * the worker still meets one after leasing (removal between lease and check, or a registry read
    * error) it RELEASES the lease (registryOnlyHold) instead of failing it. The run stays sleeping and
    * resumes after re-registration; flow_end_stale_paused_runs ends it 24 hours past wake_at.
-   * (A removed ALLOWLIST entry is different: it still fails the lease, see wakeEndReason.)
    */
   registryRegistered?:unknown;
 };
@@ -66,9 +64,9 @@ export function canWakeDurableRun(v:WakeEligibility,nowMs:number):boolean{
   if(v.globalEnabled!==true||v.tenantFound===false||v.tenantActive!==true||
     v.tenantSwitchEnabled!==true||
     (v.tenantTestOnly!==true&&v.tenantProductionApproved!==true))return false;
-  if(v.tenantTestOnly!==true&&v.registryRegistered!==true)return false;
+  if(v.registryRegistered!==true)return false;
   if(typeof v.accountId!=="string"||!v.accountId||
-    !durableAccountAllowed(v.canaryAccountId,v.accountId)||v.accountTenantMatches!==true||
+    v.accountTenantMatches!==true||
     v.accountActive!==true||v.agentEnabled!==true||v.autoReply!==true)return false;
   if(v.conversationTenantMatches!==true||v.conversationAccountMatches!==true)return false;
   return !humanTakeoverActive(v.humanTransferred,v.humanAgentExpiresAt,
@@ -87,11 +85,9 @@ export function canWakeDurableRun(v:WakeEligibility,nowMs:number):boolean{
  * and flow_end_stale_paused_runs ends them 24 hours past wake_at. The OPERATOR REGISTRY is handled
  * the same way (flow_registry_blocks_run, 20261115160000), and a registry refusal that still
  * arrives here is a lease RELEASE (registryOnlyHold), not a failure.
- * Gates only this worker evaluates return null here. The FLOW_DURABLE_CANARY_ACCOUNT_ID allowlist is
- * PARKED when FLOW_WAKE_MAX_OVERDUE_MINUTES is valid (allowlistOnlyHold; the overdue bound then ends
- * the run), and otherwise, like the platform gate and every other refusal, the worker FAILS the lease:
- * the run stays sleeping, but every re-lease adds an attempt and the 4th lease ends it as
- * lease_exhausted (about 6 minutes), the previous behaviour.
+ * Gates only this worker evaluates (the platform gate and every other refusal) return null here and the
+ * worker FAILS the lease: the run stays sleeping, but every re-lease adds an attempt and the 4th lease
+ * ends it as lease_exhausted (about 6 minutes).
  */
 export type WakeEndReason="revision_inactive"|"human_takeover"|"ineligible";
 export function wakeEndReason(v:WakeEligibility,nowMs:number):WakeEndReason|null{
@@ -110,23 +106,14 @@ export function wakeEndReason(v:WakeEligibility,nowMs:number):WakeEndReason|null
  * consumed) instead of failing the lease. Any other refusal (or a permanent end reason) is unchanged.
  */
 export function registryOnlyHold(v:WakeEligibility,nowMs:number):boolean{
-  return v.tenantTestOnly!==true&&v.registryRegistered!==true&&
+  return v.registryRegistered!==true&&
     canWakeDurableRun({...v,registryRegistered:true},nowMs);
 }
 /**
- * How long an ALLOWLIST-held run's lease is parked (minutes). Equal to the smallest valid
- * FLOW_WAKE_MAX_OVERDUE_MINUTES (overdueGuard.ts), so the overdue bound is checked at least that
- * often and a re-allowlisted account resumes within this time with no manual step.
+ * Safety timeout (minutes) for parking a wake lease: equal to the smallest valid
+ * FLOW_WAKE_MAX_OVERDUE_MINUTES (overdueGuard.ts), so the overdue bound is checked at least that often.
+ * ADR-012 R3 keeps this constant. The allowlist-only hold that used it was removed with the secret
+ * allowlist; registry refusals use registryOnlyHold (release the lease, keep the retry
+ * budget). The constant has no caller today and is pinned by tests.
  */
 export const ALLOWLIST_PARK_MINUTES=5;
-/**
- * True when the ONLY thing refusing this wake is the FLOW_DURABLE_CANARY_ACCOUNT_ID allowlist: the
- * account is not in it (also when the secret is unset or malformed, which admits nobody), and with the
- * allowlist satisfied every other fact (registry in production, tenant/account state, takeover,
- * revision, ownership) passes canWakeDurableRun. Registry-also-missing, a registry read error, a
- * permanent end reason or any other refusal is NOT an allowlist-only hold.
- */
-export function allowlistOnlyHold(v:WakeEligibility,nowMs:number):boolean{
-  if(durableAccountAllowed(v.canaryAccountId,v.accountId))return false;
-  return canWakeDurableRun({...v,canaryAccountId:v.accountId},nowMs);
-}

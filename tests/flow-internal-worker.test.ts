@@ -89,7 +89,7 @@ function world(over:{outbox?:Row[];tables?:Record<string,Row[]>}={}){
  } as Record<string,Row[]>;
 }
 let tok=0;
-const deps={now:()=>NOW,canaryAccountId:ACC,newToken:()=>"00000000-0000-4000-8000-"+String(++tok).padStart(12,"0")};
+const deps={now:()=>NOW,newToken:()=>"00000000-0000-4000-8000-"+String(++tok).padStart(12,"0")};
 const status=(t:Record<string,Row[]>,id:string)=>t.automation_flow_outbox.find(r=>r.id===id)!;
 // welcome message (seq0) -> tag (1) -> notify (2) -> handoff message (3) -> handoff (4)
 const chain=()=>[outbox("o-msg","message",{text:"أهلاً",seq:0}),
@@ -234,7 +234,7 @@ test("tenant isolation: every statement is tenant-scoped; foreign or mismatched 
   (o.eq.tenant_id===B&&o.eq.id===RUN)||o.eq.tenant_id===A));
 });
 
-test("gates: switch/approval, canary and pauses keep effects pending; inactive revision and stale cancel; nothing written",async()=>{
+test("gates: switch/approval, registry and pauses keep effects pending; inactive revision and stale cancel; nothing written",async()=>{
  const one=()=>world({outbox:[outbox("t","tag",{tag:"vip",seq:0})]});
  const cases:Array<[string,(t:Record<string,Row[]>)=>void,string,string]>=[
   ["tenant switch off",t=>{t.automation_flow_tenant_switches[0].enabled=false;},"blocked_switch","pending"],
@@ -254,12 +254,12 @@ test("gates: switch/approval, canary and pauses keep effects pending; inactive r
   assert.equal(status(t,"t").delivery_status,st,label);
   assert.equal(t.flow_conversation_tags.length,0,label);
  }
- const t=one();
- assert.deepEqual(await runInternalEffects(fakeDb(t).db,{...deps,canaryAccountId:ACCB}),{blocked_canary:1});
- assert.equal(status(t,"t").delivery_status,"pending");
- // test_only tenants never used the registry: not required there.
+ // ADR-012: the registry is the only account gate, in test mode too (the secret allowlist is not read).
  const to=one();to.automation_flow_canary_accounts.length=0;to.automation_flow_tenant_switches[0].test_only=true;
- assert.equal((await runInternalEffects(fakeDb(to).db,deps)).blocked_registry,undefined);
+ assert.equal((await runInternalEffects(fakeDb(to).db,deps)).blocked_registry,1);
+ assert.equal(status(to,"t").delivery_status,"pending");
+ const tr=one();tr.automation_flow_tenant_switches[0].test_only=true;tr.automation_flow_tenant_switches[0].production_approved=false;
+ assert.equal((await runInternalEffects(fakeDb(tr).db,deps)).blocked_registry,undefined,"registered test-mode tenant is served");
  // Registry removal never beats "revision inactive": dead work is still cancelled.
  const dead=one();dead.automation_flow_canary_accounts.length=0;dead.automation_flow_activations[0].is_active=false;
  assert.deepEqual(await runInternalEffects(fakeDb(dead).db,deps),{skipped_revision_inactive:1});
@@ -268,7 +268,8 @@ test("gates: switch/approval, canary and pauses keep effects pending; inactive r
  const {db,log}=fakeDb(g);
  assert.deepEqual(await runInternalEffects(db,deps),{blocked_global:1});
  assert.deepEqual(log.map(o=>o.table),["automation_flow_global_switch"]);
- assert.deepEqual(await runInternalEffects(fakeDb(one()).db,{...deps,canaryAccountId:""}),{blocked_config:1});
+ // No allowlist dependency any more: the worker needs only its clock/token overrides.
+ assert.equal(Object.keys(deps).includes("canaryAccountId"),false);
 });
 
 test("failures: transient retries are bounded then dead_letter; invalid payload and missing recipient are terminal; no text logged",async()=>{
@@ -394,7 +395,8 @@ test("final attempt crashed after its write (attempts=3, expired lease): verifie
  assert.equal(t.conversations[0].human_agent_expires_at,"2026-11-05T10:14:00.000Z");
  // Not applied -> dead_letter (bounded); lookup error -> stays leased for the next tick.
  const n=world({outbox:[leased("a","tag",{tag:"vip"},0),{...leased("h","handoff",{},1),run_id:RUNB,tenant_id:B}]});
- const rn=await runInternalEffects(fakeDb(n).db,{...deps,canaryAccountId:ACC});
+ n.automation_flow_canary_accounts=n.automation_flow_canary_accounts.filter(r=>r.tenant_id===A); // tenant B's account is not registered: its effect stays held
+ const rn=await runInternalEffects(fakeDb(n).db,deps);
  assert.equal(rn.failed_exhausted,1,JSON.stringify(rn));assert.equal(status(n,"a").delivery_status,"dead_letter");
  const e=world({outbox:[leased("a","tag",{tag:"vip"},0)]});
  const re=await runInternalEffects(fakeDb(e,(tb,op)=>tb==="flow_conversation_tags"&&op==="select"?{code:"57014"}:null).db,deps);

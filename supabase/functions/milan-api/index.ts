@@ -58,7 +58,7 @@ import { syntheticEventId } from "./syntheticEventId.ts";
 import { prepareSimpleFlowReply } from "./flowPrepareMessage.ts";
 import { readConversationStart } from "./conversationStart.ts";
 import {attemptDurableInstagram,selectedFlowChoice,multichannelEnabled,
-  durableIngressConfigured,supportedDurableDocument} from "./flowDurableIngress.ts";
+  durableIngressConfigured,durableRegistered,supportedDurableDocument} from "./flowDurableIngress.ts";
 import { normalizeMetaMessages } from "./normalizeMetaMessage.ts";
 import { chargeWidgetReply } from "./widgetCredit.ts";
 // Comment automation (FLOW_COMMENT_AUTOMATION_ENABLED, default OFF) and its Inbox read contract.
@@ -2149,7 +2149,10 @@ async function handleIncomingWebhookMessage(
   // ranked too, so a durable winner is never replaced by a lower V2 flow.
   // No match -> null -> legacy AI (unchanged). A routing READ error makes
   // processExclusiveEvent return "routing_unavailable": no claim, no reply.
-  const durableRanked=durableIngressConfigured(String(account.id),channel);
+  // ADR-012 S1: the registry (one primary-key read, only when durable ingress is on for this platform)
+  // decides whether durable documents are ranked; a read error means "not ranked".
+  const durableRanked=durableIngressConfigured(channel,
+    await durableRegistered(sb,String(tenantId),String(account.id),channel));
   let claimedRoute: "legacy_ai" | "flow" | null = null;
   const endRoute = timer.start("route");
   const decision = await routeInbound(

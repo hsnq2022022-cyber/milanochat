@@ -2,7 +2,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {createHmac} from "node:crypto";
 import {readFileSync} from "node:fs";
-import {supportedDurableDocument,attemptDurableInstagram}
+import {supportedDurableDocument,attemptDurableInstagram as attemptDurableInstagramRaw}
  from "../supabase/functions/milan-api/flowDurableIngress.ts";
 import {multichannelCapabilityProblem,DOCUMENT_PLATFORM}
  from "../supabase/functions/milan-api/flowPlatformCapabilities.ts";
@@ -471,4 +471,10 @@ for(const [platform,docPlatform] of [["whatsapp","whatsapp"],["facebook","messen
    }
   }
  });
+}
+
+// ADR-012: the durable-vs-V2 gate reads the operator registry first; the fakes above answer every other table.
+import {withRegistry} from "./durableRegistryDouble.ts";
+function attemptDurableInstagram(db:any,event:any):ReturnType<typeof attemptDurableInstagramRaw>{
+ return attemptDurableInstagramRaw(withRegistry(db,event),event);
 }

@@ -13,7 +13,7 @@ import {normalizeTriggerText,parseTriggerKeywords,matchesKeywordTrigger,
  from "../supabase/functions/milan-api/triggerKeywords.ts";
 import {simpleMessageFromDocument,simpleFlowDocumentSupported,prepareSimpleFlowReply}
  from "../supabase/functions/milan-api/flowPrepareMessage.ts";
-import {supportedDurableDocument,durableCandidateKind,attemptDurableInstagram}
+import {supportedDurableDocument,durableCandidateKind,attemptDurableInstagram as attemptDurableInstagramRaw}
  from "../supabase/functions/milan-api/flowDurableIngress.ts";
 import {processExclusiveEvent} from "../supabase/functions/milan-api/exclusiveMessageClaim.ts";
 
@@ -817,3 +817,9 @@ test("D-2: editor model validation reports the list problems in Arabic+English; 
  const c=JSON.parse(JSON.stringify(modelDoc("keyword","x")));c.nodes[0].data.triggerMode="comment";c.nodes[0].data.keywords="y".repeat(700);
  assert.equal(importFlow(c)!.nodes[0].data.keywords.length,500);
 });
+
+// ADR-012: the durable-vs-V2 gate reads the operator registry first; the fakes above answer every other table.
+import {withRegistry} from "./durableRegistryDouble.ts";
+function attemptDurableInstagram(db:any,event:any):ReturnType<typeof attemptDurableInstagramRaw>{
+ return attemptDurableInstagramRaw(withRegistry(db,event),event);
+}
