@@ -36,9 +36,8 @@ jobs:
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       SUPABASE_PROJECT_REF: nmhefwvhoholcjrbbila
-      # Placeholder until the re-pin PR: the deploy refuses to run while supabase/functions or the deploy
-      # script differ from this commit (the main commit before the script learned flow-provisioning).
-      EXPECTED_BASE: 7681fc879f73e88e52ac83eff05cb060fea188be
+      # The deploy refuses to run while supabase/functions or the deploy script differ from this commit.
+      EXPECTED_BASE: 1875a7fd5229ec160e183674a63d9fde1126fbb5
     steps:
       - name: Checkout reviewed revision
         uses: actions/checkout@v4
