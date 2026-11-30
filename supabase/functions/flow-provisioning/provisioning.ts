@@ -3,8 +3,6 @@
  * Node-testable (`node --experimental-strip-types`). The atomic work lives in SQL
  * (flow_provision_tenant / flow_deprovision_tenant, migration 20261130090000).
  */
-import {parseDurableAccountAllowlist} from "../_shared/durableAccounts.ts";
-
 export const PLATFORMS=["instagram","whatsapp","facebook"] as const;
 export type Platform=typeof PLATFORMS[number];
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -55,16 +53,8 @@ export type TenantRow={
  switch:{enabled:boolean;production_approved:boolean;test_only:boolean}|null;
  registry:AccountRef[];connected_accounts:AccountRef[];
 };
-export type SecretView={readable:boolean;ids:ReadonlySet<string>};
-export type SecretAction={action:"add"|"remove";channelAccountId:string;platform:string};
 export type TenantState="enabled"|"test"|"disabled"|"partial";
-export type Issue="switch_off"|"registry_missing"|"secret_missing"|"secret_stale"|"secret_unreadable";
-
-/** FLOW_DURABLE_CANARY_ACCOUNT_ID, read with the SAME fail-closed parser the runtime gates use. */
-export function readSecret(raw:string|undefined):SecretView{
- const ids=parseDurableAccountAllowlist(raw);
- return ids?{readable:true,ids}:{readable:false,ids:new Set<string>()};
-}
+export type Issue="registry_missing";
 
 /** Production = enabled AND production-approved AND not test-only. */
 const productionOn=(s:TenantRow["switch"])=>!!s&&s.enabled&&s.production_approved&&!s.test_only;
@@ -72,50 +62,21 @@ const productionOn=(s:TenantRow["switch"])=>!!s&&s.enabled&&s.production_approve
 const testMode=(s:TenantRow["switch"])=>!!s&&s.enabled&&!productionOn(s);
 
 /**
- * enabled  = production switch ON + registry row + every registered account is in the secret allowlist.
- * test     = provisioned in TEST MODE (not production-approved) + registry row + secret allowlist OK.
- * disabled = switch not enabled and none of the tenant's registered accounts is still allowlisted.
- * partial  = anything in between (the layers disagree); `issues` and `secretActions` say how to finish.
+ * ADR-012: the operator registry is the only account gate; there is no secret step any more.
+ * enabled  = production switch ON + a registry row.
+ * test     = provisioned in TEST MODE (not production-approved) + a registry row.
+ * disabled = switch not enabled (deprovision closes the switch and keeps the registry row for audit, which
+ *            is fail-closed: every worker also needs the tenant switch).
+ * partial  = switch ON without a registry row (registry_missing): the layers disagree.
  */
-export function deriveState(row:TenantRow,secret:SecretView):{state:TenantState;issues:Issue[];secretActions:SecretAction[]}{
- const prod=productionOn(row.switch),on=prod||testMode(row.switch),reg=row.registry;
- const listed=reg.filter(a=>secret.ids.has(a.channel_account_id));
- const actions:SecretAction[]=[];
+export function deriveState(row:TenantRow):{state:TenantState;issues:Issue[]}{
+ const prod=productionOn(row.switch),on=prod||testMode(row.switch);
  const issues:Issue[]=[];
  if(!on){
-  if(secret.readable&&listed.length>0){
-   issues.push("secret_stale");
-   for(const a of listed)actions.push({action:"remove",channelAccountId:a.channel_account_id,platform:a.platform});
-   return {state:"partial",issues,secretActions:actions};
-  }
-  return {state:"disabled",issues,secretActions:actions};
+  return {state:"disabled",issues};
  }
- if(reg.length===0)issues.push("registry_missing");
- if(!secret.readable)issues.push("secret_unreadable");
- else{
-  const missing=reg.filter(a=>!secret.ids.has(a.channel_account_id));
-  if(missing.length>0){
-   issues.push("secret_missing");
-   for(const a of missing)actions.push({action:"add",channelAccountId:a.channel_account_id,platform:a.platform});
-  }
- }
- return {state:issues.length>0?"partial":prod?"enabled":"test",issues,secretActions:actions};
-}
-
-/** After a provision: the account must be added to the secret unless it is already there. */
-export function actionsAfterProvision(account:AccountRef,secret:SecretView):SecretAction[]{
- return secret.readable&&secret.ids.has(account.channel_account_id)?[]:
-  [{action:"add",channelAccountId:account.channel_account_id,platform:account.platform}];
-}
-/** After an approval: every registered account missing from the secret still has to be added. */
-export function actionsAfterApprove(accounts:AccountRef[],secret:SecretView):SecretAction[]{
- return accounts.filter(a=>!(secret.readable&&secret.ids.has(a.channel_account_id)))
-  .map(a=>({action:"add" as const,channelAccountId:a.channel_account_id,platform:a.platform}));
-}
-/** After a deprovision: every registered account still in the secret must be removed. */
-export function actionsAfterDeprovision(accounts:AccountRef[],secret:SecretView):SecretAction[]{
- return accounts.filter(a=>secret.ids.has(a.channel_account_id))
-  .map(a=>({action:"remove" as const,channelAccountId:a.channel_account_id,platform:a.platform}));
+ if(row.registry.length===0)issues.push("registry_missing");
+ return {state:issues.length>0?"partial":prod?"enabled":"test",issues};
 }
 
 /** Pure shape check of the SQL status read model (anything else is dropped, never trusted). */

@@ -11,7 +11,6 @@
  * `status` unchanged. Thrown errors propagate to the caller's catch (503).
  */
 import {workersReleased} from "../_shared/workerRelease.ts";
-import {durableAccountAllowedFromEnv} from "../_shared/durableAccounts.ts";
 import {
  publicationCanActivate,testCanaryArmed,productionActivationAuthorized,testModeActivationAuthorized,
  type ProviderPlatform,
@@ -143,10 +142,17 @@ export async function evaluateActivationGates(input:ActivationGateInput):Promise
  const needsMedia=flowNeedsMedia(rawDocument);
  const mediaAllowed=mediaActivationAllowed(parseCapabilities(env("FLOW_ACTIVATION_CAPABILITIES")),
   env("FLOW_MEDIA_SEND_ENABLED")==="true");
- const durable=production&&scope.platform==="instagram"&&durableGraph&&
+ // ADR-012: the operator registry (exactly this tenant, account and platform) is the durable-versus-V2
+ // selector. Unregistered accounts take the V2 path below (text and condition flows still activate);
+ // a graph only the durable engine can run is refused with the registry's own Arabic reason (409) and an
+ // unreadable registry fails closed (503) because the engine cannot be chosen.
+ const registry=await durableRegistryStatus(client,scope);
+ const registryProblem=registry==="unavailable"?registryFailure(registry):null;
+ if(registryProblem)return {ok:false,status:registryProblem.status,body:registryProblem.body};
+ const registered=registry==="registered";
+ const durableBase=production&&scope.platform==="instagram"&&durableGraph&&
   env("FLOW_DURABLE_ACTIVATION_READY")==="true"&&
   env("FLOW_DURABLE_INGRESS_ENABLED")==="true"&&
-  durableAccountAllowedFromEnv(env,scope.accountId)&&
   workersReleased(env)&&
   env("FLOW_OUTBOX_SEND_ENABLED")==="true"&&
   env("FLOW_ATOMIC_CONSUME_READY")==="true"&&
@@ -155,6 +161,7 @@ export async function evaluateActivationGates(input:ActivationGateInput):Promise
   (!needsInternal||env("FLOW_INTERNAL_ACTIONS_ENABLED")==="true")&&
   (!needsMedia||mediaAllowed)&&
   (!needs.scheduler||env("FLOW_DURABLE_SCHEDULER_ENABLED")==="true");
+ const durable=durableBase&&registered;
  // Comment automation (20261029300000; FLOW_COMMENT_AUTOMATION_ENABLED,
  // default OFF): the single supported comment graph (commentTrigger.ts
  // commentFlowPlan) under the same operator gates as the durable path.
@@ -164,21 +171,21 @@ export async function evaluateActivationGates(input:ActivationGateInput):Promise
  // whatsapp never: no comment surface), fed the stored document's plan.
  const commentGraph=!durableGraph&&switches.commentAutomationEnabled&&
   commentFlowPlan(rawDocument,scope.platform)!==null;
- const commentFlow=commentGraph&&commentPlatformAuthorized&&
+ const commentBase=commentGraph&&commentPlatformAuthorized&&
   env("FLOW_DURABLE_ACTIVATION_READY")==="true"&&
   env("FLOW_DURABLE_INGRESS_ENABLED")==="true"&&
-  durableAccountAllowedFromEnv(env,scope.accountId)&&
   workersReleased(env)&&
   env("FLOW_OUTBOX_SEND_ENABLED")==="true"&&
   env("FLOW_ATOMIC_CONSUME_READY")==="true"&&
   env("FIELD_ENCRYPTION_KEY").length>0;
- // Publication/runtime agreement: a flow that would run through the durable
- // engine is reported live only when the operator registry also accepts this
- // exact (tenant, account, platform), as flow_claim_inbound_durable requires.
- // Otherwise it would show "live" while the AI keeps answering.
- const registryProblem=(durable||commentFlow)?
-  registryFailure(await durableRegistryStatus(client,scope)):null;
- if(registryProblem)return {ok:false,status:registryProblem.status,body:registryProblem.body};
+ const commentFlow=commentBase&&registered;
+ // Publication/runtime agreement: a flow only the durable engine (or the comment engine) can run is never
+ // reported live for an account the registry does not hold: otherwise it would show "live" while the AI
+ // keeps answering. The registry's own reason (missing / another account) is returned.
+ if(!registered&&(commentBase||(durableBase&&!simpleFlowDocumentSupported(publication.document,scope.platform)))){
+  const refusal=registryFailure(registry);
+  if(refusal)return {ok:false,status:refusal.status,body:refusal.body};
+ }
  // A comment flow skips the DM gating below; the caller activates it.
  if(commentFlow)return {ok:true};
  // Not a comment flow: DM gating exactly as before (facebook/whatsapp DM

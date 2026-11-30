@@ -40,7 +40,7 @@ test("WhatsApp: interactive replies reach the durable path only with FLOW_MULTIC
  const parse=route.indexOf("normalizeMetaMessages(");
  assert.ok(sig>0&&parse>sig,"normalizer only after the signature");
  assert.ok(route.indexOf('.from("wa_bindings")')<parse,"and after the account is resolved");
- assert.match(route,/multichannelEnabled\(\) &&\n\s+typeof account\.id === "string" &&\n\s+durableAccountAllowedFromEnv\(env, String\(account\.id\)\)\n\s+\? new Map\(/);
+ assert.match(route,/multichannelEnabled\(\) &&\n\s+typeof account\.id === "string" &&\n\s+typeof account\.tenant_id === "string" &&\n\s+\(await durableRegistryStatus\(sb, \{\n\s+tenantId: account\.tenant_id, accountId: String\(account\.id\), platform: "whatsapp",\n\s+\}\)\) === "registered"\n\s+\? new Map\(/);
  // Flag OFF: durableReplies is null, so text, arguments and skips are exactly as before.
  assert.match(route,/durableReply && !text \? durableReply\.text : text,/);
 });

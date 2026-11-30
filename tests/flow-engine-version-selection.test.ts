@@ -120,7 +120,9 @@ test("two tenants / two accounts: readiness and activation never cross scopes",a
  const s=server({
   pubs:[pub(T.a,A.a,KEY,3,buttonsDoc),pub(T.a,A.a,KEY,4,delayDoc),pub(T.a,A.a2,KEY,1,v2Doc("A2")),pub(T.a,A.a2,KEY,2,delayDoc),
    pub(T.b,A.b,KEY,3,buttonsDoc),pub(T.b,A.b,KEY,4,delayDoc)],
-  acts:[act(T.b,A.b,KEY,3,true)]});
+  acts:[act(T.b,A.b,KEY,3,true)],
+  // ADR-012: only tenant A's account is registered; tenant B's account is not the durable canary.
+  registry:[{tenant_id:T.a,channel_account_id:A.a,platform:"instagram"}]});
  // Tenant B has V3 live: tenant A still reports nothing active and examined nothing.
  const ra=(await s.call({action:"readiness",accountId:A.a,flowKey:KEY})).body.readiness;
  assert.equal(ra.candidate.source,"none");assert.equal(ra.candidate.activeRevision,null);
@@ -143,7 +145,9 @@ test("two tenants / two accounts: readiness and activation never cross scopes",a
  const r2=(await s.call({action:"readiness",accountId:A.a2,flowKey:KEY,revision:1})).body.readiness;
  assert.equal(r2.candidate.engine,"v2");assert.equal(r2.candidate.activeRevision,null);assert.equal(r2.checks.canary,false);
  // Durable V4 on a non-canary account is refused (the durable canary is ONE account); V2 is allowed there.
- assert.equal((await s.call({action:"activate",accountId:A.a2,flowKey:KEY,revision:2})).status,422,"V4 off-canary");
+ // ADR-012: the registry holds tenant A's other account, so the refusal is the registry's own 409 (it was a generic 422).
+ const off=await s.call({action:"activate",accountId:A.a2,flowKey:KEY,revision:2});
+ assert.equal(off.status,409,"V4 off-canary");assert.equal(off.body.code,"FLOW_DURABLE_REGISTRY_OTHER_ACCOUNT");
  assert.deepEqual(activeOf(s.acts,T.a,A.a2),[]);
  assert.equal((await s.call({action:"activate",accountId:A.a2,flowKey:KEY,revision:1})).status,200,"V2 allowed");
  assert.deepEqual(activeOf(s.acts,T.a,A.a2),[KEY+"@1"]);

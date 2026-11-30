@@ -1,9 +1,10 @@
 /**
- * Publication <-> runtime agreement for the durable rollout.
- * The runtime serves an account only when it is in the FLOW_DURABLE_CANARY_ACCOUNT_ID
- * allowlist AND registered in automation_flow_canary_accounts (PK tenant_id,platform:
- * ONE durable account per tenant and platform). Publication must report "live"
- * under exactly the same condition, never otherwise.
+ * Publication <-> runtime agreement for the durable rollout (ADR-012).
+ * The runtime serves an account only when the operator registry holds exactly
+ * (tenant, account, platform) in automation_flow_canary_accounts (PK tenant_id,platform:
+ * ONE durable account per tenant and platform). The FLOW_DURABLE_CANARY_ACCOUNT_ID secret is no longer
+ * read (these tests still set it to prove it is ignored). Publication must report "live"
+ * under exactly the registry's condition, never otherwise.
  */
 import {test} from "node:test";
 import assert from "node:assert/strict";
@@ -16,18 +17,19 @@ import {notLiveReason,NOT_LIVE_MESSAGES} from "../supabase/functions/flow-public
 import {classifyPublishLive,isSafeArabicMessage} from "../src/flow/publishLiveResult.ts";
 
 const reg=(tenant:string,account:string)=>({tenant_id:tenant,channel_account_id:account,platform:"instagram"});
-const env=(allow:string):Env=>({...PROD_ENV,FLOW_DURABLE_CANARY_ACCOUNT_ID:allow});
+/** The secret value is irrelevant (ADR-012); tests pass different ones to prove it is ignored. */
+const env=(ignoredSecret:string):Env=>({...PROD_ENV,FLOW_DURABLE_CANARY_ACCOUNT_ID:ignoredSecret});
 const pubs=()=>[pub(T.a,A.a,KEY,1,buttonsDoc),pub(T.a,A.a2,KEY,1,buttonsDoc),pub(T.b,A.b,KEY,1,buttonsDoc)];
 const activate=(accountId:string)=>({action:"activate",accountId,flowKey:KEY,revision:1});
 const token=(accountId:string)=>accountId===A.b?"jwt-b":"jwt-a";
 
-test("allowlisted account WITH a matching registry row goes live",async()=>{
+test("registered account goes live",async()=>{
  const s=server({pubs:pubs(),registry:[reg(T.a,A.a)]});
  const r=await s.call(activate(A.a),"jwt-a",env(A.a));
  assert.equal(r.status,200);assert.equal(s.mutations().length,1);
 });
 
-test("allowlisted account WITHOUT a registry row is refused in Arabic and nothing is activated",async()=>{
+test("account WITHOUT a registry row is refused in Arabic for a durable-only graph, and nothing is activated",async()=>{
  const s=server({pubs:pubs(),registry:[]});
  const r=await s.call(activate(A.a),"jwt-a",env(A.a));
  assert.equal(r.status,409);assert.equal(r.body.code,"FLOW_DURABLE_REGISTRY_MISSING");
@@ -36,14 +38,20 @@ test("allowlisted account WITHOUT a registry row is refused in Arabic and nothin
  assert.equal(s.mutations().length,0);
 });
 
-test("registry row without allowlist membership never goes live as a durable flow",async()=>{
+test("the secret is ignored: a registry row alone makes the account durable, whatever the secret names",async()=>{
  const s=server({pubs:pubs(),registry:[reg(T.a,A.a)]});
- const r=await s.call(activate(A.a),"jwt-a",env(A.a2)); // allowlist names another account
- // Not allowlisted -> not durable -> the V2 shape check refuses a buttons graph: exact status and message.
- assert.equal(r.status,422);assert.equal(r.body.error,"This flow uses unsupported runtime features");
- assert.equal(r.body.code,undefined,"not a registry refusal");assert.equal(s.mutations().length,0);
+ const r=await s.call(activate(A.a),"jwt-a",env(A.a2)); // the secret names another account
+ assert.equal(r.status,200);assert.equal(s.mutations().length,1);
  const c=await s.call({action:"capabilities",accountId:A.a,flowKey:KEY},"jwt-a",env(A.a2));
- assert.equal(c.body.canPublish.advanced,false);
+ assert.equal(c.body.canPublish.advanced,true);
+ const none=await s.call({action:"capabilities",accountId:A.a,flowKey:KEY},"jwt-a",{...PROD_ENV,FLOW_DURABLE_CANARY_ACCOUNT_ID:undefined});
+ assert.equal(none.body.canPublish.advanced,true,"no secret needed");
+});
+
+test("an unregistered account still activates a V2 text flow (the registry selects the engine, it does not block V2)",async()=>{
+ const s=server({pubs:[pub(T.a,A.a,KEY,1,v2Doc("HI"))],registry:[]});
+ const r=await s.call(activate(A.a),"jwt-a",env(A.a));
+ assert.equal(r.status,200);assert.equal(s.mutations().length,1);
 });
 
 test("several accounts under one tenant+platform: only the registered one works, the rest say so",async()=>{
@@ -75,27 +83,27 @@ test("registry read failure fails closed (503), nothing activated",async()=>{
  assert.equal(r.status,503);assert.equal(s.mutations().length,0);
 });
 
-test("publication == runtime: activate, readiness canary check and capabilities agree for every allowlist x registry state",async()=>{
- for(const allow of [true,false])for(const registered of [true,false]){
+test("publication == runtime: activate, readiness canary check and capabilities agree for every registry state (the secret changes nothing)",async()=>{
+ for(const secret of [A.a,A.a2])for(const registered of [true,false]){
   const s=server({pubs:pubs(),registry:registered?[reg(T.a,A.a)]:[]});
-  const e=env(allow?A.a:A.a2);
-  const runtimeAccepts=allow&&registered; // flow_claim_inbound_durable + durableAccountAllowed
+  const e=env(secret);
+  const runtimeAccepts=registered; // flow_claim_inbound_durable
   const a=await s.call(activate(A.a),"jwt-a",e);
   const rd=await s.call({action:"readiness",accountId:A.a,flowKey:KEY,revision:1},"jwt-a",e);
   const c=await s.call({action:"capabilities",accountId:A.a,flowKey:KEY},"jwt-a",e);
-  const label=`allow=${allow} registered=${registered}`;
+  const label=`secret=${secret===A.a?"own":"other"} registered=${registered}`;
   assert.equal(a.status===200,runtimeAccepts,"activate "+label);
   assert.equal(rd.body.readiness.checks.canary,runtimeAccepts,"readiness "+label);
   assert.equal(c.body.canPublish.advanced,runtimeAccepts,"capabilities "+label);
  }
 });
 
-test("readiness explains a missing registration in Arabic only for allowlisted accounts",async()=>{
- const s=server({pubs:pubs(),registry:[]});
- const rd=await s.call({action:"readiness",accountId:A.a,flowKey:KEY,revision:1},"jwt-a",env(A.a));
- assert.deepEqual(rd.body.readiness.registry,{status:"missing",message:REGISTRY_MESSAGES.missing});
- const other=await s.call({action:"readiness",accountId:A.a,flowKey:KEY,revision:1},"jwt-a",env(A.a2));
- assert.equal(other.body.readiness.registry,undefined);
+test("readiness reports the registry only when it says something: another account's row in Arabic, registered, nothing for a plain account",async()=>{
+ const rdOf=(s:ReturnType<typeof server>)=>s.call({action:"readiness",accountId:A.a,flowKey:KEY,revision:1},"jwt-a",env(A.a));
+ assert.equal((await rdOf(server({pubs:pubs(),registry:[]}))).body.readiness.registry,undefined,"a plain account gets no registry noise");
+ assert.deepEqual((await rdOf(server({pubs:pubs(),registry:[reg(T.a,A.a2)]}))).body.readiness.registry,
+  {status:"another_account",message:REGISTRY_MESSAGES.another_account});
+ assert.deepEqual((await rdOf(server({pubs:pubs(),registry:[reg(T.a,A.a)]}))).body.readiness.registry,{status:"registered"});
 });
 
 test("durableRegistryStatus: exact tenant+account+platform, fail closed",async()=>{
@@ -107,9 +115,8 @@ test("durableRegistryStatus: exact tenant+account+platform, fail closed",async()
  assert.equal(await durableRegistryStatus(db([reg(T.a,A.a2)]),sc),"another_account");
  assert.equal(await durableRegistryStatus(db([reg(T.b,A.a)]),sc),"missing");
  assert.equal(await durableRegistryStatus(db([],{code:"x"}),sc),"unavailable");
- assert.equal(durableRuntimeAccepts(true,"registered"),true);
- for(const st of ["missing","another_account","unavailable"] as const)assert.equal(durableRuntimeAccepts(true,st),false);
- assert.equal(durableRuntimeAccepts(false,"registered"),false);
+ assert.equal(durableRuntimeAccepts("registered"),true);
+ for(const st of ["missing","another_account","unavailable"] as const)assert.equal(durableRuntimeAccepts(st),false);
 });
 
 // ------------------------------------------------------------ publish_live propagation
@@ -169,7 +176,7 @@ const catalog=(s:ReturnType<typeof server>,e:Env,account=A.a)=>s.call({action:"c
 const activeDurable=(registry:ReturnType<typeof reg>[]|undefined,extra:Record<string,unknown>={})=>
  server({pubs:[pub(T.a,A.a,KEY,1,buttonsDoc)],acts:[act(T.a,A.a,KEY,1,true)],registry,...extra} as any);
 
-test("catalog: allowlisted + registered + active durable flow = plain live entry (shape unchanged)",async()=>{
+test("catalog: registered + active durable flow = plain live entry (shape unchanged)",async()=>{
  const r=await catalog(activeDurable([reg(T.a,A.a)]),env(A.a));
  assert.equal(r.status,200);
  assert.deepEqual(r.body.activeFlows,[{flow_key:KEY,revision:1}]);
@@ -199,16 +206,18 @@ for(const [label,registry,reason] of [
  });
 }
 
-test("catalog: removed from the allowlist -> not_allowlisted; V2 text flows are never annotated",async()=>{
- const gone=await catalog(activeDurable([reg(T.a,A.a)]),env(A.a2));
- assert.equal(gone.body.activeFlows[0].runtime.reason,"not_allowlisted");
+test("catalog: the secret is ignored (ADR-012); V2 text flows are never annotated",async()=>{
+ const ok=await catalog(activeDurable([reg(T.a,A.a)]),env(A.a2));
+ assert.deepEqual(ok.body.activeFlows,[{flow_key:KEY,revision:1}],"registered: live, whatever the secret names");
  const v2=server({pubs:[pub(T.a,A.a,KEY,1,v2Doc("HI"))],acts:[act(T.a,A.a,KEY,1,true)],registry:[]});
  assert.deepEqual((await catalog(v2,env(A.a))).body.activeFlows,[{flow_key:KEY,revision:1}]);
 });
 
-test("catalog: test_only tenants never needed the registry; registry read failure -> 503; tenant isolation",async()=>{
+test("catalog: test_only tenants need the registry too (ADR-012); registry read failure -> 503; tenant isolation",async()=>{
  const t=activeDurable([],{tenantSwitch:{enabled:true,production_approved:true,test_only:true}});
- assert.deepEqual((await catalog(t,env(A.a))).body.activeFlows,[{flow_key:KEY,revision:1}]);
+ assert.equal((await catalog(t,env(A.a))).body.activeFlows[0].runtime.reason,"registry_missing");
+ const tr=activeDurable([reg(T.a,A.a)],{tenantSwitch:{enabled:true,production_approved:true,test_only:true}});
+ assert.deepEqual((await catalog(tr,env(A.a))).body.activeFlows,[{flow_key:KEY,revision:1}]);
  const bad=activeDurable(undefined,{failTables:["automation_flow_canary_accounts"]});
  const r=await catalog(bad,env(A.a));assert.equal(r.status,503);assert.equal(r.body.error,"Flow catalog unavailable");
  // Another tenant's registry row grants nothing here.

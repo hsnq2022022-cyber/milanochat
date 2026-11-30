@@ -85,9 +85,10 @@ test("capabilities: exact per-flag reasons, approvals, paused account, channels"
  // Facebook Page: DM flows never production-authorized; comments only with both flags.
  const fbReg=[{tenant_id:T.a,channel_account_id:A.a2,platform:"facebook"}]; // operator registry row (PK tenant+platform)
  const fb=server({accountPatch:{[A.a2]:{platform:"facebook"}},registry:fbReg});
- const f1=avail(await fb.call({action:"capabilities",accountId:A.a2,flowKey:"default"},"jwt-a",ALL_ON));
+ const fbUnregistered=server({accountPatch:{[A.a2]:{platform:"facebook"}},registry:[]});
+ const f1=avail(await fbUnregistered.call({action:"capabilities",accountId:A.a2,flowKey:"default"},"jwt-a",ALL_ON));
  assert.equal(f1.text,"channel_not_supported");assert.equal(f1.delay,"channel_not_supported");
- assert.equal(f1.comment_trigger,"advanced_not_enabled","non-canary account");
+ assert.equal(f1.comment_trigger,"advanced_not_enabled","ADR-012: no registry row for the account");
  const f2=avail(await fb.call({action:"capabilities",accountId:A.a2,flowKey:"default"},"jwt-a",{...ALL_ON,FLOW_DURABLE_CANARY_ACCOUNT_ID:A.a2}));
  assert.equal(f2.comment_trigger,"ok");
  const f3=avail(await fb.call({action:"capabilities",accountId:A.a2,flowKey:"default"},"jwt-a",{...ALL_ON,FLOW_DURABLE_CANARY_ACCOUNT_ID:A.a2,FLOW_MULTICHANNEL_ENABLED:undefined}));
@@ -97,7 +98,8 @@ test("capabilities: exact per-flag reasons, approvals, paused account, channels"
 });
 
 test("capabilities: scoping, fail-closed reads, no env names/values, no mutation",async()=>{
- const s=server({});
+ // Tenant B's account has no registry row (ADR-012: the registry is the account gate).
+ const s=server({registry:[{tenant_id:T.a,channel_account_id:A.a,platform:"instagram"}]});
  // Foreign account (tenant B's) from tenant A's session, and vice versa.
  assert.equal((await s.call({action:"capabilities",accountId:A.b,flowKey:"default"},"jwt-a",ALL_ON)).status,403);
  assert.equal((await s.call({action:"capabilities",accountId:A.a,flowKey:"default"},"jwt-b",ALL_ON)).status,403);
@@ -139,11 +141,16 @@ test("PARITY with the activate action: activates iff nothing required is unavail
  const envs:Record<string,Env>={ALL_ON,PROD_ENV,noSched:{...PROD_ENV,FLOW_DURABLE_SCHEDULER_ENABLED:undefined},
   noButtons:{...ALL_ON,FLOW_RICH_BUTTONS_ENABLED:undefined},noInternal:{...ALL_ON,FLOW_INTERNAL_ACTIONS_ENABLED:undefined},
   noMedia:{...ALL_ON,FLOW_MEDIA_SEND_ENABLED:undefined},noAi:{...ALL_ON,FLOW_RAG_ENABLED:undefined},
-  noComments:{...ALL_ON,FLOW_COMMENT_AUTOMATION_ENABLED:undefined},otherCanary:{...ALL_ON,FLOW_DURABLE_CANARY_ACCOUNT_ID:A.b},
+  noComments:{...ALL_ON,FLOW_COMMENT_AUTOMATION_ENABLED:undefined},secretElsewhere:{...ALL_ON,FLOW_DURABLE_CANARY_ACCOUNT_ID:A.b}, // ADR-012: the secret is ignored
   off:{}};
+ // Registry variants (ADR-012: the registry is the account gate): own row, another account's row, no row.
+ const registries:Record<string,Array<{tenant_id:string;channel_account_id:string;platform:string}>|undefined>={
+  own:undefined,other:[{tenant_id:T.a,channel_account_id:A.a2,platform:"instagram"}],none:[]};
  let checked=0,activated=0;
- for(const [envName,env] of Object.entries(envs))for(const [docName,doc] of Object.entries(DOCS)){
-  const s=server({pubs:[pub(T.a,A.a,KEY,1,doc)]});
+ for(const [regName,registry] of Object.entries(registries))
+ for(const [envName0,env] of Object.entries(envs))for(const [docName,doc] of Object.entries(DOCS)){
+  const envName=regName+"/"+envName0;
+  const s=server({pubs:[pub(T.a,A.a,KEY,1,doc)],...(registry?{registry}:{})});
   const caps=(await s.call({action:"capabilities",accountId:A.a,flowKey:KEY},"jwt-a",env)).body.capabilities;
   const derived=deriveRequirements(doc,"instagram",caps);
   const r=await s.call({action:"activate",accountId:A.a,flowKey:KEY,revision:1},"jwt-a",env);
@@ -151,7 +158,7 @@ test("PARITY with the activate action: activates iff nothing required is unavail
   assert.equal(r.status===200,derived.unavailable!.length===0,tag);
   checked++;if(r.status===200)activated++;
  }
- assert.ok(checked===Object.keys(envs).length*Object.keys(DOCS).length&&activated>=20&&checked-activated>=40,checked+"/"+activated);
+ assert.ok(checked===Object.keys(registries).length*Object.keys(envs).length*Object.keys(DOCS).length&&activated>=20&&checked-activated>=40,checked+"/"+activated);
 });
 
 test("capabilities (ADR-011 Q1): test-mode tenant reports the BASIC set available, advanced blocks unavailable; same as the activate gate",async()=>{

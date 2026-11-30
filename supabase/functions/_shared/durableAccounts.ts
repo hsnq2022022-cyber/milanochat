@@ -1,4 +1,9 @@
 /**
+ * RETIRED (ADR-012, 2026-11-30): no Edge Function reads FLOW_DURABLE_CANARY_ACCOUNT_ID any more. The operator
+ * registry (automation_flow_canary_accounts, _shared/durableRegistry.ts) is the only account gate and the
+ * durable-versus-V2 selector. This module stays only for its unit tests and so the secret can be restored
+ * for a rollback; the text below describes the old behaviour.
+ *
  * PURE (no env, no IO). Which channel accounts the advanced (durable) Flow
  * engine may serve, as configured by the operator secret
  * FLOW_DURABLE_CANARY_ACCOUNT_ID.

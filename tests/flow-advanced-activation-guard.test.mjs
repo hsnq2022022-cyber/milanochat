@@ -5,7 +5,9 @@ test("published advanced buttons and delays require separate, exact-account, rea
  const p=readFileSync("supabase/functions/flow-publication/activationGates.ts","utf8");
  assert.match(p,/env\("FLOW_DURABLE_ACTIVATION_READY"\)==="true"/);
  assert.match(p,/env\("FLOW_DURABLE_INGRESS_ENABLED"\)==="true"/);
- assert.match(p,/durableAccountAllowedFromEnv\(env,scope\.accountId\)/); // exact account, or an exact member of the operator allowlist
+ assert.match(p,/const registry=await durableRegistryStatus\(client,scope\);/); // ADR-012: the operator registry (exact tenant, account, platform) selects the durable engine
+ assert.match(p,/const registered=registry==="registered";/);
+ assert.doesNotMatch(p,/durableAccountAllowedFromEnv|FLOW_DURABLE_CANARY_ACCOUNT_ID/);
  assert.match(p,/const rawDocument:unknown=publication\.document/);
  assert.match(p,/supportedDurableDocument\(rawDocument\)/);
  assert.match(p,/if\(!durable\)\{/);

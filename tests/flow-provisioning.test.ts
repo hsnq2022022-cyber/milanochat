@@ -2,17 +2,16 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {handleProvisioning,APPROVED_ORIGIN,type Deps} from "../supabase/functions/flow-provisioning/handler.ts";
-import {parseRequest,deriveState,readSecret,parseStatusRows,type TenantRow} from "../supabase/functions/flow-provisioning/provisioning.ts";
+import {parseRequest,deriveState,parseStatusRows,type TenantRow} from "../supabase/functions/flow-provisioning/provisioning.ts";
 
 const OP="aaaa0000-0000-4000-8000-000000000001", OTHER="aaaa0000-0000-4000-8000-000000000002";
 const T="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", A="11111111-1111-4111-8111-111111111111", A2="22222222-2222-4222-8222-222222222222";
 type Call={fn:string;args:Record<string,unknown>};
-function harness(o:{user?:string|null;allow?:string|null;secret?:string;rpc?:(c:Call)=>{data:unknown;error:{code?:string}|null}|Error;userThrows?:boolean}={}){
+function harness(o:{user?:string|null;allow?:string|null;rpc?:(c:Call)=>{data:unknown;error:{code?:string}|null}|Error;userThrows?:boolean}={}){
  const calls:Call[]=[];
  const env:Record<string,string|undefined>={FLOW_OPERATOR_USER_IDS:o.allow===null?undefined:(o.allow??OP)};
  const deps:Deps={
   env:k=>env[k],
-  canaryAccountId:o.secret,
   getUser:async()=>{if(o.userThrows)throw new Error("x");return o.user===null?null:{id:o.user??OP};},
   rpc:async(fn,args)=>{
    const c={fn,args};calls.push(c);
@@ -111,19 +110,15 @@ test("invalid input never reaches the database",async()=>{
 });
 
 // ------------------------------------------------------------ provisioning
-test("provision makes exactly ONE atomic rpc and reports the secret ids still to add",async()=>{
- const h=harness({secret:A2,rpc:()=>({data:{ok:true,outcome:"applied"},error:null})});
+test("provision makes exactly ONE atomic rpc and reports no secret step (ADR-012: the registry is the only gate)",async()=>{
+ const h=harness({rpc:()=>({data:{ok:true,outcome:"applied"},error:null})});
  const r=await h.call({...PROVISION,note:" canary "});
  const j=await body(r);
  assert.equal(r.status,200);
  assert.deepEqual(h.calls.map(c=>c.fn),["flow_provision_tenant"]);
  assert.equal(h.calls[0].args.p_note,"canary");
- assert.deepEqual(j.secretActions,[{action:"add",channelAccountId:A,platform:"instagram"}]);
- assert.equal(j.outcome,"applied");
- // already in the secret => nothing to add; unreadable secret => still tells the operator to add it
- assert.deepEqual((await body(await harness({secret:`${A2},${A}`}).call(PROVISION))).secretActions,[]);
- assert.equal((await body(await harness({secret:undefined}).call(PROVISION))).secretActions.length,1);
- assert.equal((await body(await harness({secret:`${A},,`}).call(PROVISION))).secretActions.length,1,"malformed secret is unreadable");
+ assert.equal("secretActions" in j,false,"no manual secret step any more");
+ assert.deepEqual([j.ok,j.outcome,j.tenantId],[true,"applied",T]);
 });
 
 test("ALL-OR-NOTHING at the API: an rpc failure is one 500, with no second call and no partial success",async()=>{
@@ -151,28 +146,23 @@ test("SQL refusals map to precise statuses; rate limit is 429 with Retry-After",
  }
 });
 
-test("idempotent noop is a success and still reports pending secret work",async()=>{
+test("idempotent noop is a success",async()=>{
  const h=harness({rpc:()=>({data:{ok:true,outcome:"noop"},error:null})});
  const j=await body(await h.call(PROVISION));
  assert.deepEqual([j.ok,j.outcome],[true,"noop"]);
- assert.equal(j.secretActions.length,1);
+ assert.equal("secretActions" in j,false);
 });
 
 // ------------------------------------------------------- approve production
 test("APPROVE: exactly ONE rpc with the typed name; identity from the JWT; separate from provisioning",async()=>{
  const accounts=[{channel_account_id:A,platform:"instagram"},{channel_account_id:A2,platform:"whatsapp"}];
- const h=harness({secret:A2,rpc:()=>({data:{ok:true,outcome:"applied",accounts},error:null})});
+ const h=harness({rpc:()=>({data:{ok:true,outcome:"applied",accounts},error:null})});
  const r=await h.call({action:"approve_production",tenantId:T,confirmName:"Store",operatorId:OTHER,p_operator:OTHER,production_approved:false});
  const j=await body(r);
  assert.equal(r.status,200);
  assert.deepEqual(h.calls.map(c=>[c.fn,c.args]),[["flow_approve_production",{p_operator:OP,p_tenant:T,p_confirm_name:"Store"}]]);
  assert.equal(j.outcome,"applied");
- // only the registered accounts missing from the secret still have to be added
- assert.deepEqual(j.secretActions,[{action:"add",channelAccountId:A,platform:"instagram"}]);
- const inSecret=harness({secret:`${A},${A2}`,rpc:()=>({data:{ok:true,outcome:"noop",accounts},error:null})});
- assert.deepEqual((await body(await inSecret.call({action:"approve_production",tenantId:T,confirmName:"Store"}))).secretActions,[]);
- const unreadable=harness({secret:undefined,rpc:()=>({data:{ok:true,outcome:"applied",accounts},error:null})});
- assert.equal((await body(await unreadable.call({action:"approve_production",tenantId:T,confirmName:"Store"}))).secretActions.length,2);
+ assert.equal("secretActions" in j,false,"no manual secret step any more");
 });
 
 test("APPROVE: SQL refusals map to precise statuses (name mismatch, not provisioned, no channel, rate limit with Retry-After)",async()=>{
@@ -200,12 +190,12 @@ test("APPROVE ALL-OR-NOTHING at the API: an rpc failure is one 500 with no secon
 });
 
 // ----------------------------------------------------------- deprovision
-test("DEPROVISION cleanup: one rpc with the typed name, and only still-allowlisted ids are listed for removal",async()=>{
- const h=harness({secret:`${A},${A2}`,rpc:()=>({data:{ok:true,outcome:"applied",accounts:[
+test("DEPROVISION: one rpc with the typed name, no secret cleanup list",async()=>{
+ const h=harness({rpc:()=>({data:{ok:true,outcome:"applied",accounts:[
   {channel_account_id:A,platform:"instagram"},{channel_account_id:"33333333-3333-4333-8333-333333333333",platform:"whatsapp"}]},error:null})});
  const j=await body(await h.call({action:"deprovision_tenant",tenantId:T,confirmName:"Store"}));
  assert.deepEqual(h.calls.map(c=>[c.fn,c.args]),[["flow_deprovision_tenant",{p_operator:OP,p_tenant:T,p_confirm_name:"Store"}]]);
- assert.deepEqual(j.secretActions,[{action:"remove",channelAccountId:A,platform:"instagram"}]);
+ assert.equal("secretActions" in j,false,"no manual secret step any more");
  const mismatch=harness({rpc:()=>({data:{ok:false,code:"name_mismatch"},error:null})});
  const r=await mismatch.call({action:"deprovision_tenant",tenantId:T,confirmName:"wrong"});
  assert.equal(r.status,409);assert.equal((await body(r)).code,"name_mismatch");
@@ -217,42 +207,30 @@ test("DEPROVISION cleanup: one rpc with the typed name, and only still-allowlist
 // ------------------------------------------------------------ read model
 const row=(o:Partial<TenantRow>={}):TenantRow=>({tenant_id:T,business_name:"Store",is_active:true,
  switch:{enabled:true,production_approved:true,test_only:false},registry:[{channel_account_id:A,platform:"instagram"}],connected_accounts:[],...o});
-test("status derivation: enabled / disabled / partial and the exact secret actions",()=>{
- const s=(raw?:string)=>readSecret(raw);
- assert.deepEqual(deriveState(row(),s(A)),{state:"enabled",issues:[],secretActions:[]});
- assert.deepEqual(deriveState(row(),s(`${A},${A2}`)).state,"enabled");
- assert.deepEqual(deriveState(row(),s(A2)),{state:"partial",issues:["secret_missing"],secretActions:[{action:"add",channelAccountId:A,platform:"instagram"}]});
- assert.deepEqual(deriveState(row(),s(undefined)).issues,["secret_unreadable"]);
- assert.deepEqual(deriveState(row({registry:[]}),s(A)).issues,["registry_missing"]);
- // never provisioned, or test-only, or deprovisioned and cleaned up
- assert.equal(deriveState(row({switch:null,registry:[]}),s(A2)).state,"disabled");
- // provisioned in TEST MODE (not production-approved): its own state, with the same registry/secret checks
+test("status derivation (ADR-012): enabled / test / disabled / partial from the switch and the registry only",()=>{
+ assert.deepEqual(deriveState(row()),{state:"enabled",issues:[]});
+ assert.deepEqual(deriveState(row({registry:[]})),{state:"partial",issues:["registry_missing"]});
+ assert.equal(deriveState(row({switch:null,registry:[]})).state,"disabled");
+ // provisioned in TEST MODE (not production-approved): its own state
  const TEST={enabled:true,production_approved:false,test_only:true};
- assert.deepEqual(deriveState(row({switch:TEST}),s(A)),{state:"test",issues:[],secretActions:[]});
- assert.deepEqual(deriveState(row({switch:TEST}),s(A2)),{state:"partial",issues:["secret_missing"],secretActions:[{action:"add",channelAccountId:A,platform:"instagram"}]});
- assert.deepEqual(deriveState(row({switch:TEST,registry:[]}),s(A)).issues,["registry_missing"]);
- assert.deepEqual(deriveState(row({switch:TEST}),s(undefined)).issues,["secret_unreadable"]);
- assert.equal(deriveState(row({switch:{enabled:true,production_approved:true,test_only:true}}),s(A)).state,"test","approved but still test_only is NOT production");
- assert.equal(deriveState(row({switch:{enabled:true,production_approved:false,test_only:false}}),s(A)).state,"test","enabled without approval is NOT production");
- assert.equal(deriveState(row({switch:{enabled:false,production_approved:false,test_only:true}}),s(A2)).state,"disabled");
- assert.equal(deriveState(row({switch:{enabled:false,production_approved:true,test_only:false}}),s(A2)).state,"disabled");
- // deprovisioned but the id is still in the secret => partial: remove it
- assert.deepEqual(deriveState(row({switch:{enabled:false,production_approved:true,test_only:false}}),s(A)),
-  {state:"partial",issues:["secret_stale"],secretActions:[{action:"remove",channelAccountId:A,platform:"instagram"}]});
- // an unreadable secret cannot be "stale"-checked: a disabled tenant stays disabled
- assert.equal(deriveState(row({switch:null,registry:[]}),s(undefined)).state,"disabled");
+ assert.deepEqual(deriveState(row({switch:TEST})),{state:"test",issues:[]});
+ assert.deepEqual(deriveState(row({switch:TEST,registry:[]})),{state:"partial",issues:["registry_missing"]});
+ assert.equal(deriveState(row({switch:{enabled:true,production_approved:true,test_only:true}})).state,"test","approved but still test_only is NOT production");
+ assert.equal(deriveState(row({switch:{enabled:true,production_approved:false,test_only:false}})).state,"test","enabled without approval is NOT production");
+ // deprovision closes the switch and keeps the registry row (fail-closed): disabled, not partial
+ assert.equal(deriveState(row({switch:{enabled:false,production_approved:false,test_only:true}})).state,"disabled");
+ assert.deepEqual(deriveState(row({switch:{enabled:false,production_approved:true,test_only:false}})),{state:"disabled",issues:[]});
 });
 
-test("list_status shapes the SQL read model, derives state per tenant and never echoes the secret",async()=>{
+test("list_status shapes the SQL read model and derives state per tenant (no secret fields)",async()=>{
  const rows=[row(),row({tenant_id:T.replace(/a/g,"b"),business_name:"B",switch:null,registry:[]}),{bogus:true},null];
- const h=harness({secret:`${A},${A2}`,rpc:()=>({data:rows,error:null})});
+ const h=harness({rpc:()=>({data:rows,error:null})});
  const r=await h.call({action:"list_status"});
  const j=await body(r);
  assert.equal(r.status,200);
  assert.deepEqual(h.calls.map(c=>c.fn),["flow_provisioning_status"]);
- assert.equal(j.secretReadable,true);
+ assert.equal("secretReadable" in j,false);
  assert.deepEqual(j.tenants.map((t:any)=>[t.business_name,t.state]),[["Store","enabled"],["B","disabled"]]);
- assert.doesNotMatch(JSON.stringify(j),new RegExp(A2),"the allowlist itself is never returned");
  assert.equal((await harness({rpc:()=>({data:null,error:{code:"x"}})}).call({action:"list_status"})).status,503);
  assert.deepEqual(parseStatusRows("junk"),[]);
 });

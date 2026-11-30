@@ -113,41 +113,22 @@ function walk(dir:string,out:string[]=[]):string[]{
  }
  return out;
 }
-test("source pin: every Edge Function use of the canary secret goes through durableAccountAllowed",()=>{
- const offenders:string[]=[];let guarded=0;
+test("source pin (ADR-012 phase 2): no Edge Function reads the canary secret any more; the registry is the only account gate",()=>{
+ const offenders:string[]=[];
  for(const file of walk("supabase/functions")){
-  const lines=readFileSync(file,"utf8").split("\n");
-  lines.forEach((line,i)=>{
-   if(!line.includes("FLOW_DURABLE_CANARY_ACCOUNT_ID"))return;
-   const t=line.trim();
-   if(t.startsWith("*")||t.startsWith("//")||t.startsWith("/*"))return; // documentation
-   if(line.includes("durableAccountAllowed(")){guarded++;return;}
-   if(line.includes("export const DURABLE_ACCOUNT_ALLOWLIST_ENV=")){guarded++;return;} // the single definition (ADR-011 C1 seam)
-   if(file.endsWith("flow-provisioning/index.ts")){guarded++;return;} // handed to the shared parser (provisioning report)
-   // The WhatsApp inbound-button site is outside this rollout (single account, unchanged on purpose).
-   if(file.endsWith("milan-api/index.ts")&&/account\.id\s*===\s*env\(/.test(line)&&
-      lines.slice(Math.max(0,i-12),i+14).some(l=>l.includes("whatsapp_business_account")||l.includes("WhatsApp")))return;
-   offenders.push(file+":"+(i+1)+": "+t);
-  });
+  if(file.endsWith("_shared/durableAccounts.ts"))continue; // the retired helper itself (kept for rollback and its unit tests)
+  const code=readFileSync(file,"utf8").replace(/\/\*[\s\S]*?\*\//g,"").replace(/^\s*\/\/.*$/gm,"");
+  if(/FLOW_DURABLE_CANARY_ACCOUNT_ID|durableAccountAllowed|DURABLE_ACCOUNT_ALLOWLIST_ENV|parseDurableAccountAllowlist/.test(code))offenders.push(file);
  }
  assert.deepEqual(offenders,[]);
- assert.ok(guarded>=2,"remaining sites are guarded ("+guarded+")");
- // ADR-011 C1 seam: the inline reads go through durableAccountAllowedFromEnv, which owns the secret name.
- let seam=0;
- for(const file of walk("supabase/functions"))
-  seam+=(readFileSync(file,"utf8").match(/durableAccountAllowedFromEnv\(/g)??[]).length;
- assert.ok(seam>=6,"remaining inline allowlist reads use the seam ("+seam+")");
- // ADR-012: the durable-vs-V2 gate, the wake worker, the outbox gate and internal effects no longer read it.
- for(const f of ["supabase/functions/milan-api/flowDurableIngress.ts","supabase/functions/flow-runtime-worker/eligibility.ts",
-  "supabase/functions/flow-runtime-worker/index.ts","supabase/functions/flow-outbox-worker/productionGate.ts",
-  "supabase/functions/flow-outbox-worker/index.ts","supabase/functions/flow-internal-worker/internalEffects.ts",
-  "supabase/functions/flow-internal-worker/index.ts"])
-  assert.doesNotMatch(readFileSync(f,"utf8").replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm,""),/FLOW_DURABLE_CANARY_ACCOUNT_ID|durableAccountAllowed/,f);
+ // The same holds for the operator page: it no longer names the secret.
+ assert.doesNotMatch(readFileSync("src/pages/AdminFlowProvisioning.tsx","utf8"),/FLOW_DURABLE_CANARY_ACCOUNT_ID/);
 });
-test("source pin: consumers import the shared helper (one implementation, no local copies)",()=>{
+test("source pin: consumers read the registry through the shared helper (one implementation, no local copies)",()=>{
  for(const f of [
-  "supabase/functions/milan-api/commentIngress.ts",
-  "supabase/functions/milan-api/index.ts","supabase/functions/flow-publication/index.ts",
-  "supabase/functions/flow-publication/activationGates.ts",
- ])assert.match(readFileSync(f,"utf8"),/from "\.\.\/_shared\/durableAccounts\.ts"/,f);
+  "supabase/functions/milan-api/flowDurableIngress.ts","supabase/functions/milan-api/commentIngress.ts",
+  "supabase/functions/milan-api/index.ts","supabase/functions/flow-publication/registryGate.ts",
+  "supabase/functions/flow-publication/activeRuntimeStatus.ts","supabase/functions/flow-runtime-worker/index.ts",
+  "supabase/functions/flow-internal-worker/internalEffects.ts","supabase/functions/flow-outbox-worker/index.ts",
+ ])assert.match(readFileSync(f,"utf8"),/from "\.\.\/_shared\/durableRegistry\.ts"/,f);
 });

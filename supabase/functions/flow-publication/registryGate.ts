@@ -1,21 +1,17 @@
 /**
  * Publication <-> runtime agreement for the durable rollout.
  *
- * The runtime claims an inbound event for the durable Flow engine only when
- * BOTH hold: (1) the account is in the FLOW_DURABLE_CANARY_ACCOUNT_ID
- * allowlist (TypeScript gate) and (2) the operator registered exactly
- * (tenant, account, platform) in automation_flow_canary_accounts
- * (flow_claim_inbound_durable re-checks it per event, in SQL).
+ * ADR-012: the runtime claims an inbound event for the durable Flow engine only when the operator
+ * registered exactly (tenant, account, platform) in automation_flow_canary_accounts
+ * (flow_claim_inbound_durable re-checks it per event, in SQL). The FLOW_DURABLE_CANARY_ACCOUNT_ID
+ * allowlist is no longer read: the registry is both the account gate and the durable-versus-V2 selector.
  *
- * Publication used to check only (1). An allowlisted account WITHOUT a
- * registry row therefore showed a Flow as "live" while the runtime never
- * started it and the AI answered. This module reads the same registry
- * (service_role has SELECT only) so publication refuses to report "live"
- * unless the runtime will really accept the account.
+ * This module reads the same registry (service_role has SELECT only) so publication refuses to report
+ * "live" unless the runtime will really accept the account.
  *
  * SUPPORT MODEL. The registry key is PRIMARY KEY (tenant_id, platform): AT MOST
  * ONE durable account per tenant and platform. This is deliberate and is NOT
- * changed here (no migration). A second allowlisted account of the same tenant
+ * changed here (no migration). A second account of the same tenant
  * and platform can never be registered, so publication reports it as
  * "another_account" with an explicit reason instead of implying it works.
  * Different tenants each have their own row, so several tenants (one account
@@ -45,6 +41,5 @@ export function registryFailure(status:RegistryStatus):{status:number;body:{ok:f
   code:status==="missing"?REGISTRY_MISSING_CODE:REGISTRY_ANOTHER_ACCOUNT_CODE}};
 }
 
-/** canaryMatched for the read-only capability/readiness reports: allowlist AND registry. */
-export const durableRuntimeAccepts=(allowlisted:boolean,status:RegistryStatus):boolean=>
- allowlisted&&status==="registered";
+/** canaryMatched for the read-only capability/readiness reports: the registry is the only account gate (ADR-012). */
+export const durableRuntimeAccepts=(status:RegistryStatus):boolean=>status==="registered";

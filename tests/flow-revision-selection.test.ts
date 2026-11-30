@@ -36,7 +36,7 @@ async function selectAndActivate(s:S,o:{accountId:string;flowKey:string;selected
  return {status:a.status,text};
 }
 const state=(acts:any[])=>JSON.stringify(acts);
-const v3v4=()=>server({pubs:[pub(T.a,A.a,KEY,2,v2Doc("WELCOME")),pub(T.a,A.a,KEY,3,buttonsDoc),pub(T.a,A.a,KEY,4,delayDoc),
+const v3v4=(registry?:Array<{tenant_id:string;channel_account_id:string;platform:string}>)=>server({...(registry?{registry}:{}),pubs:[pub(T.a,A.a,KEY,2,v2Doc("WELCOME")),pub(T.a,A.a,KEY,3,buttonsDoc),pub(T.a,A.a,KEY,4,delayDoc),
  pub(T.a,A.a,KEY,5,malformedDoc)],acts:[act(T.a,A.a,KEY,4,false)]});
 const activations=(s:S)=>s.log.filter(l=>l.rpc==="flow_activate_revision").map(l=>l.args);
 
@@ -103,7 +103,8 @@ test("unsupported revision: reason shown, no activation call; V2 revision is a c
  assert.ok(REASON_LABELS.not_durable.en.length>0&&REASON_LABELS.not_durable.ar.length>0);
  const rd=(await s.call({action:"readiness",accountId:A.a,flowKey:KEY,revision:2})).body;
  assert.equal(classifyRevision({revision:2,activeRevision:null,report:rd.readiness,reportRevision:2}).status,"candidate");
- const r4=(await s.call({action:"readiness",accountId:A.a,flowKey:KEY,revision:4},"jwt-a",{})).body; // flags off
+ // flags off and no registry row (ADR-012: the registry is the account gate)
+ const r4=(await v3v4([]).call({action:"readiness",accountId:A.a,flowKey:KEY,revision:4},"jwt-a",{})).body;
  const row=classifyRevision({revision:4,activeRevision:null,report:r4.readiness,reportRevision:4});
  assert.equal(row.status,"blocked");assert.ok(row.reasons.includes("canary")&&row.reasons.includes("scheduler"));
  assert.equal((await selectAndActivate(s,{accountId:A.a,flowKey:"x_flow",selected:1,loadedActive:null})).refused,"revision_missing");
