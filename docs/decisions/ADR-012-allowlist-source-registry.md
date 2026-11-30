@@ -54,9 +54,9 @@ The operator answered R1 to R4 in their own wording, which does not line up one-
 | **R3:** keep `ALLOWLIST_PARK_MINUTES` as a safety timeout. | The exported constant stays (value 5, documented as the park/safety interval tied to the smallest valid `FLOW_WAKE_MAX_OVERDUE_MINUTES`) and is pinned by a test. **It has no caller after R2**; wiring it to a behaviour (for example parking the lease on a registry hold) is NOT done and needs a separate decision. |
 | **R4: yes**, proceed now (monitoring is stable). | One change for the sites listed under "Implementation status"; no deploy. |
 
-Two questions of the PROPOSED text were not answered literally and were resolved with the ADR's own recommendation. **The operator should confirm or overrule both:**
-- Registry read error in `attemptDurableInstagram`: **`"retry"`** (redelivered), not `"fallback"`.
-- The secret: the **code** stops reading `FLOW_DURABLE_CANARY_ACCOUNT_ID` at the migrated sites; the secret value itself stays in the Edge environment for rollback (ADR-011 Q2) until a separate operator go.
+Two questions of the PROPOSED text were not answered literally and were resolved with the ADR's own recommendation. **Both CONFIRMED by the operator on 2026-11-30:**
+- Registry read error in `attemptDurableInstagram`: **`"retry"`** (redelivered), not `"fallback"` (fail safe: messages are not dropped).
+- The secret: the **code** stops reading `FLOW_DURABLE_CANARY_ACCOUNT_ID`; the operator then approved REMOVING the secret from the Edge environment once milan-api phase 2 was redeployed and verified (done 2026-11-30, see the handoff).
 
 ## Implementation status
 **Phase 1 (this change):**

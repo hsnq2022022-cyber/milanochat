@@ -15,7 +15,7 @@ const REF = "abcdefghijklmnopqrst";
 const EXPECTED = {
   "agent-prompt": false, "api": false, "channel-token-lifecycle": false, "channels": false, "conversation-previews": false,
   "create-payment": false, "flow-delivery-review": true, "flow-internal-worker": false,
-  "flow-outbox-worker": false, "flow-publication": true, "flow-runtime-worker": false,
+  "flow-outbox-worker": false, "flow-provisioning": true, "flow-publication": true, "flow-runtime-worker": false,
   "generate-flow": true, "img-proxy": false, "meta-auth": false, "milan-api": false,
   "salla-test-products": true, "salla-webhook": false, "wayl-webhook": false,
 };
@@ -70,11 +70,11 @@ const creds = {SUPABASE_PROJECT_REF: REF, SUPABASE_ACCESS_TOKEN: TOKEN};
 const noToken = (r) => assert.ok(!r.all.includes(TOKEN), "token leaked in output");
 const posts = () => requests.filter((q) => q.method === "POST");
 
-test("--list prints all 18 slugs with the verified verify_jwt map and makes no network call", async () => {
+test("--list prints all 19 slugs with the verified verify_jwt map and makes no network call", async () => {
   const r = await run(["--list"], creds);
   assert.equal(r.code, 0, r.all);
   const lines = r.stdout.trim().split("\n");
-  assert.equal(lines.length, 18);
+  assert.equal(lines.length, 19);
   for (const [slug, v] of Object.entries(EXPECTED)) {
     assert.ok(lines.some((l) => l.startsWith(`${slug}\tverify_jwt=${v}\t`)), `missing ${slug}=${v}`);
   }
@@ -191,8 +191,8 @@ const absentThenLive = (jwtAfter = false) => {
   };
 };
 
-test("--first-deploy is refused for every slug except channel-token-lifecycle (no API call)", async () => {
-  for (const slug of Object.keys(EXPECTED).filter((s) => s !== CTL).concat(["not-a-function", "tenant-admin"])) {
+test("--first-deploy is refused for every slug except the allowlisted ones (no API call)", async () => {
+  for (const slug of Object.keys(EXPECTED).filter((s) => s !== CTL && s !== "flow-provisioning").concat(["not-a-function", "tenant-admin"])) {
     const r = await run(["--only", slug, "--first-deploy"], creds);
     assert.equal(r.code, 2, `${slug}: ${r.all}`);
     noToken(r);
@@ -340,4 +340,41 @@ test("non-local plain-http API base is refused without any request", async () =>
   assert.equal(r.code, 2, r.all);
   assert.equal(requests.length, 0);
   noToken(r);
+});
+
+// ---- --first-deploy for flow-provisioning (ADR-010 / ADR-012): allowlisted, only while absent live, verify_jwt=true ----
+const FP = "flow-provisioning";
+const absentThenLiveFp = () => {
+  let deployed = false;
+  routes.list = () => ({status: 200, body: JSON.stringify(deployed ? liveList() : liveList({[FP]: undefined}))});
+  routes.deploy = (url) => {
+    if (url.searchParams.get("bundleOnly") !== "1") deployed = true;
+    return {status: 201, body: JSON.stringify({id: "x", slug: url.searchParams.get("slug"), version: 1, verify_jwt: true})};
+  };
+};
+test("--first-deploy flow-provisioning: dry run persists nothing; the real deploy sends verify_jwt=true and verifies it after", async () => {
+  absentThenLiveFp();
+  const dry = await run(["--only", FP, "--first-deploy", "--dry-run"], creds);
+  assert.equal(dry.code, 0, dry.all);
+  assert.match(dry.stdout, /First-deploy check OK: flow-provisioning is absent from the live function list\./);
+  assert.match(dry.stdout, /DRY RUN OK: flow-provisioning bundled remotely with bundleOnly=1/);
+  assert.equal(posts().length, 1);
+  assert.equal(posts()[0].query.bundleOnly, "1");
+  requests.length = 0;
+  absentThenLiveFp();
+  const real = await run(["--only", FP, "--first-deploy"], creds);
+  assert.equal(real.code, 0, real.all);
+  const p = posts();
+  assert.equal(p.length, 1, "exactly one deploy call");
+  const meta = JSON.parse(p[0].body.match(/name="metadata"\r\n\r\n([^\r]*)\r\n/)[1]);
+  assert.equal(meta.verify_jwt, true);
+  assert.equal(meta.name, FP);
+  assert.match(real.stdout, /Post-deploy check OK: flow-provisioning verify_jwt=true/);
+});
+test("--first-deploy flow-provisioning is refused once it is live (use the normal path); nothing is deployed", async () => {
+  routes.list = () => ({status: 200, body: JSON.stringify(liveList())});
+  const r = await run(["--only", FP, "--first-deploy"], creds);
+  assert.equal(r.code, 5, r.all);
+  assert.match(r.stderr, /already live/);
+  assert.equal(posts().length, 0);
 });
