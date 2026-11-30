@@ -1,6 +1,6 @@
 # Context handoff
 
-Last updated: 2026-11-30 (ADR-011 and ADR-012 ACCEPTED; C2 code-complete; milan-api v144 and salla-webhook v37 deployed)
+Last updated: 2026-11-30 (ADR-011 and ADR-012 ACCEPTED; C2 code-complete and deployed; provisioning migration applied and function deployed; secret removal pending the operator)
 
 ## Completed
 - F-1: Flow System completion and global-readiness audit — `docs/audits/F-1-flow-completion.md`
@@ -29,8 +29,8 @@ DEFERRED. If a similar auth incident recurs, the threshold would cause **loss** 
 - **P0-2:** no detection of stuck `sleeping` runs past `wake_at`. Code-complete (same function); ACTIVE in production since 2026-11-29. The P0-2 path has not fired in production (no stuck runs); only P0-1 was exercised by the drill.
 
 ## Next task
-1. **C2 (ADR-012 ACCEPTED) is code-complete after the phase 2 PR.** The registry is the only account gate and the durable-versus-V2 selector everywhere; no Edge Function reads `FLOW_DURABLE_CANARY_ACCOUNT_ID` (the value is still in the Edge env for rollback; removing it is a separate operator action after the deploys are verified). Operator to confirm: registry read error = `"retry"`. `ALLOWLIST_PARK_MINUTES` is kept but has no caller (R3). Known residual: SQL `flow_registry_blocks_run` still exempts `test_only` tenants (no migration).
-2. **Deploys, each needing its own explicit go** (nothing below is deployed): `flow-publication` (test-mode activation, PR #242; allowlist seam, PR #243), the workers (worker-release helper, PR #241), and `salla-webhook` (P2 fix, PR #245).
+1. **C2 (ADR-012 ACCEPTED) is code-complete AND deployed.** The registry is the only account gate and the durable-versus-V2 selector everywhere; no deployed Edge Function reads `FLOW_DURABLE_CANARY_ACCOUNT_ID` (source pin in `tests/flow-durable-accounts.test.ts`). R2 confirmed by the operator: a registry read error is `"retry"`. `ALLOWLIST_PARK_MINUTES` is kept but has no caller (R3). Known residual: SQL `flow_registry_blocks_run` still exempts `test_only` tenants (no migration).
+2. **Secret removal (operator action).** The operator approved removing `FLOW_DURABLE_CANARY_ACCOUNT_ID` from the Edge secrets after milan-api v145 was verified (done: the 10:50Z recovery tick answered 200). No tool in the agent sessions can delete an Edge secret (the Supabase connector only sets one; the Management API refused the session), so it is removed in the Supabase dashboard (Edge Functions, Secrets) or by `supabase secrets unset FLOW_DURABLE_CANARY_ACCOUNT_ID`. Safe at any time: no deployed code reads it. After removal, `supabase/functions/_shared/durableAccounts.ts` (retired, kept only for its unit tests) can be deleted in a cleanup PR.
 3. P1 queue: F-5 (migration history sync), P1b / P4 (ADR-011, not started).
 (F-4 / F-4b Builder UI done; PRs #236, #237, #238. Inbound Recovery is LIVE, see below. P0-observability rollout is done. Provisioning automation, PR #240, is merged but NOT deployed.)
 
@@ -60,11 +60,14 @@ Operator must poll `system_alerts_status` daily until proactive notification is 
 - Monitoring: four snapshots at +6h/+12h/+18h/+24h (23:56Z, 05:56Z, 11:56Z, 17:56Z). Intervene only on a new alert or a tick non-200 rate above 5%, and ask before rolling back. Final success requires 24h clean.
 - Rollback: `SELECT cron.unschedule('milanochat-inbound-recovery-v1'); UPDATE public.automation_inbound_recovery_tenants SET enabled=false;` then set `FLOW_INBOUND_RECOVERY_ENABLED=false`.
 
-## Provisioning automation: PR #240 merged, NOT deployed
-- Operator-approved path for the manual enablement steps: Edge Function `flow-provisioning` -> atomic SQL functions (migration `20261130090000_flow_provisioning`, audit table, rollback) -> operator page `#/admin/flow-provisioning`. ADR-010 is ACCEPTED (operator decisions 2026-11-29).
-- Two separate steps: `provision_tenant` = TEST MODE only (`enabled=true, test_only=true, production_approved=false`); `approve_production` = a separate action that needs the typed tenant name. Provisioning never grants production approval.
-- The `FLOW_DURABLE_CANARY_ACCOUNT_ID` secret step stays manual by design: the page reports `partial` and lists the exact ids to add or remove.
-- Still needed before it goes live: apply the migration, register and deploy the function (each its own explicit go). Nothing was applied to production.
+## Provisioning automation: LIVE (2026-11-30)
+- Migration `20261130090000_flow_provisioning` applied to production on the operator's go (history row name `flow_provisioning`; function bodies verified by md5 against the repo file; EXECUTE for service_role only; audit table append-only with RLS).
+- Edge Function `flow-provisioning` registered and deployed through `deploy-flow-provisioning-manual.yml` (first deploy, version 1, `verify_jwt=true`). Operator page: `#/admin/flow-provisioning`. ADR-010 is ACCEPTED; ADR-012 removed the manual secret step.
+- Two separate steps: `provision_tenant` = TEST MODE only (`enabled=true, test_only=true, production_approved=false`); `approve_production` = a separate action that needs the typed tenant name. Provisioning never grants production approval. Deprovision closes the switch and keeps the registry row (fail-closed).
+- No tenant has been provisioned through it yet (the one production tenant, `e4318f83-ce13-4996-98e0-de53d8e5a04f`, predates it).
+
+## Deployed Edge Function versions (2026-11-30)
+milan-api 145, salla-webhook 37, flow-publication 40, flow-outbox-worker 36, flow-runtime-worker 34, flow-internal-worker 9, flow-provisioning 1. Deploys go only through the protected manual workflows (each needs its own go; every identity pin was re-pinned after the last code change, see `.github/workflows/deploy-*-manual.yml`; any later change to `supabase/functions` or `scripts/deploy-functions.js` needs a re-pin PR before the next deploy).
 
 ## Must NOT be reopened
 - Q3 (uncertain delivery lifecycle): CLOSED.
