@@ -44,7 +44,7 @@
  * Gates (all must hold, else the effect stays pending): caller-checked
  * FLOW_INTERNAL_ACTIONS_ENABLED + operator release, global switch, tenant
  * switch enabled AND production_approved, Instagram run/account, the
- * operator canary account (FLOW_DURABLE_CANARY_ACCOUNT_ID), exact active
+ * operator registry row for this tenant/account (ADR-012), exact active
  * revision (else cancelled 'revision_inactive'), tenant/account active and
  * agent_enabled/auto_reply on (temporary pause, like messages). Effects still
  * pending after INTERNAL_STALE_MINUTES are cancelled 'stale'.
@@ -52,8 +52,7 @@
  */
 import {workersReleased} from "../_shared/workerRelease.ts";
 import {compareOutbox,effectSeq,type OrderRow} from "../flow-outbox-worker/effectOrder.ts";
-import {durableAccountAllowed} from "../_shared/durableAccounts.ts";
-import {durableRegistryStatus,registryRequired} from "../_shared/durableRegistry.ts";
+import {durableRegistryStatus} from "../_shared/durableRegistry.ts";
 
 // deno-lint-ignore no-explicit-any
 type Query=any;
@@ -133,7 +132,6 @@ const failureClass=(e:unknown):"duplicate"|"permanent"|"transient"=>{
 
 export type InternalDeps={
  now?:()=>number;
- canaryAccountId:string;
  newToken?:()=>string;
 };
 type Outcome="applied"|"noop"|"transient"|"permanent";
@@ -147,7 +145,6 @@ export async function runInternalEffects(sb:InternalDb,deps:InternalDeps):Promis
  const token=deps.newToken??(()=>crypto.randomUUID());
  const out:Record<string,number>={};
  const report=(k:string)=>{out[k]=(out[k]??0)+1;};
- if(typeof deps.canaryAccountId!=="string"||!deps.canaryAccountId){report("blocked_config");return out;}
  const g=await sb.from("automation_flow_global_switch").select("enabled").eq("singleton",true).maybeSingle();
  if(g.error||g.data?.enabled!==true){report("blocked_global");return out;}
  const listed=await sb.from("automation_flow_outbox")
@@ -228,14 +225,12 @@ export async function runInternalEffects(sb:InternalDb,deps:InternalDeps):Promis
    if(!record(a)||!record(c)||a.tenant_id!==tenantId||c.tenant_id!==tenantId||
       a.id!==r.channel_account_id||a.platform!=="instagram"||c.id!==r.conversation_id||
       c.account_id!==a.id){await end("cancelled","ineligible","skipped_ineligible");continue;}
-   if(!durableAccountAllowed(deps.canaryAccountId,a.id)){report("blocked_canary");continue;}
    if(activation.data?.is_active!==true){
     await end("cancelled","revision_inactive","skipped_revision_inactive");continue;
    }
-   // Operator registry (production mode): a removed row HOLDS the effect (never cancelled here;
-   // INTERNAL_STALE_MINUTES bounds it), exactly like a removed allowlist entry. A read error holds too.
-   if(registryRequired(sw.data?.test_only)&&
-      (await durableRegistryStatus(sb,{tenantId,accountId:String(a.id),platform:"instagram"}))!=="registered")
+   // Operator registry (test mode and production alike, ADR-012): a removed row HOLDS the effect
+   // (never cancelled here; INTERNAL_STALE_MINUTES bounds it). A read error holds too.
+   if((await durableRegistryStatus(sb,{tenantId,accountId:String(a.id),platform:"instagram"}))!=="registered")
     {report("blocked_registry");continue;}
    if(tenant.data.is_active!==true||a.is_active!==true||a.agent_enabled!==true||a.auto_reply!==true){
     report("paused");continue;

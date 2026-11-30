@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {supportedDurableDocument,selectedFlowChoice,attemptDurableInstagram}
+import {supportedDurableDocument,selectedFlowChoice,attemptDurableInstagram as attemptDurableInstagramRaw}
  from "../supabase/functions/milan-api/flowDurableIngress.ts";
 import {readFileSync} from "node:fs";
 
@@ -682,7 +682,9 @@ test("ingress source: production canary uses only the separate claim function; V
  const src=readFileSync("supabase/functions/milan-api/flowDurableIngress.ts","utf8");
  assert.equal((src.match(/rpc\("flow_claim_inbound_durable"/g)??[]).length,1);
  assert.equal((src.match(/rpc\("flow_claim_inbound"/g)??[]).length,1);
- assert.match(src,/!durableAccountAllowedFromEnv\(k=>Deno\.env\.get\(k\),event\.accountId\)/);
+ assert.doesNotMatch(src,/durableAccountAllowedFromEnv|FLOW_DURABLE_CANARY_ACCOUNT_ID/,"ADR-012: no secret read in the ingress");
+ // S2: the registry read comes after the cheap checks and before the switch reads; unavailable -> retry.
+ assert.match(src,/validEvent\(event\)\)return "fallback";\n try\{[\s\S]*?const registry=await durableRegistryStatus\(db as any,[\s\S]*?if\(registry==="unavailable"\)return "retry";\n  if\(registry!=="registered"\)return "fallback";[\s\S]*?automation_flow_global_switch/);
  const server=readFileSync("supabase/functions/milan-api/index.ts","utf8");
  assert.doesNotMatch(server,/flow_claim_inbound_durable/);
 });
@@ -1124,7 +1126,7 @@ test("index.ts passes the inbound text to the durable path only (V2 call site ke
  // passed only while the durable ingress is configured for this account, and
  // the conversation-start signal (T4, conversationStart.ts) in both branches.
  assert.match(server,/prepareFlow: \(\) => prepareSimpleFlowReply\(\n\s+sb, tenantId, String\(account\.id\), channel, customerText,\n\s+durableRanked\?\{durableDocument:\(d\)=>supportedDurableDocument\(d,channel\),conversationStart\}:\{conversationStart\}\n\s+\)/);
- assert.match(server,/const durableRanked=durableIngressConfigured\(String\(account\.id\),channel\);/);
+ assert.match(server,/const durableRanked=durableIngressConfigured\(channel,\n\s+await durableRegistered\(sb,String\(tenantId\),String\(account\.id\),channel\)\);/);
 });
 
 // ---- Internal actions: tag / untag / notify / handoff (Instagram durable only).
@@ -1645,3 +1647,9 @@ test("resume regression: tap and typed-answer resume failures stay handled, neve
   }
  });
 });
+
+// ADR-012: the durable-vs-V2 gate reads the operator registry first; the fakes above answer every other table.
+import {withRegistry} from "./durableRegistryDouble.ts";
+function attemptDurableInstagram(db:any,event:any):ReturnType<typeof attemptDurableInstagramRaw>{
+ return attemptDurableInstagramRaw(withRegistry(db,event),event);
+}

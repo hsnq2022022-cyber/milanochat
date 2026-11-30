@@ -1,6 +1,6 @@
 # Context handoff
 
-Last updated: 2026-11-29 (ADR-011 ACCEPTED; P2 merged, not deployed; ADR-012 PROPOSED)
+Last updated: 2026-11-30 (ADR-011 and ADR-012 ACCEPTED; C2 phase 1 in PR, phase 2 pending; P2 merged, not deployed)
 
 ## Completed
 - F-1: Flow System completion and global-readiness audit — `docs/audits/F-1-flow-completion.md`
@@ -29,14 +29,14 @@ DEFERRED. If a similar auth incident recurs, the threshold would cause **loss** 
 - **P0-2:** no detection of stuck `sleeping` runs past `wake_at`. Code-complete (same function); ACTIVE in production since 2026-11-29. The P0-2 path has not fired in production (no stuck runs); only P0-1 was exercised by the drill.
 
 ## Next task
-1. **C2 (ADR-012, PROPOSED, awaiting operator approval).** Move the 4 secret-based sites (durable-vs-V2 in `flowDurableIngress.ts`, `allowlistOnlyHold`, `ALLOWLIST_PARK_MINUTES`) to the registry, in one change. No code until the operator answers R1-R4 in `docs/decisions/ADR-012-allowlist-source-registry.md` and ACCEPTS it.
+1. **C2 phase 2 (ADR-012 ACCEPTED 2026-11-30; phase 1 done).** Phase 1 moved the durable-vs-V2 gate (S1, S2), the wake worker (S3, S4), the outbox gate and internal effects to the registry. Still on the secret via the C1 seam: `flow-publication` (capabilities, readiness, activation), `flow-provisioning` + `AdminFlowProvisioning`, `milan-api/index.ts` (WhatsApp replies, Instagram postbacks) and `commentIngress.ts`. Until phase 2 ships every account must be in BOTH the registry and the secret. Operator to confirm: registry read error = `"retry"`; the secret stays in the Edge env until a separate go. `ALLOWLIST_PARK_MINUTES` is kept but has no caller (R3).
 2. **Deploys, each needing its own explicit go** (nothing below is deployed): `flow-publication` (test-mode activation, PR #242; allowlist seam, PR #243), the workers (worker-release helper, PR #241), and `salla-webhook` (P2 fix, PR #245).
 3. P1 queue: F-5 (migration history sync), `milan-api/index.ts:2934` (the WhatsApp durable-replies allowlist read, now behind the C1 seam), P1b / P4 (ADR-011, not started).
 (F-4 / F-4b Builder UI done; PRs #236, #237, #238. Inbound Recovery is LIVE, see below. P0-observability rollout is done. Provisioning automation, PR #240, is merged but NOT deployed.)
 
 ## Canary and gate model (ADR-011 ACCEPTED 2026-11-29)
 - Q1 done (PR #242): a database test-mode tenant activates the BASIC set (Instagram text and condition) only. `FLOW_PUBLICATION_CANARY_*` is not retired yet.
-- Q2 = option B (registry replaces the secret): C1 seam done (PR #243); C2 = ADR-012 (PROPOSED).
+- Q2 = option B (registry replaces the secret): C1 seam done (PR #243); C2 = ADR-012 (ACCEPTED): phase 1 in the C2 PR, phase 2 pending.
 - Q3: `FLOW_DURABLE_ACTIVATION_READY` stays as a permanent kill switch.
 - Q4: `FLOW_SHADOW_MODE`, `FLOW_RUNTIME_MODE=message_only`, `VITE_ENABLE_FLOW_CANARY_CONTROLS` treated as UNSET/OFF (operator assertion, not verified by tooling); P6 may retire them in its own task.
 - Q5: P2 APPROVED and the code is merged (PR #245): `salla-webhook` no longer attaches an unmatched merchant to a hardcoded tenant (`salla-webhook/authorize.ts`, `tests/salla-webhook-authorize.test.ts`). **Not deployed.** The one production Salla account (the developer's test tenant, created 2026-10-24) is untouched. Still open for a separate Salla security review: no replay protection, the tenant id in a log line, the cross-tenant uninstall delete, and whether Salla verifies the merchant email (`docs/audits/canary-gates-inventory.md` section 8).

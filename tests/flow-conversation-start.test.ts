@@ -19,7 +19,7 @@ import {chooseInboundFlow,selectActiveFlowForInbound,type ActiveFlowCandidate,ty
  from "../supabase/functions/milan-api/flowInboundSelection.ts";
 import {simpleFlowDocumentSupported,prepareSimpleFlowReply}
  from "../supabase/functions/milan-api/flowPrepareMessage.ts";
-import {supportedDurableDocument,attemptDurableInstagram}
+import {supportedDurableDocument,attemptDurableInstagram as attemptDurableInstagramRaw}
  from "../supabase/functions/milan-api/flowDurableIngress.ts";
 import {makeNode,edgeFor,validateDocument,conversationStartScopeProblem,
  FLOW_MESSAGE_SCOPE_NOT_IMMEDIATE,type FlowDocument} from "../src/flow/model.ts";
@@ -486,3 +486,9 @@ test("API activate and rollback: a stored revision violating NOT_IMMEDIATE is ne
   assert.ok(!activated(s.log));
  }
 });
+
+// ADR-012: the durable-vs-V2 gate reads the operator registry first; the fakes above answer every other table.
+import {withRegistry} from "./durableRegistryDouble.ts";
+function attemptDurableInstagram(db:any,event:any):ReturnType<typeof attemptDurableInstagramRaw>{
+ return attemptDurableInstagramRaw(withRegistry(db,event),event);
+}

@@ -10,7 +10,7 @@ import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {prepareSimpleFlowReply} from "../supabase/functions/milan-api/flowPrepareMessage.ts";
-import {attemptDurableInstagram,durableIngressConfigured,supportedDurableDocument}
+import {attemptDurableInstagram as attemptDurableInstagramRaw,durableIngressConfigured,supportedDurableDocument}
  from "../supabase/functions/milan-api/flowDurableIngress.ts";
 import {processExclusiveEvent} from "../supabase/functions/milan-api/exclusiveMessageClaim.ts";
 import {recordRoutingFailure,markRoutingResolved,retryableEvent,webhookStatusFor,INBOUND_ROUTING_MAX_ATTEMPTS,
@@ -162,7 +162,7 @@ function world(o:{flows:Flow[];noRetryTable?:boolean}){
   if(durable==="handled"){await resolvedAfterRedrive();return;}
   const outcome=await processExclusiveEvent({
    prepareFlow:()=>prepareSimpleFlowReply(db,T,A,"instagram",text,
-    durableIngressConfigured(A,"instagram")?{durableDocument:(d)=>supportedDurableDocument(d,"instagram")}:{}),
+    durableIngressConfigured("instagram",true)?{durableDocument:(d)=>supportedDurableDocument(d,"instagram")}:{}),
    claim:async(ready)=>{const r=await db.rpc("flow_claim_inbound",{p_tenant_id:T,p_account_id:A,p_platform:"instagram",
     p_provider_event_id:mid,p_conversation_id:CONV,p_inbound_message_id:inboundId,p_engine_ready:ready});return r.data[0];},
    legacyAnswer:async()=>{ai++;return "AI";},
@@ -368,9 +368,10 @@ test("channel gates (behaviour): Messenger/WhatsApp keyword flows stay gated; In
     inboundId:CONV,eventId:"m",platform,text:"menu",providerEventIdGenuine:true}),"fallback");
  });
  await withEnv({...canary},async()=>{
-  assert.equal(durableIngressConfigured(A,"facebook"),false,"multichannel gate off");
-  assert.equal(durableIngressConfigured(A,"whatsapp"),false);
-  assert.equal(durableIngressConfigured(A,"instagram"),true);
+  assert.equal(durableIngressConfigured("facebook",true),false,"multichannel gate off");
+  assert.equal(durableIngressConfigured("whatsapp",true),false);
+  assert.equal(durableIngressConfigured("instagram",true),true);
+  assert.equal(durableIngressConfigured("instagram",false),false,"ADR-012: not registered -> V2 does not rank durable documents");
  });
 });
 
@@ -507,3 +508,9 @@ test("durable: an unexpected exception inside the guarded path is UNKNOWN -> ret
   assert.equal(w.runs.length,0);assert.equal(w.claims.size,0);
  }));
 });
+
+// ADR-012: the durable-vs-V2 gate reads the operator registry first; the fakes above answer every other table.
+import {withRegistry} from "./durableRegistryDouble.ts";
+function attemptDurableInstagram(db:any,event:any):ReturnType<typeof attemptDurableInstagramRaw>{
+ return attemptDurableInstagramRaw(withRegistry(db,event),event);
+}

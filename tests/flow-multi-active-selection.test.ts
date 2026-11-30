@@ -12,7 +12,7 @@ import {chooseInboundFlow,selectActiveFlowForInbound,compareActivationOrder,list
  type ActiveFlowCandidate,type EngineClassifier} from "../supabase/functions/milan-api/flowInboundSelection.ts";
 import {simpleFlowDocumentSupported,prepareSimpleFlowReply}
  from "../supabase/functions/milan-api/flowPrepareMessage.ts";
-import {supportedDurableDocument,attemptDurableInstagram,durableIngressConfigured}
+import {supportedDurableDocument,attemptDurableInstagram as attemptDurableInstagramRaw,durableIngressConfigured}
  from "../supabase/functions/milan-api/flowDurableIngress.ts";
 import {processExclusiveEvent,FlowRoutingUnavailableError}
  from "../supabase/functions/milan-api/exclusiveMessageClaim.ts";
@@ -238,7 +238,7 @@ async function route(db:any,event:any){
  if(durable==="handled")return {durable,outcome:null,sent,ai};
  const outcome=await processExclusiveEvent({
   prepareFlow:()=>prepareSimpleFlowReply(db,event.tenantId,event.accountId,event.platform,event.text,
-   durableIngressConfigured(event.accountId,event.platform)?
+   durableIngressConfigured(event.platform,withRegistryAnswer(event))?
     {durableDocument:(d:unknown)=>supportedDurableDocument(d,event.platform)}:{}),
   claim:async(engineReady)=>{
    const {data,error}=await db.rpc("flow_claim_inbound",{p_tenant_id:event.tenantId,p_account_id:event.accountId,
@@ -270,7 +270,7 @@ test("index.ts wiring matches the routed helper: durable first, then V2/AI with 
  const routing=readFileSync("supabase/functions/milan-api/messageRouting.ts","utf8");
  assert.ok(routing.indexOf("deps.attemptDurable()")>0&&routing.indexOf("deps.attemptDurable()")<routing.indexOf("deps.exclusive()"));
  assert.match(fn,/tenantId, accountId: String\(account\.id\), conversationId: String\(conv\.id\)/);
- assert.match(fn,/durableIngressConfigured\(String\(account\.id\),channel\)/);
+ assert.match(fn,/durableIngressConfigured\(channel,\n\s+await durableRegistered\(sb,String\(tenantId\),String\(account\.id\),channel\)\)/);
  assert.match(fn,/const tenantId: string =\n\s+channel === "whatsapp"\n\s+\? account\.tenant_id\n\s+: account\.tenant_id;/);
 });
 
@@ -641,3 +641,16 @@ test("selection: at equal keyword length an exact trigger beats a contains trigg
  // invalid stored mode never matches
  assert.equal(chooseInboundFlow([cand("bad",v2Doc({...trig("keyword","menu"),operator:"starts_with"},"B"),null)],"menu",both),null);
 });
+
+// ADR-012: the durable-vs-V2 gate reads the operator registry first; the fakes above answer every other table.
+import {withRegistry} from "./durableRegistryDouble.ts";
+function attemptDurableInstagram(db:any,event:any):ReturnType<typeof attemptDurableInstagramRaw>{
+ return attemptDurableInstagramRaw(withRegistry(db,event),event);
+}
+// Mirrors index.ts: the registry fact (durableRegistered) feeds durableIngressConfigured.
+function withRegistryAnswer(event:any):boolean{
+ try{
+  const raw=(globalThis as any).Deno?.env?.get?.("FLOW_DURABLE_CANARY_ACCOUNT_ID");
+  return typeof raw==="string"&&raw.split(",").map(x=>x.trim()).includes(event.accountId);
+ }catch{return false;}
+}

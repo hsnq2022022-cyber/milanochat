@@ -7,7 +7,7 @@
 // Run: node --experimental-strip-types --test tests/flow-claim-readiness.test.ts
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {attemptDurableInstagram,durableWorkerGatesOpen,durableWorkersStalled,
+import {attemptDurableInstagram as attemptDurableInstagramRaw,durableWorkerGatesOpen,durableWorkersStalled,
  DURABLE_STALL_GRACE_MINUTES} from "../supabase/functions/milan-api/flowDurableIngress.ts";
 import {processExclusiveEvent} from "../supabase/functions/milan-api/exclusiveMessageClaim.ts";
 import {wakeMaxOverdueMinutes,wakeOverdue,endOverdueWake,WAKE_OVERDUE_END_REASON}
@@ -261,3 +261,9 @@ test("static: the worker checks the overdue bound right after loading the sleepi
  assert.doesNotMatch(s.slice(guard,s.indexOf("continue;",guard)),/answerFromKnowledge|legacyAnswer|send/i,
   "an overdue run is ended, never answered late");
 });
+
+// ADR-012: the durable-vs-V2 gate reads the operator registry first; the fakes above answer every other table.
+import {withRegistry} from "./durableRegistryDouble.ts";
+function attemptDurableInstagram(db:any,event:any):ReturnType<typeof attemptDurableInstagramRaw>{
+ return attemptDurableInstagramRaw(withRegistry(db,event),event);
+}
