@@ -42,6 +42,7 @@ const VERIFY_JWT = Object.freeze({
   "flow-delivery-review": true,
   "flow-internal-worker": false,
   "flow-outbox-worker": false,
+  "flow-provisioning": true,
   "flow-publication": true,
   "flow-runtime-worker": false,
   "generate-flow": true,
@@ -55,7 +56,7 @@ const VERIFY_JWT = Object.freeze({
 
 // --first-deploy is NOT a general bypass of the missing-from-live guard: it is limited to this fixed allowlist and
 // additionally REQUIRES the function to be absent from the live list (the inverse of the normal check).
-const FIRST_DEPLOY_SLUGS = Object.freeze(["channel-token-lifecycle"]);
+const FIRST_DEPLOY_SLUGS = Object.freeze(["channel-token-lifecycle", "flow-provisioning"]);
 
 const EXIT = {OK: 0, UNEXPECTED: 1, USAGE: 2, CREDS: 3, API: 4, MISMATCH: 5};
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,62}$/;
@@ -80,6 +81,7 @@ function usage() {
     "  node scripts/deploy-functions.js --list",
     "  node scripts/deploy-functions.js --only <slug> [--dry-run]",
     "  node scripts/deploy-functions.js --only channel-token-lifecycle --first-deploy [--dry-run]   (only while absent live)",
+    "  node scripts/deploy-functions.js --only flow-provisioning --first-deploy [--dry-run]   (only while absent live)",
     "Exactly one --only <slug> is required for deploy or dry-run. No bulk deploy.",
   ].join("\n");
 }
