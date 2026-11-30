@@ -12,7 +12,6 @@ export function serve(req:Request):Promise<Response>{
  const sb=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false}});
  return handleProvisioning(req,{
   env:k=>Deno.env.get(k),
-  canaryAccountId:Deno.env.get("FLOW_DURABLE_CANARY_ACCOUNT_ID"),
   getUser:async jwt=>{const {data,error}=await sb.auth.getUser(jwt);return error||!data.user?null:{id:data.user.id};},
   rpc:async(fn,args)=>{const {data,error}=await sb.rpc(fn,args);return {data,error:error?{code:error.code}:null};},
  });

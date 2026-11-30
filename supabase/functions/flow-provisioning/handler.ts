@@ -8,14 +8,13 @@
  *   FLOW_OPERATOR_USER_IDS on every request (same fail-closed rule as flow-publication).
  * - The client never writes to the database. Every mutation is exactly ONE rpc to an atomic,
  *   audited SECURITY DEFINER SQL function; this handler has no table access at all (Deps has no `from`).
- * - FLOW_DURABLE_CANARY_ACCOUNT_ID cannot be written from here (Edge env secret). The handler only
- *   READS it to report which ids the operator still has to add or remove ("partial" status).
+ * - ADR-012: the operator registry (written by the SQL functions) is the only account gate; no secret is
+ *   read or reported here (the manual secret step is gone).
  * - Cross-tenant by design: an operator names the tenant. This is a deliberate extension of
  *   flow-publication's "operator is never cross-tenant" rule and needs explicit owner approval.
  */
 import {parseOperatorAllowlist,isOperator} from "../flow-publication/operatorAuth.ts";
-import {parseRequest,readSecret,deriveState,parseStatusRows,actionsAfterProvision,actionsAfterApprove,actionsAfterDeprovision,
- type AccountRef} from "./provisioning.ts";
+import {parseRequest,deriveState,parseStatusRows} from "./provisioning.ts";
 
 export const APPROVED_ORIGIN="https://hsnq2022022-cyber.github.io";
 const headers:Record<string,string>={
@@ -31,8 +30,6 @@ const MAX_BODY=4096,MAX_BEARER=8192;
 
 export type Deps={
  env:(key:string)=>string|undefined;
- /** Raw FLOW_DURABLE_CANARY_ACCOUNT_ID, handed to the shared fail-closed parser (read per request by index.ts). */
- canaryAccountId:string|undefined;
  /** Verified auth user for a JWT, or null. */
  getUser:(jwt:string)=>Promise<{id:string}|null>;
  /** The ONLY database access: a named SQL function. */
@@ -76,7 +73,6 @@ export async function handleProvisioning(req:Request,deps:Deps):Promise<Response
  if(parsed.action==="operator_status")return respond({ok:true,operator});
  if(!operator)return fail("Operator access required",403);
 
- const secret=readSecret(deps.canaryAccountId);
  const call=async(fn:string,args:Record<string,unknown>)=>{
   try{
    const r=await deps.rpc(fn,args);
@@ -90,8 +86,8 @@ export async function handleProvisioning(req:Request,deps:Deps):Promise<Response
  if(parsed.action==="list_status"){
   const data=await call("flow_provisioning_status",{});
   if(data===null)return fail("Status unavailable",503);
-  const tenants=parseStatusRows(data).map(row=>({...row,...deriveState(row,secret)}));
-  return respond({ok:true,secretReadable:secret.readable,tenants});
+  const tenants=parseStatusRows(data).map(row=>({...row,...deriveState(row)}));
+  return respond({ok:true,tenants});
  }
 
  if(parsed.action==="provision_tenant"){
@@ -107,9 +103,8 @@ export async function handleProvisioning(req:Request,deps:Deps):Promise<Response
     ...(retry!==undefined?{retryAfterSeconds:retry}:{})},SQL_CODE_STATUS[code]??409,
     retry!==undefined?{"Retry-After":String(retry)}:{});
   }
-  const account:AccountRef={channel_account_id:parsed.channelAccountId,platform:parsed.platform};
   return respond({ok:true,outcome:r.outcome,tenantId:parsed.tenantId,channelAccountId:parsed.channelAccountId,
-   platform:parsed.platform,secretActions:actionsAfterProvision(account,secret)});
+   platform:parsed.platform});
  }
 
  if(parsed.action==="approve_production"){
@@ -123,8 +118,7 @@ export async function handleProvisioning(req:Request,deps:Deps):Promise<Response
     ...(retry!==undefined?{retryAfterSeconds:retry}:{})},SQL_CODE_STATUS[code]??409,
     retry!==undefined?{"Retry-After":String(retry)}:{});
   }
-  const accounts=Array.isArray(r.accounts)?(r.accounts as AccountRef[]).filter(a=>a&&typeof a.channel_account_id==="string"):[];
-  return respond({ok:true,outcome:r.outcome,tenantId:parsed.tenantId,secretActions:actionsAfterApprove(accounts,secret)});
+  return respond({ok:true,outcome:r.outcome,tenantId:parsed.tenantId});
  }
 
  // deprovision_tenant
@@ -135,6 +129,5 @@ export async function handleProvisioning(req:Request,deps:Deps):Promise<Response
   const code=typeof r.code==="string"?r.code:"invalid_arguments";
   return respond({ok:false,error:CODE_TEXT[code]??"Deprovisioning refused",code},SQL_CODE_STATUS[code]??409);
  }
- const accounts=Array.isArray(r.accounts)?(r.accounts as AccountRef[]).filter(a=>a&&typeof a.channel_account_id==="string"):[];
- return respond({ok:true,outcome:r.outcome,tenantId:parsed.tenantId,secretActions:actionsAfterDeprovision(accounts,secret)});
+ return respond({ok:true,outcome:r.outcome,tenantId:parsed.tenantId});
 }

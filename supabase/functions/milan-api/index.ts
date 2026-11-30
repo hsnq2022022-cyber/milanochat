@@ -44,7 +44,7 @@ import { flowShadowMayObserve } from "./flowShadowGate.ts";
 import { persistInboundOnce } from "./persistInboundOnce.ts";
 import { processExclusiveEvent } from "./exclusiveMessageClaim.ts";
 import { routeInbound } from "./messageRouting.ts";
-import {durableAccountAllowedFromEnv} from "../_shared/durableAccounts.ts";
+import {durableRegistryStatus} from "../_shared/durableRegistry.ts";
 import {markNeedsReauth,classifyMetaTokenError} from "../_shared/channelReauth.ts";
 import { invalidSignatureDiagnostics } from "./webhookDiagnostics.ts";
 import { createStageTimer, NOOP_STAGE_TIMER, type StageTimer } from "./webhookTimings.ts";
@@ -2925,8 +2925,8 @@ const milanApiHandler = (async (req: Request) => {
               continue;
             }
 
-            // FLOW_MULTICHANNEL_ENABLED (default OFF), and ONLY for the
-            // operator-selected durable canary account: signed interactive
+            // FLOW_MULTICHANNEL_ENABLED (default OFF), and ONLY for an account the operator
+            // registry holds for (tenant, account, whatsapp) (ADR-012): signed interactive
             // button replies carrying "flow-choice:<id>" (parsed by
             // normalizeMetaMessage.ts) reach the durable path as their title
             // + choice id. OFF or any other account: null, and the text-only
@@ -2934,7 +2934,10 @@ const milanApiHandler = (async (req: Request) => {
             const durableReplies =
               multichannelEnabled() &&
               typeof account.id === "string" &&
-              durableAccountAllowedFromEnv(env, String(account.id))
+              typeof account.tenant_id === "string" &&
+              (await durableRegistryStatus(sb, {
+                tenantId: account.tenant_id, accountId: String(account.id), platform: "whatsapp",
+              })) === "registered"
                 ? new Map(
                     normalizeMetaMessages({
                       object: "whatsapp_business_account",
@@ -3326,16 +3329,19 @@ const milanApiHandler = (async (req: Request) => {
               continue;
             }
 
-            // Postbacks (flag ON only) reach the durable canary account only.
-            if ("postback" in msg &&
-                !durableAccountAllowedFromEnv(env, String(account.id))) {
-              continue;
-            }
-
             const channel =
               account.channel === "facebook"
                 ? "facebook"
                 : "instagram";
+
+            // Postbacks (flag ON only) reach registered durable accounts only (ADR-012: the operator
+            // registry for exactly (tenant, account, platform); an unreadable registry skips the postback).
+            if ("postback" in msg &&
+                (await durableRegistryStatus(sb, {
+                  tenantId: String(account.tenant_id), accountId: String(account.id), platform: channel,
+                })) !== "registered") {
+              continue;
+            }
 
             const chatId =
               `${channel}:${msg.senderId}`;

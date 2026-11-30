@@ -7,21 +7,17 @@ import { FUNCTIONS_BASE } from "../lib/api";
    وكل تغيير هو طلب واحد إلى الدالة flow-provisioning يُسجَّل باسم المشغّل.
    التفعيل تجريبي فقط؛ الاعتماد للإنتاج خطوة منفصلة تتطلب كتابة اسم العميل. */
 type Ref = { channel_account_id: string; platform: string };
-type SecretAction = { action: "add" | "remove"; channelAccountId: string; platform: string };
 type Row = {
   tenant_id: string; business_name: string; is_active: boolean;
   switch: { enabled: boolean; production_approved: boolean; test_only: boolean } | null;
   registry: Ref[]; connected_accounts: Ref[];
-  state: "enabled" | "test" | "disabled" | "partial"; issues: string[]; secretActions: SecretAction[];
+  state: "enabled" | "test" | "disabled" | "partial"; issues: string[];
 };
 type Dialog = { kind: "provision" | "approve" | "deprovision"; row: Row; account?: Ref } | null;
 
-const SECRET = "FLOW_DURABLE_CANARY_ACCOUNT_ID";
 const STATE_TEXT = { enabled: "مفعّل للإنتاج", test: "تجريبي (غير معتمد للإنتاج)", disabled: "غير مفعّل", partial: "ناقص — يحتاج إجراء" } as const;
 const ISSUE_TEXT: Record<string, string> = {
   switch_off: "مفتاح العميل مغلق", registry_missing: "الحساب غير مسجّل في السجل",
-  secret_missing: `معرّف الحساب غير موجود في السر ${SECRET}`, secret_stale: `معرّف الحساب ما زال في السر ${SECRET}`,
-  secret_unreadable: `السر ${SECRET} غير مضبوط أو غير صالح`,
 };
 const ERROR_TEXT: Record<string, string> = {
   tenant_not_found: "العميل غير موجود", tenant_inactive: "العميل غير مفعّل في المنصة",
@@ -49,13 +45,11 @@ export default function AdminFlowProvisioning() {
   const [token, setToken] = useState<string | null>(null);
   const [operator, setOperator] = useState<boolean | null>(null);
   const [rows, setRows] = useState<Row[] | null>(null);
-  const [secretReadable, setSecretReadable] = useState(true);
   const [picked, setPicked] = useState<Record<string, string>>({});
   const [dialog, setDialog] = useState<Dialog>(null);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [todo, setTodo] = useState<SecretAction[]>([]);
   const [loadError, setLoadError] = useState(false);
 
   useEffect(() => {
@@ -73,8 +67,8 @@ export default function AdminFlowProvisioning() {
     if (!token) return;
     setLoadError(false);
     try {
-      const r = await post<{ tenants: Row[]; secretReadable: boolean }>(token, { action: "list_status" });
-      setRows(r.tenants); setSecretReadable(r.secretReadable);
+      const r = await post<{ tenants: Row[] }>(token, { action: "list_status" });
+      setRows(r.tenants);
     } catch { setLoadError(true); }
   }, [token]);
   useEffect(() => { if (operator) void load(); }, [operator, load]);
@@ -89,14 +83,13 @@ export default function AdminFlowProvisioning() {
     if (kind !== "provision" && typed.trim() !== row.business_name.trim()) return;
     setBusy(true); setMsg(null);
     try {
-      type Reply = { outcome: string; secretActions: SecretAction[] };
+      type Reply = { outcome: string };
       // Provisioning sends NO approval field of any kind: production approval is only ever the separate action below.
       const r = kind === "provision" && account
         ? await post<Reply>(token, { action: "provision_tenant", tenantId: row.tenant_id, channelAccountId: account.channel_account_id, platform: account.platform })
         : kind === "approve"
           ? await post<Reply>(token, { action: "approve_production", tenantId: row.tenant_id, confirmName: typed })
           : await post<Reply>(token, { action: "deprovision_tenant", tenantId: row.tenant_id, confirmName: typed });
-      setTodo(r.secretActions ?? []);
       setMsg({ ok: true, text: r.outcome === "noop" ? "لا تغيير: الحالة المطلوبة قائمة بالفعل"
         : kind === "provision" ? "تم التفعيل التجريبي وسُجّل باسمك؛ الاعتماد للإنتاج خطوة منفصلة"
         : kind === "approve" ? "تم الاعتماد للإنتاج وسُجّل باسمك" : "تم الإيقاف وسُجّل باسمك" });
@@ -115,31 +108,15 @@ export default function AdminFlowProvisioning() {
   if (operator === null) return <div className="min-h-screen bg-night text-bone p-6" dir="rtl" role="status">جارٍ التحقق…</div>;
   if (!operator) return <div className="min-h-screen bg-night text-bone p-6" dir="rtl" data-testid="flow-prov-denied"><p role="alert">غير مصرح لك بهذه الصفحة.</p></div>;
 
-  const pending = [...rows?.flatMap((r) => r.secretActions) ?? [], ...todo]
-    .filter((a, i, all) => all.findIndex((b) => b.action === a.action && b.channelAccountId === a.channelAccountId) === i);
-
   return (
     <div className="min-h-screen bg-night text-bone font-body" dir="rtl">
       <main className="max-w-3xl mx-auto px-4 py-5" data-testid="flow-prov-page">
         <h1 className="font-display font-bold text-2xl mb-1">تفعيل التدفقات للعملاء</h1>
         <p className="text-sm text-sage mb-4">
-          لكل عميل ثلاث طبقات: مفتاح العميل، وتسجيل الحساب، والسر <code dir="ltr">{SECRET}</code>. هذه الصفحة تضبط الأوليين في خطوة واحدة مسجّلة باسمك،
-          وتخبرك بما يجب إضافته أو حذفه في السر (لا يمكن تعديله من الواجهة).
+          لكل عميل طبقتان: مفتاح العميل وتسجيل الحساب في السجل. هذه الصفحة تضبطهما معًا في خطوة واحدة مسجّلة باسمك،
+          ولا توجد خطوة يدوية أخرى.
         </p>
-        {!secretReadable && <p role="alert" className="text-sm text-oro mb-3" data-testid="flow-prov-secret-warning">السر {SECRET} غير مضبوط أو غير صالح؛ لن يُخدم أي حساب حتى يُضبط.</p>}
         {msg && <p role={msg.ok ? "status" : "alert"} data-testid="flow-prov-message" className={msg.ok ? "text-sm text-verde mb-3" : "text-sm text-oro mb-3"}>{msg.text}</p>}
-        {pending.length > 0 && (
-          <section className={box} data-testid="flow-prov-secret-actions" aria-label="إجراءات السر المطلوبة">
-            <h2 className="font-bold text-sm mb-2">مطلوب منك تعديل السر <code dir="ltr">{SECRET}</code></h2>
-            <ul className="text-sm space-y-1">
-              {pending.map((a) => (
-                <li key={a.action + a.channelAccountId}>
-                  <b>{a.action === "add" ? "أضِف" : "احذف"}</b> <code dir="ltr">{a.channelAccountId}</code> ({platformName(a.platform)})
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
         {loadError && <p role="alert" className="text-sm text-oro mb-3">تعذر تحميل الحالة. <button type="button" className="underline" onClick={() => void load()}>إعادة المحاولة</button></p>}
         {rows === null && !loadError && <p role="status" className="text-sm text-sage">جارٍ تحميل العملاء…</p>}
         {rows?.length === 0 && <p className="text-sm text-sage">لا يوجد عملاء.</p>}
@@ -186,7 +163,7 @@ export default function AdminFlowProvisioning() {
             {dialog.kind === "provision" && dialog.account ? (
               <p className="text-sm mb-4">
                 سيُفعَّل التدفق المتقدم للعميل <b data-testid="flow-prov-dialog-name">{dialog.row.business_name}</b> على حساب {platformName(dialog.account.platform)} ({shortId(dialog.account.channel_account_id)}) في <b>الوضع التجريبي فقط</b>.
-                لن يخدم عملاء حقيقيين حتى تعتمده للإنتاج بخطوة منفصلة، ويلزم أيضًا إضافة المعرّف إلى السر.
+                لن يخدم عملاء حقيقيين حتى تعتمده للإنتاج بخطوة منفصلة.
               </p>
             ) : (
               <>

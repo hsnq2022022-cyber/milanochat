@@ -23,7 +23,6 @@ import {aiStepEnabled} from "../flow-outbox-worker/aiStep.ts";
 import {evaluateActivationGates} from "./activationGates.ts";
 import {durableRegistryStatus,durableRuntimeAccepts,REGISTRY_MESSAGES} from "./registryGate.ts";
 import {activeFlowRuntimeNotes} from "./activeRuntimeStatus.ts";
-import {durableAccountAllowedFromEnv} from "../_shared/durableAccounts.ts";
 import {deriveRequirements} from "../../../src/flow/requirements.ts";
 import {notLiveReason,savedNotLive,registryCodeOf} from "./publishLive.ts";
 import {parseOperatorAllowlist,isOperator,isCustomerAction} from "./operatorAuth.ts";
@@ -275,8 +274,7 @@ export async function handleFlowPublication(req:Request,
      .select("enabled,test_only,production_approved").eq("tenant_id",scope.tenantId).maybeSingle()
    ]);
    if(globalSwitch.error||tenantSwitch.error)return error("Capabilities unavailable",503);
-   const allowlisted=durableAccountAllowedFromEnv(env,scope.accountId);
-   const registry=allowlisted?await durableRegistryStatus(client,scope):"missing";
+   const registry=await durableRegistryStatus(client,scope);
    if(registry==="unavailable")return error("Capabilities unavailable",503);
    const switches=commentSwitches();
    const report=capabilityAvailability({platform:scope.platform,
@@ -287,7 +285,7 @@ export async function handleFlowPublication(req:Request,
     testOnly:tenantSwitch.data?.test_only===true,
     activationReady:env("FLOW_DURABLE_ACTIVATION_READY")==="true",
     durableIngress:env("FLOW_DURABLE_INGRESS_ENABLED")==="true",
-    canaryMatched:durableRuntimeAccepts(allowlisted,registry),
+    canaryMatched:durableRuntimeAccepts(registry),
     operatorReleased:workersReleased(env),
     outboxEnabled:env("FLOW_OUTBOX_SEND_ENABLED")==="true",
     atomicDebitReady:env("FLOW_ATOMIC_CONSUME_READY")==="true",
@@ -323,8 +321,7 @@ export async function handleFlowPublication(req:Request,
    ]);
    if(global.error||tenantFlags.error||activated.error||credit.error)
     return error("Readiness check unavailable",503);
-   const allowlisted=durableAccountAllowedFromEnv(env,scope.accountId);
-   const registry=allowlisted?await durableRegistryStatus(client,scope):"missing";
+   const registry=await durableRegistryStatus(client,scope);
    if(registry==="unavailable")return error("Readiness check unavailable",503);
    if((activated.data??[]).length>1)return error("Conflicting active revisions",409);
    const revision=requestedRevision??activated.data?.[0]?.revision;
@@ -355,7 +352,7 @@ export async function handleFlowPublication(req:Request,
     activePublication:(activated.data??[]).length===1,
     durableIngress:env("FLOW_DURABLE_INGRESS_ENABLED")==="true",
     activationApproved:env("FLOW_DURABLE_ACTIVATION_READY")==="true",
-    canaryMatched:durableRuntimeAccepts(allowlisted,registry),
+    canaryMatched:durableRuntimeAccepts(registry),
     operatorReleased:workersReleased(env),
     schedulerEnabled:env("FLOW_DURABLE_SCHEDULER_ENABLED")==="true",
     outboxEnabled:env("FLOW_OUTBOX_SEND_ENABLED")==="true",
@@ -381,10 +378,11 @@ export async function handleFlowPublication(req:Request,
     found:published!==undefined&&published!==null,durable:supported,
     v2:simpleFlowDocumentSupported(published,scope.platform),commentDocument:comment!==undefined,
     candidateKind:evaluated.candidateKind}),
-    // Additive: only for an allowlisted account, whether the operator registry
-    // (the runtime's own SQL gate) accepts it; Arabic reason when it does not.
-    ...(allowlisted?{registry:registry==="registered"?{status:registry}:
-     {status:registry,message:registry==="missing"||registry==="another_account"?REGISTRY_MESSAGES[registry]:undefined}}:{})};
+    // Additive (ADR-012): whether the operator registry (the runtime's own account gate) accepts the
+    // account; Arabic reason when it holds another account of the tenant. "missing" is the normal state
+    // of an account that never used advanced flows, so nothing is reported for it.
+    ...(registry!=="missing"?{registry:registry==="registered"?{status:registry}:
+     {status:registry,message:registry==="another_account"?REGISTRY_MESSAGES[registry]:undefined}}:{})};
    return respond({ok:true,readiness,candidateRevision:revision??null});
   }
 
@@ -413,8 +411,7 @@ export async function handleFlowPublication(req:Request,
    }
    const ordered=[...active].sort(compareActivationOrder);
    // Honest status: an active durable flow the runtime will not start is annotated (additive `runtime`).
-   const notes=await activeFlowRuntimeNotes(client,scope,ordered,
-    durableAccountAllowedFromEnv(env,scope.accountId));
+   const notes=await activeFlowRuntimeNotes(client,scope,ordered);
    if(notes===null)return error("Flow catalog unavailable",503);
    const activeFlows=ordered.map(a=>{
     const runtime=notes.get(a.flowKey);

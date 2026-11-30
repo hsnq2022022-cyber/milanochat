@@ -332,10 +332,13 @@ test("account resolution: disconnected rows ignored; needs_reauth / ambiguous / 
   db = world([IG()]);
   assert.deepEqual((await quiet(() => deliver(db, {object: "page", entry: [{id: IG_ID, changes: [fbChange("1")]}]}, ENV(IG_ACC)))).value.outcomes,
     [{ineligible: 1}]);
-  // Wrong tenant: the id belongs to tenant B; tenant A's canary/flows are never used.
+  // Wrong tenant: the id belongs to tenant B; tenant A's registry row / flows are never used (ADR-012: the
+  // registry, not the secret, decides; the secret naming tenant A's account changes nothing).
   db = world([{id: IG_ACC_B, tenant: TB, platform: "instagram", ext: IG_ID}]);
+  const rowB = db.t.automation_flow_canary_accounts.splice(0);
   assert.deepEqual((await quiet(() => deliver(db, igBody([igChange("1801")]), ENV(IG_ACC)))).value.outcomes, [{ineligible: 1}]);
   assert.equal(db.rpcs.length, 0);
+  db.t.automation_flow_canary_accounts.push(...rowB);
   assert.deepEqual((await quiet(() => deliver(db, igBody([igChange("1802")]), ENV(IG_ACC_B)))).value.outcomes, [{started: 1}]);
   assert.equal(db.rpcs[0].args.p_tenant, TB);
   assert.equal(db.rpcs[0].args.p_account, IG_ACC_B);
@@ -351,20 +354,22 @@ test("eligibility: every flag fail-closed (no DB access); FB needs FLOW_MULTICHA
   let db = world([FB()]);
   assert.deepEqual((await deliver(db, fbBody([fbChange("1")]), ENV(FB_ACC, {FLOW_MULTICHANNEL_ENABLED: ""}))).outcomes, [{}]);
   assert.equal(db.calls.length, 0);
-  // Not the operator-selected canary account: no run.
-  db = world([IG()]);
-  assert.deepEqual((await quiet(() => deliver(db, igBody([igChange("1801")]), ENV("other")))).value.outcomes, [{ineligible: 1}]);
-  assert.equal(db.rpcs.length, 0);
-  // SQL side: no canary registration / no production approval -> the begin RPC refuses.
+  // Not registered (ADR-012: the secret is ignored, even when it names this account): no run.
   db = world([IG()]);
   db.t.automation_flow_canary_accounts = [];
-  assert.deepEqual((await quiet(() => deliver(db, igBody([igChange("1801")]), ENV(IG_ACC)))).value.outcomes, [{refused: 1}]);
+  assert.deepEqual((await quiet(() => deliver(db, igBody([igChange("1801")]), ENV(IG_ACC)))).value.outcomes, [{ineligible: 1}]);
+  assert.equal(db.rpcs.length, 0);
+  // Registered, and the secret names someone else (or nothing): still served.
+  db = world([IG()]);
+  assert.deepEqual((await quiet(() => deliver(db, igBody([igChange("1801")]), ENV("other")))).value.outcomes, [{started: 1}]);
+  // SQL side: no production approval -> the begin RPC refuses.
   db = world([IG()]);
   db.t.automation_flow_tenant_switches[0].production_approved = false;
   assert.deepEqual((await quiet(() => deliver(db, igBody([igChange("1801")]), ENV(IG_ACC)))).value.outcomes, [{refused: 1}]);
   assert.equal(db.t.automation_flow_outbox.length, 0);
   // No active comment flow: nothing.
   db = world([IG()], {flowFor: []});
+  db.t.automation_flow_canary_accounts.push({tenant_id: TA, channel_account_id: IG_ACC, platform: "instagram"}); // registered, but no flow
   assert.deepEqual((await quiet(() => deliver(db, igBody([igChange("1801")]), ENV(IG_ACC)))).value.outcomes, [{no_match: 1}]);
 });
 

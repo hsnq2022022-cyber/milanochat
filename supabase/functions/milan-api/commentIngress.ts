@@ -35,7 +35,7 @@
  *    "comment:<id>" (23505 -> duplicate).
  */
 import type {SupabaseClient} from "npm:@supabase/supabase-js@2";
-import {durableAccountAllowedFromEnv} from "../_shared/durableAccounts.ts";
+import {durableRegistryStatus} from "../_shared/durableRegistry.ts";
 import {normalizeMetaComments,commentFlowPlan,commentMatches,commentStartAgeOk,normalizeCommentText,
  type NormalizedComment,type CommentFlowPlan} from "./commentTrigger.ts";
 import {persistInboundOnce} from "./persistInboundOnce.ts";
@@ -194,8 +194,11 @@ export async function ingestSignedComments(db:Db,object:unknown,entry:unknown,de
   if(fresh.length===0)return out;
   const account=await accountFor(db,object,entryId);
   if(!account){count("ineligible");return out;}
-  // Same operator-selected canary as the durable DM path.
-  if(!durableAccountAllowedFromEnv(k=>deps.env(k),account.id)){count("ineligible");return out;}
+  // Same operator registry as the durable DM path (ADR-012: exactly this tenant, account and platform).
+  // An unreadable registry is an error, not "ineligible": the comment is not silently dropped as unserved.
+  const registry=await durableRegistryStatus(db,{tenantId:account.tenant_id,accountId:account.id,platform:account.platform});
+  if(registry==="unavailable"){count("error");return out;}
+  if(registry!=="registered"){count("ineligible");return out;}
   const own=new Set([entryId,account.external_id].filter(Boolean));
   const comments=fresh.filter(c=>!own.has(c.fromId));
   if(comments.length===0)return out;

@@ -332,6 +332,8 @@ const deps = (env = ENV) => ({env: (k: string) => env[k] ?? "", encrypt: async (
 const entry = (changes: unknown[]) => ({id: IG_ACCOUNT, time: 1, changes});
 const happy = (over: Record<string, Res> = {}) => fakeDb({
   channel_accounts: {data: [{id: ACCOUNT, tenant_id: TENANT, platform: "instagram", external_id: IG_ACCOUNT, status: "active"}], error: null},
+  // ADR-012: the operator registry holds exactly this tenant/account/platform.
+  automation_flow_canary_accounts: {data: {channel_account_id: ACCOUNT}, error: null},
   automation_flow_activations: {data: [{flow_key: "cig", revision: 3, is_active: true}], error: null},
   automation_flow_publications: {data: {document: commentDoc()}, error: null},
   automation_comment_replies: {data: [], error: null},
@@ -351,10 +353,21 @@ test("ingress: flag OFF (or ingress OFF / not the canary) -> no database access"
   const fb = happy();
   assert.deepEqual(await ingestSignedComments(fb.db, "page", entry([]), deps()), {});
   assert.equal(fb.calls.length, 0);
-  const other = happy();
-  const r = await ingestSignedComments(other.db, "instagram", entry([igComment("1801")]), deps({...ENV, FLOW_DURABLE_CANARY_ACCOUNT_ID: "x"}));
-  assert.deepEqual(r, {ineligible: 1});
-  assert.equal(other.rpcs.length, 0);
+  // ADR-012: no registry row, or the tenant's row names another account -> ineligible; the secret is ignored.
+  for (const reg of [{data: null, error: null}, {data: {channel_account_id: "22222222-2222-4222-8222-222222222222"}, error: null}]) {
+    const other = happy({automation_flow_canary_accounts: reg});
+    const r = await ingestSignedComments(other.db, "instagram", entry([igComment("1801")]), deps({...ENV, FLOW_DURABLE_CANARY_ACCOUNT_ID: ACCOUNT}));
+    assert.deepEqual(r, {ineligible: 1});
+    assert.equal(other.rpcs.length, 0);
+  }
+  // An unreadable registry is an error (never silently "ineligible", never a run).
+  const unreadable = happy({automation_flow_canary_accounts: {data: null, error: {code: "XX000"}}});
+  assert.deepEqual(await ingestSignedComments(unreadable.db, "instagram", entry([igComment("1801")]), deps()), {error: 1});
+  assert.equal(unreadable.rpcs.length, 0);
+  // The secret is not needed any more.
+  const noSecret = happy();
+  assert.deepEqual(await ingestSignedComments(noSecret.db, "instagram", entry([igComment("1801")]),
+    deps({FLOW_COMMENT_AUTOMATION_ENABLED: "true", FLOW_DURABLE_INGRESS_ENABLED: "true"})), {started: 1});
 });
 
 test("ingress: matched comment -> persisted inbound + ONE begin RPC with reply-first effects", async () => {

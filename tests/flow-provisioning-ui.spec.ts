@@ -4,7 +4,7 @@ import { MOCK_HOST } from "./flowActivationMock";
 /**
  * Operator provisioning page (#/admin/flow-provisioning): confirm flows and what is (not) sent.
  *   VITE_SUPABASE_URL=http://mock.supabase.test VITE_SUPABASE_ANON_KEY=fake-anon-key npx playwright test tests/flow-provisioning-ui.spec.ts
- * The fake flow-provisioning server returns server-derived state (state / issues / secretActions), exactly as the
+ * The fake flow-provisioning server returns server-derived state (state / issues; no secret step since ADR-012), exactly as the
  * real handler does; every request is recorded so the specs can prove what the UI sent.
  */
 test.skip(!MOCK_HOST, "needs VITE_SUPABASE_URL=http://mock.supabase.test (fake host)");
@@ -22,25 +22,24 @@ const TEST_SWITCH = { enabled: true, production_approved: false, test_only: true
 type Row = Record<string, any>;
 const base = (id: string, name: string, extra: Row = {}): Row => ({
   tenant_id: id, business_name: name, is_active: true, switch: null, registry: [], connected_accounts: [],
-  state: "disabled", issues: [], secretActions: [], ...extra,
+  state: "disabled", issues: [], ...extra,
 });
 const rows = (): Row[] => [
   base(T_OFF, NAME_OFF, { connected_accounts: [{ channel_account_id: A_OFF, platform: "instagram" }] }),
   base(T_ON, NAME_ON, { state: "enabled", switch: { enabled: true, production_approved: true, test_only: false },
     registry: [{ channel_account_id: A_ON, platform: "instagram" }], connected_accounts: [{ channel_account_id: A_ON, platform: "instagram" }] }),
-  base(T_PART, NAME_PART, { state: "partial", issues: ["secret_missing"], switch: { enabled: true, production_approved: true, test_only: false },
-    registry: [{ channel_account_id: A_PART, platform: "instagram" }], connected_accounts: [{ channel_account_id: A_PART, platform: "instagram" }],
-    secretActions: [{ action: "add", channelAccountId: A_PART, platform: "instagram" }] }),
+  base(T_PART, NAME_PART, { state: "partial", issues: ["registry_missing"], switch: { enabled: true, production_approved: true, test_only: false },
+    registry: [], connected_accounts: [{ channel_account_id: A_PART, platform: "instagram" }] }),
   base(T_NONE, NAME_NONE),
   base(T_TEST, NAME_TEST, { state: "test", switch: TEST_SWITCH, registry: [{ channel_account_id: A_TEST, platform: "instagram" }],
     connected_accounts: [{ channel_account_id: A_TEST, platform: "instagram" }] }),
   base(T_TWO, NAME_TWO, { connected_accounts: [{ channel_account_id: A_TWO1, platform: "instagram" }, { channel_account_id: A_TWO2, platform: "instagram" }] }),
 ];
 
-type Server = { operator: boolean; rows: Row[]; secretReadable: boolean; calls: Array<Record<string, any>>;
+type Server = { operator: boolean; rows: Row[]; calls: Array<Record<string, any>>;
   provisionReply?: { status: number; body: any }; deprovisionReply?: { status: number; body: any }; approveReply?: { status: number; body: any }; };
 async function setup(page: Page, o: Partial<Server> = {}) {
-  const s: Server = { operator: true, rows: rows(), secretReadable: true, calls: [], ...o };
+  const s: Server = { operator: true, rows: rows(), calls: [], ...o };
   const ref = new URL(URL_).hostname.split(".")[0];
   await page.addInitScript(([key, value]) => localStorage.setItem(key, value), [`sb-${ref}-auth-token`, JSON.stringify({
     access_token: JWT, refresh_token: "r", token_type: "bearer", expires_in: 3600, expires_at: 4102444800,
@@ -54,31 +53,27 @@ async function setup(page: Page, o: Partial<Server> = {}) {
     s.calls.push(body);
     switch (body.action) {
       case "operator_status": return reply(200, { ok: true, operator: s.operator });
-      case "list_status": return s.operator ? reply(200, { ok: true, secretReadable: s.secretReadable, tenants: s.rows }) : reply(403, { ok: false, error: "Operator access required" });
+      case "list_status": return s.operator ? reply(200, { ok: true, tenants: s.rows }) : reply(403, { ok: false, error: "Operator access required" });
       case "provision_tenant": {
         if (s.provisionReply) return reply(s.provisionReply.status, s.provisionReply.body);
         const row = s.rows.find((r) => r.tenant_id === body.tenantId)!;
         // Provisioning leaves the tenant in TEST MODE only (never production-approved).
-        Object.assign(row, { state: "partial", issues: ["secret_missing"], switch: TEST_SWITCH,
-          registry: [{ channel_account_id: body.channelAccountId, platform: body.platform }],
-          secretActions: [{ action: "add", channelAccountId: body.channelAccountId, platform: body.platform }] });
-        return reply(200, { ok: true, outcome: "applied", tenantId: body.tenantId, channelAccountId: body.channelAccountId, platform: body.platform,
-          secretActions: [{ action: "add", channelAccountId: body.channelAccountId, platform: body.platform }] });
+        Object.assign(row, { state: "test", issues: [], switch: TEST_SWITCH,
+          registry: [{ channel_account_id: body.channelAccountId, platform: body.platform }] });
+        return reply(200, { ok: true, outcome: "applied", tenantId: body.tenantId, channelAccountId: body.channelAccountId, platform: body.platform });
       }
       case "approve_production": {
         if (s.approveReply) return reply(s.approveReply.status, s.approveReply.body);
         const row = s.rows.find((r) => r.tenant_id === body.tenantId)!;
-        Object.assign(row, { state: "enabled", issues: [], switch: { enabled: true, production_approved: true, test_only: false }, secretActions: [] });
-        return reply(200, { ok: true, outcome: "applied", tenantId: body.tenantId, secretActions: [] });
+        Object.assign(row, { state: "enabled", issues: [], switch: { enabled: true, production_approved: true, test_only: false } });
+        return reply(200, { ok: true, outcome: "applied", tenantId: body.tenantId });
       }
       case "deprovision_tenant": {
         if (s.deprovisionReply) return reply(s.deprovisionReply.status, s.deprovisionReply.body);
         const row = s.rows.find((r) => r.tenant_id === body.tenantId)!;
-        const acc = row.registry[0];
-        Object.assign(row, { state: "partial", issues: ["secret_stale"], switch: { enabled: false, production_approved: true, test_only: false },
-          secretActions: acc ? [{ action: "remove", channelAccountId: acc.channel_account_id, platform: acc.platform }] : [] });
-        return reply(200, { ok: true, outcome: "applied", tenantId: body.tenantId,
-          secretActions: acc ? [{ action: "remove", channelAccountId: acc.channel_account_id, platform: acc.platform }] : [] });
+        // Deprovision closes the switch and keeps the registry row: "disabled", nothing to do by hand.
+        Object.assign(row, { state: "disabled", issues: [], switch: { enabled: false, production_approved: true, test_only: false } });
+        return reply(200, { ok: true, outcome: "applied", tenantId: body.tenantId });
       }
       default: return reply(400, { ok: false, error: "Unknown action" });
     }
@@ -97,15 +92,13 @@ test("a non-operator sees only 'not authorised' and the page never asks for tena
   expect(new Set(s.calls.map((c) => c.action))).toEqual(new Set(["operator_status"]));
 });
 
-test("operator list shows each tenant's state, its issues and exactly which secret ids to edit", async ({ page }) => {
+test("operator list shows each tenant's state and its issues (no secret step)", async ({ page }) => {
   await setup(page);
   await expect(state(page, T_OFF)).toHaveAttribute("data-state", "disabled");
   await expect(state(page, T_ON)).toHaveAttribute("data-state", "enabled");
   await expect(state(page, T_PART)).toHaveAttribute("data-state", "partial");
-  await expect(page.getByTestId(`flow-prov-row-${T_PART}`)).toContainText("غير موجود في السر");
-  const todo = page.getByTestId("flow-prov-secret-actions");
-  await expect(todo).toContainText(A_PART);
-  await expect(todo).toContainText("أضِف");
+  await expect(page.getByTestId(`flow-prov-row-${T_PART}`)).toContainText("غير مسجّل في السجل");
+  await expect(page.getByTestId("flow-prov-secret-actions")).toHaveCount(0);
   // button availability follows state
   await expect(page.getByTestId(`flow-prov-provision-${T_OFF}`)).toBeEnabled();
   await expect(page.getByTestId(`flow-prov-deprovision-${T_OFF}`)).toBeDisabled();
@@ -128,9 +121,12 @@ test("two separate steps per tenant: test-mode state, and 'Approve for productio
   await expect(page.getByTestId(`flow-prov-approve-${T_NONE}`)).toBeDisabled();
 });
 
-test("an unreadable allowlist secret is called out", async ({ page }) => {
-  await setup(page, { secretReadable: false });
-  await expect(page.getByTestId("flow-prov-secret-warning")).toContainText("غير مضبوط");
+test("ADR-012: the page has no secret step and never names the allowlist secret", async ({ page }) => {
+  await setup(page);
+  await expect(page.getByTestId("flow-prov-list")).toBeVisible();
+  await expect(page.getByTestId("flow-prov-secret-warning")).toHaveCount(0);
+  await expect(page.getByTestId("flow-prov-secret-actions")).toHaveCount(0);
+  await expect(page.getByTestId("flow-prov-page")).not.toContainText("FLOW_DURABLE_CANARY_ACCOUNT_ID");
 });
 
 test("provision: the confirm dialog names the tenant; cancel sends nothing; confirm sends exactly one request", async ({ page }) => {
@@ -149,8 +145,8 @@ test("provision: the confirm dialog names the tenant; cancel sends nothing; conf
   expect(mutations(s)).toEqual([{ action: "provision_tenant", tenantId: T_OFF, channelAccountId: A_OFF, platform: "instagram" }]);
   await expect(page.getByTestId("flow-prov-message")).toContainText("تم التفعيل التجريبي");
   await expect(page.getByTestId("flow-prov-message")).toContainText("الاعتماد للإنتاج خطوة منفصلة");
-  await expect(page.getByTestId("flow-prov-secret-actions")).toContainText(A_OFF);
-  await expect(state(page, T_OFF)).toHaveAttribute("data-state", "partial");
+  await expect(page.getByTestId("flow-prov-secret-actions")).toHaveCount(0);
+  await expect(state(page, T_OFF)).toHaveAttribute("data-state", "test");
   // provisioning alone NEVER approves production: no approve call, no approval field in the request, and the
   // approve step is now open for this tenant (test mode) but was not taken
   expect(s.calls.some((c) => c.action === "approve_production")).toBe(false);
@@ -187,9 +183,8 @@ test("deprovision requires typing the exact tenant name; wrong text keeps the bu
   await expect(page.getByTestId("flow-prov-dialog")).toHaveCount(0);
   expect(mutations(s)).toEqual([{ action: "deprovision_tenant", tenantId: T_ON, confirmName: NAME_ON }]);
   await expect(page.getByTestId("flow-prov-message")).toContainText("تم الإيقاف");
-  const todo = page.getByTestId("flow-prov-secret-actions");
-  await expect(todo).toContainText(A_ON);
-  await expect(todo).toContainText("احذف");
+  await expect(page.getByTestId("flow-prov-secret-actions")).toHaveCount(0);
+  await expect(state(page, T_ON)).toHaveAttribute("data-state", "disabled");
 });
 
 test("a rate-limited provision shows the wait and changes nothing", async ({ page }) => {

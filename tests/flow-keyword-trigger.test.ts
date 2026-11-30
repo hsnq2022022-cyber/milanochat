@@ -530,7 +530,7 @@ function modelDoc(mode:"keyword"|"message",keywords:string):FlowDocument{
  const m=makeNode("message",{x:0,y:200},{text:"مرحبا"});
  return {version:3,name:"k",nodes:[t,m],edges:[edgeFor({source:t.id,target:m.id,sourceHandle:"next",targetHandle:"in"} as any)]};
 }
-function publicationClient(stored:unknown){
+function publicationClient(stored:unknown,registeredAccount:string|null=A.a){
  const rpcs:Array<{name:string;args:any}>=[];
  const factory=()=>({
   auth:{getUser:async()=>({data:{user:{id:USER}},error:null})},
@@ -542,7 +542,7 @@ function publicationClient(stored:unknown){
      table==="automation_flow_global_switch"?{enabled:true}:
      table==="automation_flow_tenant_switches"?{enabled:true,production_approved:true}:
      // operator registry (publication/runtime agreement): this account is registered
-     table==="automation_flow_canary_accounts"?{channel_account_id:A.a}:
+     table==="automation_flow_canary_accounts"?(registeredAccount===null?null:{channel_account_id:registeredAccount}):
      table==="automation_flow_publications"?(stored===undefined?null:{document:stored}):null,error:null}),
     limit:async()=>({data:[],error:null})};
    return q;
@@ -559,9 +559,9 @@ const post=(body:unknown)=>new Request("https://example.test/functions/v1/flow-p
  headers:{origin:ORIGIN,authorization:"Bearer user-jwt","content-type":"application/json"},body:JSON.stringify(body)});
 const baseEnv:Env={SUPABASE_SERVICE_ROLE_KEY:"dummy-service",SUPABASE_URL:"http://localhost:54321",
  FLOW_OPERATOR_USER_IDS:USER};
-async function call(env:Env,body:Record<string,unknown>,stored?:unknown){
+async function call(env:Env,body:Record<string,unknown>,stored?:unknown,registeredAccount:string|null=A.a){
  return withEnv({...baseEnv,...env},async()=>{
-  const c=publicationClient(stored);
+  const c=publicationClient(stored,registeredAccount);
   const res=await handleFlowPublication(post({accountId:A.a,flowKey:"kw_flow",...body}),c.factory);
   return {status:res.status,body:await res.json(),rpcs:c.rpcs.map(r=>r.name)};
  });
@@ -612,9 +612,16 @@ test("activate: durable keyword flow accepted only with every durable gate; blan
  assert.equal(noSched.status,422,"readiness gate (scheduler) still enforced");
  const blank=await call(durableEnv,{action:"activate",revision:3},buttonsDoc(kwTrigger(" , ")));
  assert.equal(blank.status,422);assert.ok(!blank.rpcs.includes("flow_activate_revision"));
- const other=await call({...durableEnv,FLOW_DURABLE_CANARY_ACCOUNT_ID:A.b},{action:"activate",revision:3},
-  buttonsDoc(kwTrigger("TOD")));
- assert.equal(other.status,422,"another canary account: not durable");
+ // ADR-012: the registry decides. Another account registered for the tenant, or none: not durable (V2 path).
+ const other=await call(durableEnv,{action:"activate",revision:3},buttonsDoc(kwTrigger("TOD")),A.b);
+ assert.equal(other.status,409,"registry holds another account: refused with the registry's own reason");
+ assert.equal(other.body.code,"FLOW_DURABLE_REGISTRY_OTHER_ACCOUNT");
+ const none=await call(durableEnv,{action:"activate",revision:3},buttonsDoc(kwTrigger("TOD")),null);
+ assert.equal(none.status,409,"no registry row: refused with the registry's own reason");
+ assert.equal(none.body.code,"FLOW_DURABLE_REGISTRY_MISSING");
+ // The secret is ignored: pointing it at another account changes nothing for a registered account.
+ const secretElsewhere=await call({...durableEnv,FLOW_DURABLE_CANARY_ACCOUNT_ID:A.b},{action:"activate",revision:3},buttonsDoc(kwTrigger("TOD")));
+ assert.equal(secretElsewhere.status,200,"the secret allowlist is no longer read");
 });
 test("readiness reports the durable candidate kind of a keyword flow",async()=>{
  const r=await call(durableEnv,{action:"readiness",revision:3},delayDoc(kwTrigger("TOD")));

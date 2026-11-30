@@ -1,6 +1,6 @@
 # ADR-012: Move the durable account allowlist from the secret to the registry (C2)
 
-**Status:** ACCEPTED (2026-11-30, operator). Phase 1 of the implementation is merged-ready in the C2 PR (see "Implementation status"); phase 2 is NOT done. Nothing is deployed, no secret or flag changed, no migration. Depends on ADR-011 (Q2 = option B, accepted) and its Task C split.
+**Status:** ACCEPTED (2026-11-30, operator). Phase 1 is merged (PR #247) and deployed for milan-api only (version 144); phase 2 (this PR) completes the code. No secret or flag changed, no migration. Depends on ADR-011 (Q2 = option B, accepted) and its Task C split.
 
 ## Context
 ADR-011 decided option B: the allowlist `FLOW_DURABLE_CANARY_ACCOUNT_ID` (an Edge secret, max 200 ids) is replaced by membership in `automation_flow_canary_accounts` (PRIMARY KEY `(tenant_id, platform)`: at most one durable account per tenant and platform; writable only by an operator database session or the audited provisioning functions). Task C1 (PR #243) put every allowlist read behind one seam without changing behaviour. Four reads (S1 to S4 below) carry meaning beyond allowed / not allowed, so they were left on the secret. They are this ADR (C2); the other call sites follow in the same change (steps 3 and 5).
@@ -67,9 +67,12 @@ Two questions of the PROPOSED text were not answered literally and were resolved
 - Step 3 for workers: the outbox `productionGate` drops the allowlist (the registry was already required in production); internal effects drop it and now require the registry in test mode too.
 - Tests: `flow-registry-selector.test.ts` (new; S1 and S2 agree for registered, missing, another account, unreadable), plus the existing suites updated; the Deno-only suites (including `flow-lifecycle-integration`, 44 steps on a throwaway PostgreSQL) pass.
 
-**Phase 2 (NOT done, still reads the secret through the C1 seam):** `flow-publication` (`index.ts`, `activationGates.ts`: capabilities, readiness, `canActivate`, activation), `flow-provisioning` and `AdminFlowProvisioning` (the manual secret step and the `partial` state), `milan-api/index.ts` WhatsApp durable replies and Instagram postbacks, and `commentIngress.ts`.
-
-**Consequence until phase 2 ships:** every account must be in BOTH the registry and the secret. An account that is registered but not in the secret is served by the ingress and the wake worker (phase 1) but cannot be activated or listed as live by publication, and its postbacks, WhatsApp button replies and comments are skipped. Do not deploy phase 1 for a new account without adding it to the secret, and do not remove the secret.
+**Phase 2 (done in the phase 2 PR):**
+- `flow-publication`: capabilities, readiness, the catalog notes and the activation gates read the registry (exact tenant, account, platform) and no longer the secret. The registry is the durable-versus-V2 selector: an unregistered account still activates V2 text and condition flows; a graph only the durable (or comment) engine can run is refused with the registry's own Arabic reason (409 missing / another account); an unreadable registry is 503. `durableRuntimeAccepts(status)` takes the registry status only. The `not_allowlisted` runtime reason is gone (`registry_missing` replaces it). The readiness `registry` field is omitted for a plain account (status `missing`).
+- `flow-provisioning` and `AdminFlowProvisioning`: no secret step. `deriveState(row)` uses the switch and the registry only (`registry_missing` is the one issue); responses no longer carry `secretActions` / `secretReadable`; the handler has no `canaryAccountId` dependency.
+- `milan-api`: WhatsApp interactive replies and Instagram/Page postbacks read the registry for (tenant, account, platform); comment ingress reads it too (unreadable = error, not "ineligible").
+- `_shared/durableAccounts.ts` is retired (kept for its unit tests and so the secret can be restored for a rollback). A source pin proves no Edge Function reads `FLOW_DURABLE_CANARY_ACCOUNT_ID` any more.
+- The secret value itself is still in the Edge environment (rollback). Removing it is a separate operator action after the deploys are verified.
 
 **Known residual (no migration here):** the SQL `flow_registry_blocks_run` exempts `test_only` tenants, so a test-mode run whose registry row is removed is still leased by the SQL scan and then released by the worker on every tick (no attempt consumed, the run stays `sleeping`) until `FLOW_WAKE_MAX_OVERDUE_MINUTES` ends it. A migration that removes the exemption would stop the churn; it is not part of this change.
 
