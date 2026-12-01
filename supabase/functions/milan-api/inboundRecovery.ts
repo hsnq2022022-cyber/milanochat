@@ -206,7 +206,7 @@ async function recoverOne(db:Db,deps:RecoveryDeps,lease:Lease,nowMs:number):Prom
  if(typeof conv.account_id!=="string"||!UUID.test(conv.account_id))return exhausted("account_unproven");
 
  const accRead=await db.from("channel_accounts")
-  .select("id, tenant_id, channel, external_id, status, agent_enabled, auto_reply, access_token_encrypted")
+  .select("id, tenant_id, channel, external_id, status, agent_enabled, auto_reply, ai_enabled, access_token_encrypted")
   .eq("tenant_id",T).eq("id",conv.account_id).maybeSingle();
  if(accRead?.error)return retry("read_error");
  const account=accRead?.data;

@@ -120,7 +120,7 @@ export function supabaseBindStore(sb: { from(table: string): Q }): BindStore {
  * code. A row of another tenant can never match (tenant filter + re-check).
  */
 export const WA_ACCOUNT_COLUMNS =
-  "id, tenant_id, channel, external_id, status, agent_enabled, auto_reply, access_token_encrypted";
+  "id, tenant_id, channel, external_id, status, agent_enabled, auto_reply, ai_enabled, access_token_encrypted";
 export type ProvenWhatsappAccount =
   | { status: "proven"; account: Record<string, unknown> }
   | { status: "none" | "ambiguous" | "error" };
