@@ -66,11 +66,11 @@ async function callGenerate(prompt: string, requestId: string, signal: AbortSign
   throw failure("unknown", NETWORK_MESSAGE, true);
 }
 
-type Props = { onClose: () => void; onApplied: (message: string) => void };
+type Props = { onClose: () => void; onApplied: (message: string) => void; initialPrompt?: string };
 
-export default function AiFlowAssistant({ onClose, onApplied }: Props) {
+export default function AiFlowAssistant({ onClose, onApplied, initialPrompt }: Props) {
   const [phase, setPhase] = useState<Phase>("form");
-  const [prompt, setPrompt] = useState("");
+  const [prompt, setPrompt] = useState(initialPrompt ?? "");
   const [fieldError, setFieldError] = useState("");
   const [error, setError] = useState<Failure | null>(null);
   const [draft, setDraft] = useState<{ doc: FlowDocument; cached: boolean } | null>(null);

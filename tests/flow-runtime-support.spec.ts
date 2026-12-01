@@ -104,14 +104,12 @@ test("a draft with an unsupported trigger: check list, preview and Publish all s
   await expect(sim).not.toContainText("شكرًا لردك على القصة");
   await page.keyboard.press("Escape");
   await expect(sim).toHaveCount(0);
-  // 3) Publish is refused locally, before the confirmation and before any request
+  // 3) Publish is blocked locally while the draft has errors: the issues list opens with the message, no panel
   await page.getByTestId("flow-publications").click();
-  const dialog = page.getByRole("dialog", { name: "نشر التدفق" });
-  await expect(dialog.getByTestId("flow-publish-account-name")).toHaveText("حساب القناة: Instagram");
-  await dialog.getByTestId("flow-publish").click();
-  await expect(dialog.getByRole("status")).toContainText("لا يمكن نشر التدفق");
-  await expect(dialog.getByRole("status")).toContainText("بداية الأتمتة غير مدعوم");
+  await expect(page.getByTestId("flow-publish-blocked")).toHaveText("أصلح المشاكل قبل النشر");
+  await expect(page.locator(".fs-issues")).toContainText("بداية الأتمتة غير مدعوم");
+  await expect(page.getByRole("dialog", { name: "نشر التدفق" })).toHaveCount(0);
   expect(confirmed).toBe(false);
   expect(calls.filter((c) => c.body.action === "publish_live" || c.body.action === "publish")).toHaveLength(0);
-  await expect(dialog.getByText("تم نشر التدفق")).toHaveCount(0);
+  await expect(page.getByText("تم نشر التدفق")).toHaveCount(0);
 });

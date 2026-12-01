@@ -109,7 +109,7 @@ test("editor: operator controls only inside the isOperator block; opener and pan
  assert.match(ui,/<FlowPublicationPanel key=\{activeFlowId\+":"\+operatorStatus\+":"\+showPublications\} operator=\{isOperator&&showPublications==="advanced"\}/);
  assert.match(ui,/\{isOperator&&showAdvanced&&<div className="fs-adv-overlay"/);
  assert.match(ui,/\{isOperator&&PUBLICATION_UI_ENABLED&&<div className="fs-more-sec">/);
- assert.match(ui,/data-testid="flow-publications" className="fs-btn fs-btn-primary fs-publish" onClick=\{\(\)=>\{setShowMore\(false\);setShowPublications\("publish"\);\}\}/);
+ assert.match(ui,/data-testid="flow-publications" className="fs-btn fs-btn-primary fs-publish" onClick=\{\(\)=>\{setShowMore\(false\);if\(errors\.length>0\)\{setPublishBlocked\(true\);setShowIssues\(true\);return;\}setShowPublications\("publish"\);\}\}/);
  assert.doesNotMatch(ui,/VITE_ENABLE_FLOW_CANARY_CONTROLS/);
 });
 
