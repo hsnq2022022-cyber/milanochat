@@ -10,7 +10,10 @@ import {REGISTRY_MISSING_CODE,REGISTRY_ANOTHER_ACCOUNT_CODE,REGISTRY_UNAVAILABLE
 export type NotLiveReason=
  |"account_paused"|"not_enabled"|"unsupported_feature"|"settings_incomplete"
  |"switch_off"|"unavailable"|"not_live_unknown"
- |"registry_missing"|"registry_other_account"|"registry_unavailable";
+ |"registry_missing"|"registry_other_account"|"registry_unavailable"
+ // Specific refinements of "not_enabled" (specificNotLiveReason): what exactly is unavailable.
+ |"not_approved"|"channel_off"|"advanced_off"|"buttons_off"|"delay_off"|"internal_actions_off"
+ |"media_off"|"ai_off"|"comments_off"|"channel_step_unsupported"|"channel_limits";
 
 export const NOT_LIVE_MESSAGES:Record<NotLiveReason,string>={
  account_paused:"تم حفظ التدفق، لكنه غير مفعّل لأن الحساب متوقف حالياً.",
@@ -23,8 +26,43 @@ export const NOT_LIVE_MESSAGES:Record<NotLiveReason,string>={
  // Operator registry (publication/runtime agreement). Arabic only, no ids/env/SQL names.
  registry_missing:"تم حفظ التدفق، لكن حسابك غير مفعّل للمسارات المتقدمة بعد.",
  registry_other_account:"تم حفظ التدفق، لكن المسارات المتقدمة مفعّلة لحساب آخر لديك.",
- registry_unavailable:"تم حفظ التدفق، لكن تعذّر التحقق من تفعيل الحساب الآن."
+ registry_unavailable:"تم حفظ التدفق، لكن تعذّر التحقق من تفعيل الحساب الآن.",
+ // Specific "not_enabled" reasons (Arabic only, no ids/env/engine words, under 90 characters).
+ not_approved:"تم حفظ التدفق، لكن الردود الآلية غير مفعّلة لحسابك بعد.",
+ channel_off:"تم حفظ التدفق، لكن التدفقات غير مفعّلة على هذه القناة بعد.",
+ advanced_off:"تم حفظ التدفق، لكن الخطوات المتقدمة غير مفعّلة لحسابك بعد.",
+ buttons_off:"تم حفظ التدفق، لكنه غير مفعّل لأن الأزرار غير مفعّلة بعد.",
+ delay_off:"تم حفظ التدفق، لكنه غير مفعّل لأن الانتظار بين الرسائل غير مفعّل بعد.",
+ internal_actions_off:"تم حفظ التدفق، لكنه غير مفعّل لأن الوسوم وتنبيه الفريق غير مفعّلة بعد.",
+ media_off:"تم حفظ التدفق، لكنه غير مفعّل لأن إرسال الصور غير مفعّل بعد.",
+ ai_off:"تم حفظ التدفق، لكنه غير مفعّل لأن الرد الذكي داخل التدفق غير مفعّل بعد.",
+ comments_off:"تم حفظ التدفق، لكنه غير مفعّل لأن الرد على التعليقات غير مفعّل بعد.",
+ channel_step_unsupported:"تم حفظ التدفق، لكنه غير مفعّل لأن بعض خطواته لا تعمل على هذه القناة.",
+ channel_limits:"تم حفظ التدفق، لكنه غير مفعّل لأن بعض خطواته لا تعمل بشكلها الحالي على هذه القناة."
 };
+
+/** Capability reason code (capabilities.ts) -> the specific publish_live reason. */
+const CAPABILITY_NOT_LIVE:Record<string,NotLiveReason>={
+ account_not_approved:"not_approved",channel_not_supported:"channel_off",advanced_not_enabled:"advanced_off",
+ buttons_not_enabled:"buttons_off",delay_not_enabled:"delay_off",internal_actions_not_enabled:"internal_actions_off",
+ media_not_enabled:"media_off",ai_not_enabled:"ai_off",comments_not_enabled:"comments_off",
+ platform_step_not_supported:"channel_step_unsupported"
+};
+
+/**
+ * Refines a generic "not_enabled" refusal with what is actually unavailable for
+ * this account (deriveRequirements(document, platform, capabilities).unavailable,
+ * the same report the editor shows). null = keep "not_enabled" (no report, or an
+ * unknown reason code). Every required capability available although the gate
+ * refused: a per-channel limit of a step (button count, text length, ...).
+ */
+export function specificNotLiveReason(
+ unavailable:ReadonlyArray<{reason:string}>|null|undefined
+):NotLiveReason|null{
+ if(!Array.isArray(unavailable))return null;
+ if(unavailable.length===0)return "channel_limits";
+ return CAPABILITY_NOT_LIVE[unavailable[0].reason]??null;
+}
 
 /** Registry gate codes carried through publish_live (diagnostics), and their reasons. */
 const REGISTRY_REASONS:Record<string,NotLiveReason>={

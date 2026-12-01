@@ -5,7 +5,7 @@ import {classifyStopError,classifyStopReply,STOP_TEXT,type StopResult} from "./e
 import type {FlowDocument} from "./model.ts";
 import type {FlowLanguage} from "./uiLocale.ts";
 import { copyText } from "../lib/clipboard.ts";
-import {accountCanActivate,accountDisplayName,activeRevisionOf,catalogActiveFlows,platformAccounts,readinessCandidateSummary,resolveServerFlowKey,
+import {AI_NOTE,accountCanActivate,accountDisplayName,activeRevisionOf,catalogActiveFlows,platformAccounts,readinessCandidateSummary,resolveServerFlowKey,
  type ActivationAccount,type CatalogActive} from "./activationAccount.ts";
 import {commentTriggerProviderPlatform,type ProviderPlatform} from "./serverPublicationValidation.ts";
 import {activationErrorMessage,invokeService,serviceErrorDetail} from "./useFlowActivation.ts";
@@ -348,6 +348,8 @@ export default function FlowPublicationPanel({flowKey,document,language,onClose,
   };
   // Only the flow's own channel: the account is automatic; a picker only for several accounts of it.
   const choices=platformAccounts(accounts,triggerPlatform);
+  // AI note follows the SELECTED account (server ai_enabled, read only); unknown = previous text.
+  const aiNote=accounts.find(a=>a.id===accountId)?.ai_enabled===false?"off":"on";
   const channelLabel=triggerPlatform==="instagram"?"Instagram":triggerPlatform==="facebook"?"Messenger":triggerPlatform==="whatsapp"?"WhatsApp":null;
   return <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/70 p-3" dir={en?"ltr":"rtl"}>
    <section role="dialog" aria-modal="true" aria-label={en?"Publish flow":"نشر التدفق"} data-testid="flow-publish-panel"
@@ -382,11 +384,13 @@ export default function FlowPublicationPanel({flowKey,document,language,onClose,
        data-testid="flow-stop" onClick={()=>void stop()}>{en?STOP_TEXT.button.en:STOP_TEXT.button.ar}</button>}
      </div>
      {notice&&<p role="status" className="rounded-lg border border-[#275443] p-3 text-xs">{notice}</p>}
-     {/* Each flow is activated independently; the main AI chatbot is never switched off by a flow. */}
-     <p data-testid="flow-chatbot-note" className="text-xs leading-6 text-[#BED4C9]"
-      title={"يستمر المساعد الذكي في الرد على الرسائل التي لا يتولاها أي تدفق نشط. / The AI chatbot keeps answering messages that no active flow handles."}>{en
-      ?"The AI chatbot keeps answering messages that no active flow handles."
-      :"يستمر المساعد الذكي في الرد على الرسائل التي لا يتولاها تدفق نشط."}</p>
+     {/* Each flow is activated independently; a flow never switches the AI assistant on or off.
+         Flow-only account (server ai_enabled === false): the assistant is off and flows own every reply. */}
+     {aiNote==="off"
+      ?<p data-testid="flow-chatbot-note" data-ai="off" className="text-xs leading-6 text-[#BED4C9]">{en
+       ?AI_NOTE.off.en:AI_NOTE.off.ar}</p>
+      :<p data-testid="flow-chatbot-note" data-ai="on" className="text-xs leading-6 text-[#BED4C9]"
+       title={AI_NOTE.on.ar+" / "+AI_NOTE.on.en}>{en?AI_NOTE.on.en:AI_NOTE.on.ar}</p>}
     </div>
    </section>
   </div>;

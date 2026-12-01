@@ -94,10 +94,12 @@ test("gates run before the revision is created",async()=>{
 
 test("gate blocked: saved_not_live with the saved revision, no activation RPC",async()=>{
  const cases:Array<{name:string;s:ReturnType<typeof server>;env?:Env;doc?:unknown;reason:string}>=[
-  {name:"switch off",s:server({tenantSwitch:{enabled:false,production_approved:true}}),env:{},reason:"not_enabled"},
+  // A generic refusal is refined with WHAT is unavailable (the editor's capability report).
+  {name:"switch off",s:server({tenantSwitch:{enabled:false,production_approved:true}}),env:{},reason:"not_approved"},
   {name:"paused",s:server({accountPatch:{[A.a]:{auto_reply:false}}}),reason:"account_paused"},
   {name:"switches unreadable",s:server({failTables:["automation_flow_global_switch"]}),reason:"unavailable"},
-  {name:"advanced not enabled",s:server({}),env:{},doc:delayFlowDoc(),reason:"not_enabled"},
+  {name:"advanced not enabled",s:server({}),env:{},doc:delayFlowDoc(),reason:"advanced_off"},
+  {name:"delay flag off",s:server({}),env:{...PROD_ENV,FLOW_DURABLE_SCHEDULER_ENABLED:undefined},doc:delayFlowDoc(),reason:"delay_off"},
   {name:"scope required",s:server({}),env:{...PROD_ENV,FLOW_MESSAGE_SCOPE_REQUIRED:"true"},reason:"settings_incomplete"},
  ];
  for(const c of cases){
@@ -244,7 +246,7 @@ test("customer fields never carry internal strings",async()=>{
    assert.ok(typeof bad==="string"?!text.includes(bad):!bad.test(text),String(bad)+" in "+text);
  }
  assert.deepEqual([...new Set(bodies.map(b=>b.reason))].sort(),
-  ["account_paused","not_enabled","settings_incomplete","unavailable"]);
+  ["account_paused","not_approved","settings_incomplete","unavailable"]);
  for(const m of Object.values(NOT_LIVE_MESSAGES))assert.ok(!/[A-Za-z0-9]/.test(m)&&m.length<90,m);
 });
 
@@ -339,4 +341,33 @@ test("accounts canActivate (ADR-011 Q1): true for test mode, agrees with the act
  assert.equal(await flags({enabled:true,test_only:false,production_approved:false}),false);
  assert.equal(await flags({enabled:false,test_only:true,production_approved:false}),false);
  assert.equal(await flags({enabled:true,production_approved:true}),true);
+});
+
+test("specificNotLiveReason: generic not_enabled refined from the capability report; unknown stays generic",async()=>{
+ const {specificNotLiveReason}=await import("../supabase/functions/flow-publication/publishLive.ts");
+ assert.equal(specificNotLiveReason(null),null);
+ assert.equal(specificNotLiveReason(undefined),null);
+ assert.equal(specificNotLiveReason([]),"channel_limits","every capability available: a per-channel step limit");
+ for(const [code,reason] of [["account_not_approved","not_approved"],["channel_not_supported","channel_off"],
+  ["advanced_not_enabled","advanced_off"],["buttons_not_enabled","buttons_off"],["delay_not_enabled","delay_off"],
+  ["internal_actions_not_enabled","internal_actions_off"],["media_not_enabled","media_off"],["ai_not_enabled","ai_off"],
+  ["comments_not_enabled","comments_off"],["platform_step_not_supported","channel_step_unsupported"]] as const)
+  assert.equal(specificNotLiveReason([{reason:code},{reason:"media_not_enabled"}]),reason,code);
+ assert.equal(specificNotLiveReason([{reason:"something_new"}]),null);
+ for(const m of Object.values(NOT_LIVE_MESSAGES))assert.ok(/[؀-ۿ]/.test(m)&&!/[A-Za-z0-9]/.test(m)&&m.length<90,m);
+});
+
+test("publish_live: images on Instagram with media off -> the specific image reason, never the generic sentence",async()=>{
+ const IMG="https://localhost:54321/storage/v1/object/public/flow-media/u1/a.png";
+ const t=makeNode("trigger",{x:0,y:0},{platform:"instagram",triggerMode:"message",keywords:""});
+ const m=makeNode("message",{x:0,y:100},{text:"Pic",contentBlocks:[{id:"b",type:"image",url:IMG}]} as any);
+ const n=makeNode("message",{x:0,y:200},{text:"After"});
+ const doc={version:3,name:"img",nodes:[t,m,n],edges:[edgeFor({source:t.id,target:m.id,sourceHandle:"next",targetHandle:"in"} as any),
+  edgeFor({source:m.id,target:n.id,sourceHandle:"next",targetHandle:"in"} as any)]};
+ const s=server({});
+ const r=await s.call(live(doc),"jwt-a",PROD_ENV);
+ assert.equal(r.body.status,"saved_not_live",JSON.stringify(r.body));
+ assert.equal(r.body.reason,"media_off");assert.equal(r.body.message,NOT_LIVE_MESSAGES.media_off);
+ const on=await server({}).call(live(doc),"jwt-a",{...PROD_ENV,FLOW_MEDIA_SEND_ENABLED:"true",FLOW_ACTIVATION_CAPABILITIES:"message:image"});
+ assert.equal(on.body.status,"live",JSON.stringify(on.body));
 });

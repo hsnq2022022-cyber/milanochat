@@ -190,6 +190,28 @@ export function productionActivationAuthorized(
 }
 
 /**
+ * Production DM (non-comment) activation: the same operator-owned approval as
+ * productionActivationAuthorized, with WhatsApp and Facebook Messenger DM
+ * flows admitted ONLY while FLOW_MULTICHANNEL_ENABLED is on (`multichannelEnabled`,
+ * server env, fail closed). This is the rule the live runtime already applies
+ * (milan-api flowDurableIngress.ts durableIngressConfigured, the Outbox
+ * productionGate.ts canDispatchOutbox and the SQL claim/commit functions of
+ * 20261029230000). Instagram: exactly productionActivationAuthorized.
+ * Anything not exactly true is NOT authorized.
+ */
+export function productionDmActivationAuthorized(
+ platform:ProviderPlatform,
+ globalEnabled:unknown,
+ tenantEnabled:unknown,
+ productionApproved:unknown,
+ multichannelEnabled:unknown
+):boolean {
+ if(globalEnabled!==true||tenantEnabled!==true||productionApproved!==true)return false;
+ if(platform==="instagram")return true;
+ return (platform==="facebook"||platform==="whatsapp")&&multichannelEnabled===true;
+}
+
+/**
  * ADR-011 Q1 (P3): database test mode (ADR-010 `provision_tenant`) may activate
  * the BASIC flow set (text and condition, Instagram). Same inputs as the
  * transactional check in flow_activate_revision: global switch ON, tenant

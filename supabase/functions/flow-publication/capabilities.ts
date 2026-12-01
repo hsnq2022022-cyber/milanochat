@@ -6,13 +6,15 @@
  * Output: booleans + stable reason codes. Never env names/values or ids.
  * Fail closed: anything not exactly true is OFF.
  */
-import {productionActivationAuthorized,testModeActivationAuthorized,type ProviderPlatform} from "../../../src/flow/serverPublicationValidation.ts";
+import {productionActivationAuthorized,productionDmActivationAuthorized,testModeActivationAuthorized,type ProviderPlatform} from "../../../src/flow/serverPublicationValidation.ts";
 import {CAPABILITIES,type Capability,type AvailabilityEntry} from "../../../src/flow/requirements.ts";
 
 export type CapabilityReason=
  |"account_paused"|"account_not_approved"|"channel_not_supported"|"advanced_not_enabled"
  |"buttons_not_enabled"|"delay_not_enabled"|"internal_actions_not_enabled"|"media_not_enabled"
- |"ai_not_enabled"|"comments_not_enabled"|"not_supported"|"unavailable";
+ |"ai_not_enabled"|"comments_not_enabled"|"not_supported"|"unavailable"
+ /** A real platform limit (WhatsApp / Facebook Messenger): this step kind has no live sender there. */
+ |"platform_step_not_supported";
 export type CapabilityInputs={
  platform:ProviderPlatform;
  tenantActive:boolean;accountActive:boolean;agentEnabled:boolean;autoReply:boolean;
@@ -43,11 +45,25 @@ const FLAG_REASON:Partial<Record<Capability,CapabilityReason>>={
  buttons:"buttons_not_enabled",website_buttons:"buttons_not_enabled",delay:"delay_not_enabled",
  internal_actions:"internal_actions_not_enabled",media_image:"media_not_enabled",ai_step:"ai_not_enabled"};
 const COMMENT:Capability[]=["comment_trigger","public_reply","private_reply"];
+/**
+ * Step kinds the live runtime cannot run on WhatsApp / Facebook Messenger
+ * (milan-api flowDurableIngress.ts MULTICHANNEL_NODE_KINDS / durablePorts and
+ * flowPlatformCapabilities.ts): delays (the wake worker resumes Instagram runs
+ * only), tag/untag/notify/handoff (the internal worker is Instagram only), the
+ * AI step (Instagram only) and typed (text/email/phone) questions (the
+ * WhatsApp/Messenger senders have no plain-question path). Images, step and
+ * question buttons, website buttons, conditions, variables, randomizer and
+ * goto ARE supported there (multichannelSend.ts) under FLOW_MULTICHANNEL_ENABLED.
+ */
+const MULTICHANNEL_UNSUPPORTED:Capability[]=["delay","internal_actions","ai_step","typed_question"];
 
 export function capabilityAvailability(i:CapabilityInputs):CapabilityReport{
  const t=(v:unknown)=>v===true;
  const accountReady=t(i.tenantActive)&&t(i.accountActive)&&t(i.agentEnabled)&&t(i.autoReply);
- const production=productionActivationAuthorized(i.platform,i.globalEnabled,i.tenantEnabled,i.productionApproved);
+ // DM production approval: Instagram, or WhatsApp / Facebook while FLOW_MULTICHANNEL_ENABLED
+ // is on (the activate action's rule, activationGates.ts).
+ const production=productionDmActivationAuthorized(i.platform,i.globalEnabled,i.tenantEnabled,i.productionApproved,t(i.multichannel));
+ const multichannelPlatform=i.platform==="whatsapp"||i.platform==="facebook";
  const testMode=testModeActivationAuthorized(i.platform,i.globalEnabled,i.tenantEnabled,i.testOnly,i.productionApproved);
  const approved=(t(i.globalEnabled)&&t(i.tenantEnabled)&&t(i.productionApproved))||
   (t(i.globalEnabled)&&t(i.tenantEnabled)&&t(i.testOnly));
@@ -67,15 +83,17 @@ export function capabilityAvailability(i:CapabilityInputs):CapabilityReport{
    reason=i.platform==="whatsapp"?"channel_not_supported":
     !t(i.commentAutomation)||!commentAuthorized?"comments_not_enabled":!ops?"advanced_not_enabled":null;
   else{
-   // Durable-only blocks: the activate action's `durable` gate (Instagram only).
+   // Durable-only blocks: the activate action's `durable` gate (Instagram;
+   // WhatsApp / Facebook under FLOW_MULTICHANNEL_ENABLED with their own limits).
    const flag=ADVANCED_FLAG[c];
-   reason=!production||i.platform!=="instagram"?"channel_not_supported":!ops?"advanced_not_enabled":
-    flag&&!t(i[flag])?FLAG_REASON[c]!:null;
+   reason=!production?"channel_not_supported":
+    multichannelPlatform&&MULTICHANNEL_UNSUPPORTED.includes(c)?"platform_step_not_supported":
+    !ops?"advanced_not_enabled":flag&&!t(i[flag])?FLAG_REASON[c]!:null;
   }
   out[c]=entry(reason);
  }
  return {capabilities:out,canPublish:{basic:out.text.available,
-  advanced:account===null&&production&&i.platform==="instagram"&&ops,
+  advanced:account===null&&production&&ops,
   comments:out.comment_trigger.available}};
 }
 
