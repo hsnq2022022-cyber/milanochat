@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { gotoAdvanced, openAdvanced, openOperatorPublications } from "./flowHeader";
 
 /**
  * Explicit revision selection in the editor toolbar and the publications panel.
@@ -66,7 +67,7 @@ test("editor: no default selection; V3 then V4 replaces it with a confirm naming
   const s = fresh();
   const dialogs = dialogsOf(page);
   await mock(page, s);
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   const select = page.getByTestId("flow-revision-select");
   const go = page.getByTestId("flow-activate-selected");
   await expect(select).toHaveValue("");
@@ -85,6 +86,7 @@ test("editor: no default selection; V3 then V4 replaces it with a confirm naming
   // Readiness ran for exactly each selected revision before its activate.
   expect(s.calls.filter((c) => c.action === "readiness").map((c) => c.revision)).toEqual([3, 4]);
   await page.reload();
+  await openAdvanced(page);
   await expect(page.getByTestId("flow-live-revision")).toHaveText("الإصدار المباشر: v4 · أحدث منشور: v5");
   await expect(page.getByTestId("flow-revision-select")).toHaveValue("");
   await expect(page.getByTestId("flow-revision-select").locator("option", { hasText: "v4 · نشط" })).toHaveCount(1);
@@ -94,7 +96,7 @@ test("editor: unsupported revision and stale state are refused without any activ
   const s = fresh();
   dialogsOf(page);
   await mock(page, s);
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   const select = page.getByTestId("flow-revision-select");
   await select.selectOption("5");
   await page.getByTestId("flow-activate-selected").click();
@@ -113,7 +115,7 @@ test("panel: draft row, per-revision status and reasons, unsupported refused, V3
   const dialogs = dialogsOf(page);
   await mock(page, s);
   await page.goto("/milanochat/#/flows");
-  await page.getByTestId("flow-publications").click();
+  await openOperatorPublications(page);
   const dialog = page.getByRole("dialog", { name: "الإصدارات المنشورة" });
   await dialog.getByRole("combobox").first().selectOption(ACCOUNT);
   await dialog.getByRole("button", { name: "عرض الإصدارات" }).click();

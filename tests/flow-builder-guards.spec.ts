@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { moreAction, openMore } from "./flowHeader";
 import { MOCK_HOST } from "./flowActivationMock";
 
 /**
@@ -24,7 +25,7 @@ const triggers = (page: Page) => page.locator('.react-flow__node:has([data-kind=
 test("duplicate flow at the 30-flow cap shows the limit error, not success, and adds nothing", async ({ page }) => {
   await page.addInitScript(([k, lib]) => localStorage.setItem(k as string, JSON.stringify(lib)), [LIB, seedLibrary(30)]);
   await page.goto("/milanochat/#/flows");
-  await page.getByRole("button", { name: "نسخ التدفق", exact: true }).click();
+  await moreAction(page, "نسخ التدفق");
   await expect(toast(page)).toContainText("تعذّر نسخ التدفق");
   await expect(toast(page)).toContainText("30");
   await expect(toast(page)).not.toContainText("تم إنشاء نسخة");
@@ -35,7 +36,7 @@ test("duplicate flow at the 30-flow cap shows the limit error, not success, and 
 
 test("duplicate flow below the cap still succeeds", async ({ page }) => {
   await page.goto("/milanochat/#/flows");
-  await page.getByRole("button", { name: "نسخ التدفق", exact: true }).click();
+  await moreAction(page, "نسخ التدفق");
   await expect(toast(page)).toContainText("تم إنشاء نسخة مستقلة من التدفق");
 });
 
@@ -132,7 +133,9 @@ test("saved work: no beforeunload warning and no leave prompt", async ({ page })
   await page.goto("/milanochat/#/flows");
   await page.locator(".react-flow__node").nth(1).click();
   await page.keyboard.press("Control+d");
-  await expect(page.locator(".fs-status.is-saved")).toBeVisible();
+  // The header shows no "saved" badge any more; the autosave state is still observable.
+  await expect(page.getByTestId("flow-header")).toHaveAttribute("data-save-state", "saved");
+  await expect(page.getByTestId("flow-save-warning")).toHaveCount(0);
   expect(await fireBeforeUnload(page)).toBe(false);
   let prompted = false;
   page.on("dialog", (d) => { prompted = true; void d.accept(); });
@@ -172,7 +175,7 @@ test.describe("cloud drafts", () => {
   }
   const cloudRow = (key: string, name: string) => ({ flow_key: key, name, document: seedDoc(name), draft_revision: 3, updated_at: "2026-11-01T10:00:00Z" });
   async function openPanel(page: Page) {
-    await page.getByTestId("flow-cloud-drafts").click();
+    await (await openMore(page)).getByTestId("flow-cloud-drafts").click();
     const dialog = page.getByRole("dialog", { name: "المسودات السحابية" });
     await dialog.getByRole("button", { name: "عرض المسودات السحابية" }).click();
     await expect(dialog.getByText("الصالح:")).toBeVisible();

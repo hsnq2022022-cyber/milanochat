@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { MOCK_HOST, mockActivation, type ActivationServer } from "./flowActivationMock";
+import { openOperatorPublications } from "./flowHeader";
 
 /**
  * F-4c: previously uncovered controls of the publication panel (docs/audits/F-4-builder-ui.md).
@@ -46,7 +47,7 @@ async function setup(page: Page, o: Partial<ActivationServer> = {}) {
   return { server, extra };
 }
 const operatorPanel = async (page: Page) => {
-  await page.getByTestId("flow-publications").click();
+  await openOperatorPublications(page); // operators: "⋯ > Advanced versions > Manage published revisions"
   const dialog = page.getByRole("dialog", { name: "الإصدارات المنشورة" });
   await expect(dialog).toBeVisible();
   await dialog.getByRole("combobox").first().selectOption(ACCOUNT);
@@ -65,7 +66,7 @@ test("customer publish panel: the close button dismisses it", async ({ page }) =
 
 test("operator panel: the close button dismisses it", async ({ page }) => {
   await setup(page);
-  await page.getByTestId("flow-publications").click();
+  await openOperatorPublications(page);
   const dialog = page.getByRole("dialog", { name: "الإصدارات المنشورة" });
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "إغلاق" }).click();

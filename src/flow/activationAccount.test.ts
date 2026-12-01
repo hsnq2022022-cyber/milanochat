@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {accountCanActivate,activeRevisionOf,catalogActiveFlows,pickActivationAccount,readinessBlockers,readinessTargetKind,resolveServerFlowKey,
- type ActivationAccount} from "./activationAccount.ts";
+import {accountCanActivate,accountDisplayName,activeRevisionOf,catalogActiveFlows,pickActivationAccount,platformAccounts,readinessBlockers,readinessTargetKind,resolveServerFlowKey,
+ triggerProviderPlatform,type ActivationAccount} from "./activationAccount.ts";
 import * as activationModule from "./activationAccount.ts";
 
 const ig:ActivationAccount={id:"ig",platform:"instagram",is_active:true,canActivate:true,canActivateComments:true};
@@ -31,6 +31,49 @@ test("facebook comment flow: picks the Page account the server marked canActivat
 test("instagram comment flow keeps the instagram account",()=>{
  assert.equal(pickActivationAccount([fb,ig],"instagram")?.id,"ig");
  assert.equal(accountCanActivate(ig,"instagram"),true);
+});
+
+test("trigger platform: the account of the flow's own channel, never another platform's",()=>{
+ const ig2:ActivationAccount={id:"ig2",platform:"instagram",is_active:true,canActivate:false};
+ const fbDm:ActivationAccount={id:"fbDm",platform:"facebook",is_active:true,canActivate:true};
+ const wa2:ActivationAccount={id:"wa2",platform:"whatsapp",is_active:true,canActivate:true};
+ // Messenger flow (provider "facebook"): the Facebook account even when Instagram is first and activatable.
+ assert.equal(pickActivationAccount([ig,fbDm],null,"facebook")?.id,"fbDm");
+ assert.equal(pickActivationAccount([ig,fb],null,"facebook")?.id,"fb","own platform even when it may not activate");
+ // WhatsApp flow: the WhatsApp account, never the first (Instagram) one.
+ assert.equal(pickActivationAccount([ig,fb,wa2],null,"whatsapp")?.id,"wa2");
+ // Instagram flow: prefers the activatable Instagram account, else the first Instagram account.
+ assert.equal(pickActivationAccount([fbDm,ig2,ig],null,"instagram")?.id,"ig");
+ assert.equal(pickActivationAccount([fbDm,ig2],null,"instagram")?.id,"ig2");
+ // No account of that platform: none (the badge shows "not connected"), never a cross-platform guess.
+ assert.equal(pickActivationAccount([ig,fbDm],null,"whatsapp"),null);
+ assert.equal(pickActivationAccount([],null,"instagram"),null);
+ // Comment flows keep their own rule (trigger platform does not change it).
+ assert.equal(pickActivationAccount([ig,fb],"facebook","facebook")?.id,"fb");
+ assert.equal(pickActivationAccount([ig,fbOff],"facebook","facebook")?.id,"ig");
+});
+test("triggerProviderPlatform reads the single trigger's channel (messenger -> facebook)",()=>{
+ const doc=(platform:unknown,extra:Record<string,unknown>={})=>({nodes:[{data:{kind:"trigger",platform,...extra}},{data:{kind:"message"}}]});
+ assert.equal(triggerProviderPlatform(doc("instagram")),"instagram");
+ assert.equal(triggerProviderPlatform(doc("messenger")),"facebook");
+ assert.equal(triggerProviderPlatform(doc("whatsapp")),"whatsapp");
+ assert.equal(triggerProviderPlatform(doc("instagram",{triggerMode:"comment"})),"instagram");
+ assert.equal(triggerProviderPlatform(doc("telegram")),null);
+ assert.equal(triggerProviderPlatform({nodes:[]}),null);
+ assert.equal(triggerProviderPlatform({nodes:[{data:{kind:"trigger",platform:"instagram"}},{data:{kind:"trigger",platform:"whatsapp"}}]}),null);
+ assert.equal(triggerProviderPlatform(null),null);
+});
+test("platformAccounts and accountDisplayName: same-platform list and a safe optional name",()=>{
+ const ig2:ActivationAccount={id:"ig2",platform:"instagram",is_active:true};
+ assert.deepEqual(platformAccounts([ig,fb,ig2],"instagram").map(a=>a.id),["ig","ig2"]);
+ assert.deepEqual(platformAccounts([ig,fb],null).map(a=>a.id),["ig","fb"]);
+ assert.equal(accountDisplayName(ig),null,"the server sends no name today");
+ assert.equal(accountDisplayName({...ig,username:"milano.store"} as ActivationAccount),"@milano.store");
+ assert.equal(accountDisplayName({...ig,username:"@milano"} as ActivationAccount),"@milano");
+ assert.equal(accountDisplayName({...ig,name:"Milano Page"} as ActivationAccount),"Milano Page");
+ assert.equal(accountDisplayName({...ig,username:"x".repeat(200)} as ActivationAccount)!.length<=41,true);
+ assert.equal(accountDisplayName({...ig,username:5} as never),null);
+ assert.equal(accountDisplayName(null),null);
 });
 
 const LIVE="ig_live_welcome_20261029";

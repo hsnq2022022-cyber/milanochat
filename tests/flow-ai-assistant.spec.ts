@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { moreAction, openMore } from "./flowHeader";
 import type { Page } from "@playwright/test";
 import { MOCK_HOST, mockActivation } from "./flowActivationMock";
 
@@ -73,12 +74,13 @@ const submit = async (page: Page, text = PROMPT) => {
 };
 const storeNodes = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("social_flow_reactflow_v3") ?? "null")?.nodes?.length ?? 0);
 
-test("FAB shows the visible label with the icon and opens an accessible modal; ESC closes and returns focus", async ({ page }) => {
+test("compact AI icon button has an accessible label and opens an accessible modal; ESC closes and returns focus", async ({ page }) => {
   await setup(page, () => ok(goodDocument()));
   await page.goto("/milanochat/#/flows");
   const fab = page.getByTestId("ai-flow-fab");
   await expect(fab).toBeVisible();
-  await expect(fab).toContainText("مساعد الذكاء الاصطناعي");
+  await expect(fab).toHaveAccessibleName("مساعد الذكاء الاصطناعي");
+  await expect(fab).toHaveAttribute("title", "مساعد الذكاء الاصطناعي");
   expect((await fab.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await fab.focus();
   await page.keyboard.press("Enter");
@@ -182,7 +184,7 @@ test("replace needs a second confirmation on a non-default flow and is undoable"
 test("replace on a blank flow (only the default trigger) needs no second confirmation; cached note is shown", async ({ page }) => {
   await setup(page, () => ok(goodDocument(), true));
   await page.goto("/milanochat/#/flows");
-  await page.getByRole("button", { name: "البدء من الصفر" }).first().click();
+  await moreAction(page, "البدء من الصفر");
   await expect(nodes(page)).toHaveCount(1);
   await page.getByTestId("ai-flow-fab").click();
   await submit(page);

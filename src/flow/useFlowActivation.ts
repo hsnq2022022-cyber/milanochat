@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useRef,useState} from "react";
 import {getSupabase} from "../lib/supabase";
-import {accountCanActivate,activeRevisionOf,catalogActiveFlows,catalogRuntimeNote,pickActivationAccount,readinessBlockers,resolveServerFlowKey,
+import {accountCanActivate,accountDisplayName,activeRevisionOf,catalogActiveFlows,catalogRuntimeNote,pickActivationAccount,readinessBlockers,resolveServerFlowKey,
  type ActivationAccount,type CatalogFlow,type ReadinessReport} from "./activationAccount.ts";
 import type {ProviderPlatform} from "./serverPublicationValidation.ts";
 import {activationConfirmText,classifyRevision,listedActive,listedRevisions,REFUSAL_TEXT,
@@ -37,6 +37,10 @@ export type ActivationState={
  revisions:number[];
  /** Channel account the toggle uses (server `accounts`), null until known. */
  accountId:string|null;
+ /** Optional display name of that account ("@username"), null when the server sends none. */
+ accountName:string|null;
+ /** True only when `accounts` answered and no account of the flow's channel exists ("not connected"). */
+ noAccount:boolean;
 };
 export type ToggleResult={ok:boolean;message:string};
 
@@ -145,11 +149,13 @@ async function readinessGuard(accountId:string,key:string,target:number,live:num
  * (commentTriggerProviderPlatform), null for other flows. A hint for picking the
  * account; it is applied to `canActivate` only when serverKey===flowKey (the
  * local document describes that flow). The server decides on activate.
+ * `triggerPlatform`: provider platform of the open flow's trigger (triggerProviderPlatform):
+ * the account is the flow's own channel account (see pickActivationAccount).
  */
 export function useFlowActivation(flowKey:string,refreshToken:unknown,commentPlatform:ProviderPlatform|null=null,
- access:ActivationAccess="customer"){
+ access:ActivationAccess="customer",triggerPlatform:ProviderPlatform|null=null){
  const [state,setState]=useState<ActivationState>({phase:"loading",active:false,revision:null,busy:false,canActivate:false,reason:"",
-  serverKey:flowKey,latestRevision:null,activeRevision:null,canUpdate:false,revisions:[],accountId:null});
+  serverKey:flowKey,latestRevision:null,activeRevision:null,canUpdate:false,revisions:[],accountId:null,accountName:null,noAccount:false});
  const account=useRef<Account|null>(null);
  const seq=useRef(0);
  const operator=access==="operator";
@@ -161,11 +167,11 @@ export function useFlowActivation(flowKey:string,refreshToken:unknown,commentPla
    if(!account.current){
     const r=await invokeService({action:"accounts"});
     const list=(r.accounts??[]).filter(a=>a.is_active!==false);
-    account.current=pickActivationAccount(list,commentPlatform);
+    account.current=pickActivationAccount(list,commentPlatform,triggerPlatform);
     if(!account.current){
      if(mine===seq.current)setState(s=>({...s,phase:"unavailable",active:false,revision:null,canActivate:false,
       serverKey:flowKey,latestRevision:null,activeRevision:null,canUpdate:false,revisions:[],accountId:null,
-      reason:NO_ACCOUNT_REASON}));
+      accountName:null,noAccount:true,reason:NO_ACCOUNT_REASON}));
      return;
     }
    }
@@ -176,7 +182,7 @@ export function useFlowActivation(flowKey:string,refreshToken:unknown,commentPla
     // catalog/list. No operator-only action is ever called on this path.
     if(mine===seq.current)setState(s=>({...s,phase:access==="loading"?"loading":"ready",active:false,revision:null,
      canActivate:accountCanActivate(acc,commentPlatform),serverKey:flowKey,latestRevision:null,activeRevision:null,
-     canUpdate:false,revisions:[],accountId:acc.id,reason:""}));
+     canUpdate:false,revisions:[],accountId:acc.id,accountName:accountDisplayName(acc),noAccount:false,reason:""}));
     return;
    }
    // The editor id is local: find the server flow_key this account really runs.
@@ -201,16 +207,16 @@ export function useFlowActivation(flowKey:string,refreshToken:unknown,commentPla
    setState(s=>({...s,phase:"ready",active:on,revision:activeRevision,
     canActivate:allowed,serverKey,latestRevision,activeRevision,
     canUpdate:on&&latestRevision!==null&&activeRevision!==null&&latestRevision>activeRevision,
-    revisions,accountId:acc.id,reason:reasons.join(" ")}));
+    revisions,accountId:acc.id,accountName:accountDisplayName(acc),noAccount:false,reason:reasons.join(" ")}));
   }catch(e){
    if(mine===seq.current)setState(s=>({...s,phase:"unavailable",active:false,revision:null,canActivate:false,
     serverKey:flowKey,latestRevision:null,activeRevision:null,canUpdate:false,revisions:[],accountId:null,
-    reason:operator?UNAVAILABLE_REASON+" (رمز: "+serviceErrorDetail(e)+")":CUSTOMER_UNAVAILABLE_REASON}));
+    accountName:null,noAccount:false,reason:operator?UNAVAILABLE_REASON+" (رمز: "+serviceErrorDetail(e)+")":CUSTOMER_UNAVAILABLE_REASON}));
   }
- },[flowKey,commentPlatform,operator,access]);
+ },[flowKey,commentPlatform,triggerPlatform,operator,access]);
 
- // A different comment platform may need a different account: pick again.
- useEffect(()=>{account.current=null;},[commentPlatform]);
+ // A different comment platform (or trigger platform) may need a different account: pick again.
+ useEffect(()=>{account.current=null;},[commentPlatform,triggerPlatform]);
  useEffect(()=>{void load();return()=>{seq.current++;};},[load,refreshToken]);
 
  const toggle=useCallback(async():Promise<ToggleResult>=>{

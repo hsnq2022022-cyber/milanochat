@@ -5,9 +5,9 @@ import {classifyStopError,classifyStopReply,STOP_TEXT,type StopResult} from "./e
 import type {FlowDocument} from "./model.ts";
 import type {FlowLanguage} from "./uiLocale.ts";
 import { copyText } from "../lib/clipboard.ts";
-import {accountCanActivate,activeRevisionOf,catalogActiveFlows,readinessCandidateSummary,resolveServerFlowKey,
+import {accountCanActivate,accountDisplayName,activeRevisionOf,catalogActiveFlows,platformAccounts,readinessCandidateSummary,resolveServerFlowKey,
  type ActivationAccount,type CatalogActive} from "./activationAccount.ts";
-import {commentTriggerProviderPlatform} from "./serverPublicationValidation.ts";
+import {commentTriggerProviderPlatform,type ProviderPlatform} from "./serverPublicationValidation.ts";
 import {activationErrorMessage,invokeService,serviceErrorDetail} from "./useFlowActivation.ts";
 import {activationConfirmText,classifyRevision,listedActive,listedRevisions,REASON_LABELS,REFUSAL_TEXT,
  selectionRefusal,STATUS_LABELS} from "./revisionSelection.ts";
@@ -80,7 +80,14 @@ type Props={flowKey:string;document:FlowDocument;language:FlowLanguage;onClose:(
   * no revision or technical text. The server stays authoritative: hiding is
   * not a security boundary.
   */
- operator?:boolean};
+ operator?:boolean;
+ /**
+  * Provider platform of the flow's trigger (triggerProviderPlatform). Customer view:
+  * only accounts of that channel are offered; exactly one is selected automatically,
+  * several keep an explicit picker, none says "not connected" with a Channels link.
+  * null/absent = every account (previous behaviour).
+  */
+ triggerPlatform?:ProviderPlatform|null};
 
 // Visible server code (support diagnostics); never secrets.
 const codeSuffix=(e:unknown,en:boolean)=>(en?" (code: ":" (رمز: ")+serviceErrorDetail(e)+")";
@@ -88,7 +95,7 @@ const style="min-h-11 rounded-lg border border-[#275443] bg-[#0F2E24] px-3 py-2 
 const CANARY_UI=(import.meta as ImportMeta & {env?:Record<string,string|undefined>})
  .env?.VITE_ENABLE_FLOW_CANARY_CONTROLS==="true";
 
-export default function FlowPublicationPanel({flowKey,document,language,onClose,onImportRevision,onPreviewRevision,operator=false}:Props){
+export default function FlowPublicationPanel({flowKey,document,language,onClose,onImportRevision,onPreviewRevision,triggerPlatform=null,operator=false}:Props){
  const en=language==="en";
  const [accounts,setAccounts]=useState<Account[]>([]);
  const [accountsLoaded,setAccountsLoaded]=useState(false);
@@ -128,14 +135,15 @@ export default function FlowPublicationPanel({flowKey,document,language,onClose,
    if(cancelled)return;
    const list=r.accounts??[];
    setAccounts(list);setAccountsLoaded(true);
-   // Customers with exactly one channel account get it selected for them.
-   if(!operator&&list.length===1)setAccountId(list[0].id);
+   // Customers with exactly one account of the flow's channel get it selected for them.
+   const own=platformAccounts(list,triggerPlatform);
+   if(!operator&&own.length===1)setAccountId(own[0].id);
   }).catch(e=>{
    if(!cancelled)setNotice(operator?(en?"Publication service unavailable.":"خدمة نشر التدفقات غير متاحة.")+codeSuffix(e,en)
     :(en?"Publishing is unavailable right now; please try again shortly.":"خدمة النشر غير متاحة الآن، حاول مرة أخرى بعد قليل."));
   });
   return()=>{cancelled=true;};
- },[call,en,operator]);
+ },[call,en,operator,triggerPlatform]);
 
  // The editor ID is local; discover immutable publications for the
  // authenticated account instead of guessing the active server flow key.
@@ -335,8 +343,12 @@ export default function FlowPublicationPanel({flowKey,document,language,onClose,
   const channelName=(a:Account)=>{
    const base=a.platform==="instagram"?"Instagram":a.platform==="facebook"?"Facebook":a.platform==="whatsapp"?"WhatsApp":(en?"Channel":"قناة");
    const same=accounts.filter(x=>x.platform===a.platform);
-   return base+(same.length>1?" "+(same.indexOf(a)+1):"")+(a.is_active===false?(en?" (inactive)":" (غير نشط)"):"");
+   const name=accountDisplayName(a);
+   return base+(same.length>1?" "+(same.indexOf(a)+1):"")+(name?" · "+name:"")+(a.is_active===false?(en?" (inactive)":" (غير نشط)"):"");
   };
+  // Only the flow's own channel: the account is automatic; a picker only for several accounts of it.
+  const choices=platformAccounts(accounts,triggerPlatform);
+  const channelLabel=triggerPlatform==="instagram"?"Instagram":triggerPlatform==="facebook"?"Messenger":triggerPlatform==="whatsapp"?"WhatsApp":null;
   return <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/70 p-3" dir={en?"ltr":"rtl"}>
    <section role="dialog" aria-modal="true" aria-label={en?"Publish flow":"نشر التدفق"} data-testid="flow-publish-panel"
     className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#275443] bg-[#0B241C] text-white shadow-2xl">
@@ -348,27 +360,31 @@ export default function FlowPublicationPanel({flowKey,document,language,onClose,
      <p className="text-xs leading-6 text-[#BED4C9]">{en
       ?"Publish the flow so it starts replying to messages. You can stop it at any time."
       :"انشر التدفق ليبدأ بالرد على الرسائل، ويمكنك إيقافه في أي وقت."}</p>
-     {accounts.length>1&&<label className="block space-y-1">
+     {choices.length>1&&<label className="block space-y-1">
       <span>{en?"Channel account":"حساب القناة"}</span>
       <select data-testid="flow-publish-account" className={style+" w-full"} value={accountId} disabled={busy}
        onChange={e=>{setAccountId(e.target.value);setNotice("");}}>
        <option value="">{en?"Select an account":"اختر الحساب"}</option>
-       {accounts.map(a=><option key={a.id} value={a.id}>{channelName(a)}</option>)}
+       {choices.map(a=><option key={a.id} value={a.id}>{channelName(a)}</option>)}
       </select>
      </label>}
-     {accounts.length===1&&<p data-testid="flow-publish-account-name" className="text-xs text-[#C9E8D9]">
-      {(en?"Channel account: ":"حساب القناة: ")+channelName(accounts[0])}</p>}
-     {accountsLoaded&&accounts.length===0&&<p className="text-xs text-[#F5D99C]">{en
-      ?"No channel account is connected; connect one to publish."
-      :"لا يوجد حساب قناة مرتبط؛ اربط حسابًا لتتمكن من النشر."}</p>}
+     {choices.length===1&&<p data-testid="flow-publish-account-name" className="text-xs text-[#C9E8D9]">
+      {(en?"Channel account: ":"حساب القناة: ")+channelName(choices[0])}</p>}
+     {accountsLoaded&&choices.length===0&&<p data-testid="flow-publish-no-account" className="text-xs leading-6 text-[#F5D99C]">
+      {accounts.length===0||!channelLabel
+       ?(en?"No channel account is connected; connect one to publish.":"لا يوجد حساب قناة مرتبط؛ اربط حسابًا لتتمكن من النشر.")
+       :(en?"No "+channelLabel+" account is connected for this flow; connect one to publish.":"لا يوجد حساب "+channelLabel+" مرتبط لهذا التدفق؛ اربط الحساب لتتمكن من النشر.")}
+      {" "}<a href="#/dashboard?tab=channels" className="font-bold underline underline-offset-2">{en?"Open Channels":"فتح صفحة القنوات"}</a></p>}
      <div className="flex flex-wrap gap-2">
       <button type="button" className={style} disabled={!accountId||busy||!isEditingLocalFlow}
        data-testid="flow-publish" onClick={()=>void publish()}>{en?PUBLISH_LIVE_TEXT.button.en:PUBLISH_LIVE_TEXT.button.ar}</button>
-      {accounts.length>0&&<button type="button" className={style} disabled={!accountId||busy}
+      {choices.length>0&&<button type="button" className={style} disabled={!accountId||busy}
        data-testid="flow-stop" onClick={()=>void stop()}>{en?STOP_TEXT.button.en:STOP_TEXT.button.ar}</button>}
      </div>
      {notice&&<p role="status" className="rounded-lg border border-[#275443] p-3 text-xs">{notice}</p>}
-     <p className="text-xs text-[#BED4C9]">{en
+     {/* Each flow is activated independently; the main AI chatbot is never switched off by a flow. */}
+     <p data-testid="flow-chatbot-note" className="text-xs leading-6 text-[#BED4C9]"
+      title={"يستمر المساعد الذكي في الرد على الرسائل التي لا يتولاها أي تدفق نشط. / The AI chatbot keeps answering messages that no active flow handles."}>{en
       ?"The AI chatbot keeps answering messages that no active flow handles."
       :"يستمر المساعد الذكي في الرد على الرسائل التي لا يتولاها تدفق نشط."}</p>
     </div>

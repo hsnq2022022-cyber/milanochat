@@ -1,7 +1,10 @@
 import { test, expect } from "@playwright/test";
+import { moreAction, openMore } from "./flowHeader";
 import type { Page } from "@playwright/test";
 
 async function dragHandle(page:Page,dy:number){
+  // The sheet slides in with a CSS animation: measure the handle only once it has settled.
+  await page.getByTestId("step-settings-panel").evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>null))));
   const box=(await page.getByTestId("step-sheet-handle").boundingBox())!;
   const x=box.x+box.width/2,y=box.y+box.height/2;
   await page.mouse.move(x,y);await page.mouse.down();
@@ -47,7 +50,7 @@ test("phone step inspector is a draggable bottom sheet with half/full snap point
 test("flow switcher lists the real local flows and opens the chosen one",async({page})=>{
   await page.goto("/milanochat/#/flows");
   await expect(page.locator(".react-flow__node")).toHaveCount(6);
-  await page.getByRole("button",{name:"إنشاء تدفق جديد"}).click();
+  await moreAction(page, "إنشاء تدفق جديد");
   await expect(page.locator(".react-flow__node")).toHaveCount(2);
   await page.getByTestId("flow-switcher").click();
   const list=page.getByTestId("flow-switcher-list");
@@ -56,7 +59,7 @@ test("flow switcher lists the real local flows and opens the chosen one",async({
   await list.getByRole("button").first().click();
   await expect(list).toHaveCount(0);
   await expect(page.locator(".react-flow__node")).toHaveCount(6);
-  await expect(page.getByRole("combobox",{name:"اختيار التدفق"})).toHaveValue("default");
+  await expect((await openMore(page)).getByRole("combobox",{name:"اختيار التدفق"})).toHaveValue("default");
   await page.getByTestId("flow-switcher").click();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("flow-switcher-list")).toHaveCount(0);

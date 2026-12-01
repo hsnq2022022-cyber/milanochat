@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { closeAdvanced, gotoAdvanced, moreAction, openAdvanced, openMore } from "./flowHeader";
 import { MOCK_HOST, mockActivation } from "./flowActivationMock";
 test("editor loads, deletes an edge and undoes without touching other screens",async({page})=>{
   await page.goto("/milanochat/#/flows");
@@ -86,11 +87,11 @@ test("Instagram trigger can be changed to WhatsApp without touching live channel
 
 test("a quick reply that jumps to another flow is saved locally, but unsupported at runtime: the preview stops and says so",async({page})=>{
   await page.goto("/milanochat/#/flows");
-  await page.getByRole("button",{name:"إنشاء تدفق جديد"}).click();
+  await moreAction(page, "إنشاء تدفق جديد");
   await page.getByRole("textbox",{name:"اسم التدفق"}).fill("فرع الأسعار");
-  const optionIds=await page.getByRole("combobox",{name:"اختيار التدفق"}).locator("option").evaluateAll(opts=>opts.map(x=>(x as HTMLOptionElement).value));
+  const optionIds=await (await openMore(page)).getByRole("combobox",{name:"اختيار التدفق"}).locator("option").evaluateAll(opts=>opts.map(x=>(x as HTMLOptionElement).value));
   expect(optionIds.length).toBe(2);
-  await page.getByRole("combobox",{name:"اختيار التدفق"}).selectOption(optionIds[0]);
+  await (await openMore(page)).getByRole("combobox",{name:"اختيار التدفق"}).selectOption(optionIds[0]);
   await page.locator(".react-flow__node").nth(2).click();
   await expect(page.getByText("الأزرار والردود السريعة")).toBeVisible();
   await page.locator("aside [data-testid^='flow-button']").first().click();
@@ -108,7 +109,7 @@ test("a quick reply that jumps to another flow is saved locally, but unsupported
   await page.getByRole("button",{name:"إغلاق المعاينة"}).click();
   await page.waitForTimeout(950);
   await page.reload();
-  await expect(page.getByRole("combobox",{name:"اختيار التدفق"}).locator("option")).toHaveCount(2);
+  await expect((await openMore(page)).getByRole("combobox",{name:"اختيار التدفق"}).locator("option")).toHaveCount(2);
 });
 
 test("rich message content adds data collection blocks, but they are unsupported at runtime: the preview stops and says so",async({page})=>{
@@ -131,11 +132,11 @@ test("rich message content adds data collection blocks, but they are unsupported
 test("start from scratch opens a separate flow with only a trigger, preserving the original flow",async({page})=>{
  await page.goto("/milanochat/#/flows");
  await expect(page.locator(".react-flow__node")).toHaveCount(6);
- await page.getByRole("button",{name:"البدء من الصفر"}).click();
+ await moreAction(page, "البدء من الصفر");
  await expect(page.locator(".react-flow__node")).toHaveCount(1);
  await expect(page.locator(".react-flow__edge")).toHaveCount(0);
  await expect(page.locator(".react-flow__node")).toContainText(["بداية الأتمتة"]);
- await page.getByRole("combobox",{name:"اختيار التدفق"}).selectOption("default");
+ await (await openMore(page)).getByRole("combobox",{name:"اختيار التدفق"}).selectOption("default");
  await expect(page.locator(".react-flow__node")).toHaveCount(6);
 });
 
@@ -144,12 +145,13 @@ test("default pricing messages show three nonblocking warnings and can be enable
   await mockActivation(page,{operator:true,active:null,calls:[]}); // the toggle is an operator control
   // Activation now asks for an explicit confirm naming the flow and revision.
   page.on("dialog",dialog=>{void dialog.accept();});
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page); // operators: "⋯ > Advanced versions"
   const toggle=page.getByTestId("flow-enabled-toggle");
   await expect(toggle).toBeEnabled();
   await expect(toggle).toHaveAttribute("aria-pressed","false");
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-pressed","true");
+  await closeAdvanced(page);
   await page.getByTitle("فحص التدفق").click();
   const panel=page.getByText("فحص التدفق").last().locator("..");
   await expect(page.getByText(/⚠ تحذير: نهاية ضمنية/)).toHaveCount(3);
@@ -159,10 +161,11 @@ test("an isolated node and a question option without a route block activation",a
   test.skip(!MOCK_HOST,"needs mock Supabase host");
   await mockActivation(page,{operator:true,active:null,calls:[]}); // the toggle is an operator control
   await page.goto("/milanochat/#/flows");
-  const toggle=page.getByTestId("flow-enabled-toggle");
-  await expect(toggle).toBeEnabled();
   await page.getByRole("button",{name:"فتح إضافة خطوة"}).click();
   await page.getByTestId("add-step-menu").getByRole("button",{name:"إرسال رسالة"}).click();
+  await openAdvanced(page); // operators: "⋯ > Advanced versions"
+  const toggle=page.getByTestId("flow-enabled-toggle");
+  await expect(toggle).toBeEnabled();
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-pressed","false");
   // Blocking errors open the findings panel automatically.
@@ -177,6 +180,7 @@ test("an unconnected quick reply blocks activation and identifies its question n
   await page.locator(".react-flow__node").nth(2).click();
   await page.locator("aside [data-testid^='flow-button']").first().click();
   await page.getByRole("combobox",{name:"ربط الزر بخطوة"}).selectOption("");
+  await openAdvanced(page); // operators: "⋯ > Advanced versions"
   const toggle=page.getByTestId("flow-enabled-toggle");
   await expect(toggle).toBeEnabled();
   await toggle.click();
@@ -209,12 +213,12 @@ test("batch 2 arranging rich content and switching between flows preserves both 
  await expect(page.getByTestId("content-block-menu")).toBeVisible();
  await page.getByTestId("content-block-menu").getByRole("button").filter({hasText:"صورة"}).click();
  await page.getByRole("textbox",{name:"رابط صورة المكوّن"}).fill("https://example.com/demo.jpg");
- await page.getByTitle("ترتيب تلقائي").click();
+ await moreAction(page, "ترتيب تلقائي");
  await expect(page.locator(".react-flow__node")).toHaveCount(6);
- await page.getByRole("button",{name:"إنشاء تدفق جديد"}).click();
+ await moreAction(page, "إنشاء تدفق جديد");
  await expect(page.locator(".react-flow__node")).toHaveCount(2);
- await page.getByTitle("ترتيب تلقائي").click();
- await page.getByRole("combobox",{name:"اختيار التدفق"}).selectOption("default");
+ await moreAction(page, "ترتيب تلقائي");
+ await (await openMore(page)).getByRole("combobox",{name:"اختيار التدفق"}).selectOption("default");
  await expect(page.locator(".react-flow__node")).toHaveCount(6);
  await page.locator(".react-flow__node").nth(1).click();
  await expect(page.getByTestId("content-block-image")).toHaveCount(1);
@@ -324,10 +328,11 @@ test("batch 3 mobile step action stays visible and preview counts execution step
 
 test("audit: toolbar and step settings collapse and expand without erasing text",async({page})=>{
  await page.goto("/milanochat/#/flows");
- await page.getByRole("button",{name:"طي شريط أدوات التدفقات"}).click();
- await expect(page.getByTestId("flow-toolbar-secondary")).toHaveCount(0);
- await page.getByRole("button",{name:"إظهار شريط أدوات التدفقات"}).click();
- await expect(page.getByTestId("flow-toolbar-secondary")).toBeVisible();
+ // One-row header: the flow tools open and close from "⋯" (no collapse toggle any more).
+ const more=await openMore(page);
+ await expect(more.getByTestId("flow-toolbar-actions")).toBeVisible();
+ await page.keyboard.press("Escape");
+ await expect(more).toHaveCount(0);
  await page.locator(".react-flow__node").nth(1).click();
  const panel=page.locator("aside");
  const field=panel.getByRole("textbox",{name:"نص الرسالة"});
