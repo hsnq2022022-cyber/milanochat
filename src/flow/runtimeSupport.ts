@@ -23,6 +23,7 @@
 import {deriveRequirements,nodeRequirements} from "./requirements.ts";
 import type {UnsupportedReason} from "./requirements.ts";
 import {validateDocument} from "./model.ts";
+import {isRichQuestion,richQuestionProblem,RICH_QUESTION_PROBLEM_TEXT} from "./richQuestion.ts";
 import type {FlowDocument,ValidationIssue,ValidationLibraryItem} from "./model.ts";
 
 type Text={ar:string;en:string};
@@ -122,14 +123,22 @@ export function runtimeUnsupportedIssues(doc:{nodes:ReadonlyArray<{id:string;dat
 /** Message of the "image inside a question" error (issueActions classifies it by this prefix). */
 export const RICH_QUESTION_MSG="لا يمكن إرسال صورة داخل سؤال. ضع الصورة في رسالة قبل السؤال";
 export const FLOW_QUESTION_RICH="FLOW_QUESTION_RICH";
-/** The runtime planner refuses a question carrying an image or content blocks: block it before publishing. */
+/**
+ * A question carrying an image or content blocks. The supported image card
+ * (richQuestion.ts: buttons question, ONE image block, 1..3 step buttons, text
+ * <= 80) is NOT an issue here: whether images may go live on an account is
+ * the server's media capability (media_image, FLOW_MEDIA_SEND_ENABLED). Every
+ * other shape is an error with its specific reason (and the split fix).
+ */
 export function richQuestionIssues(doc:FlowDocument):ValidationIssue[]{
  const out:ValidationIssue[]=[];
  for(const n of doc.nodes){
   const d=n.data;
-  if(d?.kind!=="question")continue;
-  if((typeof d.image==="string"&&d.image.trim())||(Array.isArray(d.contentBlocks)&&d.contentBlocks.length>0))
-   out.push({message:RICH_QUESTION_MSG+" — "+(String(d.title??"").trim()||n.id),nodeId:n.id,severity:"error",code:FLOW_QUESTION_RICH});
+  if(d?.kind!=="question"||!isRichQuestion(d))continue;
+  const problem=richQuestionProblem(d);
+  if(problem===null)continue;
+  out.push({message:RICH_QUESTION_MSG+" ("+RICH_QUESTION_PROBLEM_TEXT[problem].ar+") — "+(String(d.title??"").trim()||n.id),
+   nodeId:n.id,severity:"error",code:FLOW_QUESTION_RICH});
  }
  return out;
 }

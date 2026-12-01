@@ -76,22 +76,47 @@ const richDoc = (): FlowDocument => {
 };
 const richIssue = (d: FlowDocument) => validateForRuntime(d).find(i => i.code === "FLOW_QUESTION_RICH");
 
-test("a question with an image or content blocks is an error naming the step", () => {
+test("a supported image card question (one image, <= 3 buttons, text <= 80) is NOT an issue and offers no split", () => {
   const doc = richDoc();
-  const issue = richIssue(doc)!;
+  assert.equal(richIssue(doc), undefined);
+  assert.equal(validateForRuntime(doc).some(i => i.severity === "error"), false);
+  // Planner agrees: one question effect carrying the image.
+  const plan = planRuntimeTransition(doc, createRuntimeState(doc, "flow", 1), { eventKey: "e1", nowMs: 1793200000000, seed: 1 });
+  assert.equal(plan.error, undefined);
+  assert.deepEqual(plan.effects.map(e => e.kind), ["question"]);
+  assert.equal((plan.effects[0] as { imageUrl?: string }).imageUrl, IMG);
+});
+
+test("an unsupported image question is an error naming the step, with its specific reason", () => {
+  const doc = richDoc();
+  const mod = (data: object): FlowDocument => ({ ...doc, nodes: doc.nodes.map(n => n.data.kind === "question" ? { ...n, data: { ...n.data, ...data } } : n) });
+  const four = mod({ options: [...doc.nodes[1].data.options, { id: "d", label: "د" }] });
+  const issue = richIssue(four)!;
   assert.ok(issue);
   assert.equal(issue.severity, "error");
-  assert.match(issue.message, /لا يمكن إرسال صورة داخل سؤال.*الخيارات/);
+  assert.match(issue.message, /لا يمكن إرسال صورة داخل سؤال.*3 أزرار.*الخيارات/);
   assert.equal(issueKind(issue), "rich_question");
-  assert.match(issueText(issue, doc, "en"), /cannot contain an image.*الخيارات/);
-  const legacy = { ...doc, nodes: doc.nodes.map(n => n.data.kind === "question" ? { ...n, data: { ...n.data, contentBlocks: [], image: IMG } } : n) };
-  assert.ok(richIssue(legacy));
-  const plain = { ...doc, nodes: doc.nodes.map(n => n.data.kind === "question" ? { ...n, data: { ...n.data, contentBlocks: [] } } : n) };
+  assert.match(issueText(issue, four, "en"), /cannot be sent as a card.*الخيارات/);
+  assert.ok(issueFix(issue, four), "split fix offered for an unsupported shape");
+  for (const bad of [
+    mod({ contentBlocks: [], image: IMG }),
+    mod({ inputMode: "text", inputField: "x" }),
+    mod({ contentBlocks: [{ id: "i1", type: "image", url: IMG }, { id: "i2", type: "image", url: IMG }] }),
+    mod({ contentBlocks: [{ id: "t", type: "text", text: "x" }, { id: "i1", type: "image", url: IMG }] }),
+    mod({ text: "x".repeat(81) }),
+  ]) assert.ok(richIssue(bad));
+  const plain = mod({ contentBlocks: [] });
   assert.equal(richIssue(plain), undefined);
 });
 
 test("fix moves the image into a message before the question and the planner accepts it", () => {
-  const doc = richDoc();
+  // Four buttons: not representable as one card, so the split fix applies.
+  const base = richDoc();
+  const qb = base.nodes.find(n => n.data.kind === "question")!;
+  const endD = makeNode("message", { x: 300, y: 600 }, { title: "نتيجة d", text: "تم d" });
+  const doc: FlowDocument = { ...base,
+    nodes: [...base.nodes.map(n => n.data.kind === "question" ? { ...n, data: { ...n.data, options: [...n.data.options, { id: "d", label: "د" }] } } : n), endD],
+    edges: [...base.edges, edgeFor({ source: qb.id, sourceHandle: "d", target: endD.id, targetHandle: "in" })] };
   const q = doc.nodes.find(n => n.data.kind === "question")!, t = doc.nodes[0];
   const fixed = issueFix(richIssue(doc)!, doc)!.apply(doc);
   assert.equal(fixed.nodes.length, doc.nodes.length + 1);
@@ -105,12 +130,12 @@ test("fix moves the image into a message before the question and the planner acc
   assert.deepEqual(q2.data.contentBlocks, []);
   assert.equal(q2.data.image, "");
   assert.equal(q2.data.text, "اختار");
-  assert.equal(q2.data.options.length, 3);
+  assert.equal(q2.data.options.length, 4);
   assert.equal(fixed.edges.some(e => e.target === q.id && e.source !== msg.id), false);
   assert.ok(fixed.edges.some(e => e.source === t.id && e.target === msg.id));
   assert.equal(fixed.edges.filter(e => e.source === msg.id).length, 1);
   assert.ok(fixed.edges.some(e => e.source === msg.id && e.target === q.id && e.sourceHandle === "next"));
-  assert.equal(fixed.edges.filter(e => e.source === q.id).length, 3);
+  assert.equal(fixed.edges.filter(e => e.source === q.id).length, 4);
   assert.equal(richIssue(fixed), undefined);
   assert.equal(validateForRuntime(fixed).some(i => i.severity === "error"), false);
   assert.equal(issueFix({ message: "لا يمكن إرسال صورة داخل سؤال", nodeId: q.id, severity: "error" }, fixed), null);

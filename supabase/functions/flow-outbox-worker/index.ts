@@ -9,6 +9,9 @@
  * FLOW_OUTBOX_SEND_ENABLED, FLOW_ATOMIC_CONSUME_READY, global and tenant test_only,
  * activated publication, account permission, no human takeover, positive credit.
  *
+ * Image card questions ("question" effects carrying imageUrl) need the same
+ * FLOW_MEDIA_SEND_ENABLED gate as images (plus FLOW_RICH_BUTTONS_ENABLED like
+ * every button question).
  * message_image effects (Instagram image attachment) additionally need
  * FLOW_MEDIA_SEND_ENABLED (default OFF; see mediaPolicy.ts). DO NOT ENABLE
  * before the operator GO and before 20261029210000_flow_media_effects is
@@ -40,7 +43,7 @@ import {permanentOutboxBlock,temporaryOutboxPause,humanTakeoverActive,OUTBOX_SCA
 import {compareOutbox,heldByEarlierEffect,statusAfterOutcome,ORDERED_KINDS,
  ORDER_SIBLING_LIMIT,type OrderRow} from "./effectOrder.ts";
 import {plainInputQuestion} from "./questionMode.ts";
-import {instagramButtonTemplateProblem} from "./flowRichActions.ts";
+import {instagramButtonTemplateProblem,questionCardProblem} from "./flowRichActions.ts";
 import {sendMultichannelMessage,multichannelPayloadProblem,classifyMultichannelFailure,
  type MultichannelFailure} from "./multichannelSend.ts";
 import {mediaEffectGate,classifyMediaFailure,finishOutcome,type MediaFailure,type FinishOutcome}
@@ -396,6 +399,25 @@ Deno.serve(async req=>{
        payload.inputMode!=="buttons")){
     report("blocked");continue;
    }
+   // Image card question (payload.imageUrl, planner src/flow/richQuestion.ts):
+   // the SAME media gate as message_image (FLOW_MEDIA_SEND_ENABLED, allowlisted
+   // flow-media URL; WhatsApp/Facebook also FLOW_MULTICHANNEL_ENABLED), decided
+   // before any send. Flag OFF: row untouched. Not sendable: cancelled for
+   // good without a request. Questions without imageUrl: unchanged.
+   let cardImageUrl:string|undefined;
+   if(effect.effect_kind==="question"&&payload.imageUrl!==undefined){
+    const card=mediaEffectGate({flagEnabled:env("FLOW_MEDIA_SEND_ENABLED")==="true",
+     platform:account.platform,payload:{url:payload.imageUrl},supabaseUrl:base,
+     multichannelEnabled:env("FLOW_MULTICHANNEL_ENABLED")==="true"});
+    if(card.action==="hold"||(effect.delivery_status==="charge_pending"&&card.action!=="send")){
+     report("blocked");continue;
+    }
+    if(card.action==="fail"){
+     console.warn("[outbox] image card not sendable",{id:effect.id,code:card.code});
+     report(card.code);await skip("ineligible","invalid");continue;
+    }
+    cardImageUrl=card.url;
+   }
    // Image attachment (mediaPolicy.ts), decided before any send. Instagram:
    // deliveryCore as before; WhatsApp/Facebook: multichannelSend.ts only while
    // FLOW_MULTICHANNEL_ENABLED is on too. A flag OFF: row untouched (any
@@ -565,7 +587,8 @@ Deno.serve(async req=>{
      token,recipient,text:"",imageUrl,imageHost:base}:
     {platform:account.platform,externalId:String(account.external_id??""),
      token,recipient,text:messageText,quickReplies,websiteButtons,
-     ...(commentRecipientId!==undefined?{recipientCommentId:commentRecipientId}:{})};
+     ...(commentRecipientId!==undefined?{recipientCommentId:commentRecipientId}:{}),
+     ...(cardImageUrl!==undefined?{cardImageUrl,imageHost:base}:{})};
    if(multichannel){
      const problem=multichannelPayloadProblem(multichannelRequest("validation-only"));
      if(problem){
@@ -586,12 +609,24 @@ Deno.serve(async req=>{
       report(problem);await skip("ineligible","invalid");continue;
      }
    }
+   // Image card question (Instagram / legacy Messenger path): not representable
+   // (title over 80, more than 3 buttons, ...) is cancelled for good BEFORE any
+   // reservation and without a request. Already sent: left for review.
+   if(cardImageUrl!==undefined&&!multichannel){
+     const problem=questionCardProblem(messageText,quickReplies);
+     if(problem){
+      if(effect.delivery_status==="charge_pending"){report("blocked");continue;}
+      console.warn("[outbox] image card not sendable",{id:effect.id,code:problem});
+      report(problem);await skip("ineligible","invalid");continue;
+     }
+   }
    // Stored body = exactly what the customer received: the same single scrub
    // pass sendProviderMessage applies to the raw messageText (pre-fix effects
    // may hold {{...}}), computed BEFORE encryption. Images keep their URL.
    // The send below still receives the raw messageText (scrubbed once there).
    const storedBody=imageUrl!==undefined?messageText:
-    deliveredText({platform:account.platform,text:messageText,websiteButtons});
+    deliveredText({platform:account.platform,text:messageText,websiteButtons,
+     ...(cardImageUrl!==undefined?{cardImageUrl}:{})});
    const persistAndBill=async(providerId:string):Promise<boolean>=>{
      if(typeof providerId!=="string"||!providerId.trim())return false;
      const encrypted=await encryptMessageBody(storedBody,fieldKey);
@@ -752,7 +787,8 @@ Deno.serve(async req=>{
     send:()=>captureFailure(failure,imageUrl!==undefined,imageUrl===undefined?sendProviderMessage({
      platform:account.platform,externalId:String(account.external_id??""),
      token,recipient,text:messageText,quickReplies,websiteButtons,
-     ...(commentRecipientId!==undefined?{recipientCommentId:commentRecipientId}:{})
+     ...(commentRecipientId!==undefined?{recipientCommentId:commentRecipientId}:{}),
+     ...(cardImageUrl!==undefined?{cardImageUrl,imageHost:base}:{})
     }).catch(e=>{textSend.failure=describeTextSendFailure(e);throw e;}):sendProviderMessage({
      platform:account.platform,externalId:String(account.external_id??""),
      token,recipient,text:"",imageUrl,imageHost:base

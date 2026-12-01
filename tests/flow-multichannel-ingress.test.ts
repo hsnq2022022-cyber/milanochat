@@ -241,7 +241,12 @@ test("index.ts wiring: every multichannel path is behind multichannelEnabled(); 
  assert.match(ig,/const pagePostbacks =\n\s+body\.object === "page" && multichannelEnabled\(\)/);
  assert.ok(ig.indexOf("verifyMetaSignature(")<ig.indexOf("normalizeMetaMessages("));
  assert.match(ig,/if \("postback" in msg &&\n\s+\(await durableRegistryStatus\(sb, \{\n\s+tenantId: String\(account\.tenant_id\), accountId: String\(account\.id\), platform: channel,\n\s+\}\)\) !== "registered"\) \{\n\s+continue;/);
- assert.match(ig,/for \(const msg of \[\.\.\.msgs, \.\.\.pagePostbacks\]\) \{/);
+ assert.match(ig,/for \(const msg of \[\.\.\.msgs, \.\.\.pagePostbacks, \.\.\.igPostbacks\]\) \{/);
+ // Instagram image-card postbacks: only with FLOW_MEDIA_SEND_ENABLED, after the signature,
+ // and through the same registered-durable-account postback rule as Facebook.
+ assert.match(ig,/const igPostbacks =\n\s+body\.object === "instagram" && env\("FLOW_MEDIA_SEND_ENABLED"\) === "true"\n\s+\? instagramFlowPostbacks\(\{ object: "instagram", entry: \[entry\] \}\)/);
+ assert.ok(ig.indexOf("verifyMetaSignature(")<ig.indexOf("instagramFlowPostbacks("));
+ assert.match(ig,/postback: true as const,\n\s+\}\)\)\n\s+: \[\];\n\n\s+for \(const msg of/);
 });
 test("capabilities: WhatsApp accepts text, <=3 reply buttons, ONE cta_url",()=>{
  assert.equal(multichannelCapabilityProblem(docFor("whatsapp"),"whatsapp"),null);

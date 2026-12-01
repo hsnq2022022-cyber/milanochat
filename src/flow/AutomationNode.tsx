@@ -48,6 +48,11 @@ export default function AutomationNode({id,data,selected}:NodeProps<FlowNodeType
   const hasOptions=allPorts.length>0;
   const label=data.kind==="trigger"?LABELS.trigger:(data.title||LABELS[data.kind]);
   const message=["message","question"].includes(data.kind);
+  // Image card question (ManyChat-style): ONE image block on a button question,
+  // shown as image + text with the buttons stacked under it. Whether it can go
+  // live is decided by validation (richQuestion.ts) and the server, not here.
+  const cardBlock=data.kind==="question"&&data.inputMode==="buttons"&&!data.image&&
+    data.contentBlocks?.length===1&&data.contentBlocks[0].type==="image"&&data.contentBlocks[0].url?data.contentBlocks[0]:null;
   const errorCount=issue?.errors||0,warningCount=issue?.warnings||0;
   return <div dir="rtl" data-kind={data.kind} style={{"--c":color} as CSSProperties}
     className={"fs-node group relative w-[280px] overflow-visible"+(selected?" is-selected":"")+(errorCount?" has-error":warningCount?" has-warning":"")}>
@@ -83,7 +88,12 @@ export default function AutomationNode({id,data,selected}:NodeProps<FlowNodeType
         {data.triggerMode==="comment"&&!data.keywords.trim()&&<p className="fs-node-chip">أي تعليق</p>}
         {data.triggerMode==="comment"&&data.commentScope==="specific"&&<p className="fs-node-chip">منشور محدد</p>}
       </>}
-      {message&&<>
+      {cardBlock&&<div data-testid="rich-question-card" className="overflow-hidden rounded-xl border border-white/10 bg-black/20">
+        <img alt="صورة بطاقة السؤال · Question card image" src={cardBlock.url} className="max-h-40 w-full object-cover" loading="lazy"/>
+        <p className="fs-node-text line-clamp-3 whitespace-pre-wrap break-words px-2.5 py-2 font-semibold">{data.text||"اضغط لتعديل الرسالة"}</p>
+        <p data-testid="rich-question-card-label" className="px-2.5 pb-2 text-[10px] text-[var(--fs-muted)]">بطاقة صورة مع أزرار · Image card with buttons</p>
+      </div>}
+      {message&&!cardBlock&&<>
         <p className="fs-node-text line-clamp-4 whitespace-pre-wrap break-words">{data.text||"اضغط لتعديل الرسالة"}</p>
         {data.kind==="question"&&data.inputMode!=="buttons"&&<div data-testid="typed-question-preview" className="fs-node-typed">
           <p className="mb-2 text-[11px] font-semibold text-[var(--fs-muted)]">إجابة العميل المطلوبة: {({text:"نص",email:"بريد إلكتروني",phone:"رقم هاتف",number:"رقم"} as const)[data.inputMode]}</p>
@@ -118,7 +128,8 @@ export default function AutomationNode({id,data,selected}:NodeProps<FlowNodeType
       <Handle id="invalid" type="source" position={outPos}
         className="!invisible !pointer-events-none" style={portStyle}/>
     </div>}
-    {hasOptions&&!(data.kind==="question"&&data.inputMode!=="buttons")&&<div className="fs-node-ports px-3 pb-5 pt-3">
+    {hasOptions&&!(data.kind==="question"&&data.inputMode!=="buttons")&&<div className="fs-node-ports px-3 pb-5 pt-3"
+      {...(cardBlock?{"data-testid":"rich-question-buttons"}:{})}>
       <div className="grid gap-2" style={{gridTemplateColumns:`repeat(${horizontal?1:Math.min(allPorts.length,3)},minmax(0,1fr))`}}>
         {allPorts.map(port=><div key={port.id} className="fs-node-opt relative flex min-h-10 items-center justify-center px-1.5 py-2 text-center text-[11px] font-medium">
           <span className="w-full truncate" title={port.label}>{port.label}</span>

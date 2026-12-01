@@ -1818,3 +1818,92 @@ test("button re-ask happens only AFTER the activation and document checks; dupli
   assert.deepEqual(names(prod.calls),["flow_claim_inbound_durable","flow_resume_button_run"]);
  });
 });
+
+// ---- Image card question (src/flow/richQuestion.ts): ONE image block on a
+// button question, sent as an Instagram generic template. Same run lifecycle
+// as a button question: start waits, tap -> own branch, free text -> re-ask of
+// the SAME card, stale tap -> re-ask. Only while FLOW_MEDIA_SEND_ENABLED is on.
+const CARD_HOST="https://abcd1234.supabase.co";
+const CARD_IMG=CARD_HOST+"/storage/v1/object/public/flow-media/u1/0f8c2b1e-1111-4222-8333-444455556666.jpg";
+const cardDoc={...doc,nodes:doc.nodes.map(n=>n.id==="choose"?
+ {...n,data:{...n.data,contentBlocks:[{id:"img",type:"image",url:CARD_IMG}]}}:n)};
+const cardEnv=(media:string|undefined)=>({env:{get:(k:string)=>k==="FLOW_MEDIA_SEND_ENABLED"?media:
+ k==="SUPABASE_URL"?CARD_HOST:canaryEnv.env.get(k)}});
+async function withCard<T>(media:string|undefined,fn:()=>Promise<T>):Promise<T>{
+ const old=(globalThis as any).Deno;(globalThis as any).Deno=cardEnv(media);
+ try{return await fn();}finally{(globalThis as any).Deno=old;}
+}
+test("image card: whitelisted ONLY with FLOW_MEDIA_SEND_ENABLED and an allowlisted project image",async()=>{
+ await withCard("true",async()=>{
+  assert.equal(supportedDurableDocument(cardDoc),true);
+  const four={...cardDoc,nodes:cardDoc.nodes.map(n=>n.id==="choose"?{...n,data:{...n.data,options:[
+   ...(n.data as any).options,{id:"c",label:"C"},{id:"d",label:"D"}]}}:n),
+   edges:[...cardDoc.edges,{source:"choose",target:"yes",sourceHandle:"c"},{source:"choose",target:"no",sourceHandle:"d"}]};
+  assert.equal(supportedDurableDocument(four),false,"more than 3 buttons");
+  const other={...cardDoc,nodes:cardDoc.nodes.map(n=>n.id==="choose"?{...n,data:{...n.data,
+   contentBlocks:[{id:"img",type:"image",url:CARD_IMG.replace("abcd1234","other999")}]}}:n)};
+  assert.equal(supportedDurableDocument(other),false,"foreign host");
+  const typed={...cardDoc,nodes:cardDoc.nodes.map(n=>n.id==="choose"?{...n,data:{...n.data,inputMode:"text",inputField:"x",options:[]}}:n),
+   edges:[cardDoc.edges[0],{source:"choose",target:"yes",sourceHandle:"valid"}]};
+  assert.equal(supportedDurableDocument(typed),false,"typed question with image");
+ });
+ for(const flag of [undefined,"false","TRUE"])
+  await withCard(flag,async()=>assert.equal(supportedDurableDocument(cardDoc),false,String(flag)));
+});
+test("image card: start commits ONE question effect carrying the image; the run waits",async()=>{
+ await withCard("true",async()=>{
+  const {db,calls}=lifecycleDb({document:cardDoc});
+  assert.equal(await attemptDurableInstagram(db,{...baseEvent,eventId:"meta-card"}),"handled");
+  const begin=calls.find(c=>c.name==="flow_claim_begin_durable_run")!.args;
+  assert.equal(begin.p_status,"awaiting_input");assert.equal(begin.p_next,"choose");
+  assert.equal(begin.p_effects.length,1);
+  const e=begin.p_effects[0];
+  assert.equal(e.kind,"question");
+  assert.equal(e.payload.imageUrl,CARD_IMG);
+  assert.deepEqual(e.payload.choiceIds,["prices","support"]);
+  assert.equal(e.payload.inputMode,"buttons");
+ });
+ // Flag OFF: never started (V2 / AI path as before).
+ await withCard(undefined,async()=>{
+  const {db,calls}=lifecycleDb({document:cardDoc});
+  assert.equal(await attemptDurableInstagram(db,{...baseEvent,eventId:"meta-card"}),"fallback");
+  assert.equal(calls.some(c=>c.name==="flow_claim_begin_durable_run"),false);
+ });
+});
+test("image card: a postback tap resumes the SAME run down its own branch",async()=>{
+ await withCard("true",async()=>{
+  const {db,calls}=lifecycleDb({document:cardDoc,awaiting:[waitingRun()]});
+  assert.equal(await attemptDurableInstagram(db,{...baseEvent,eventId:"meta-postback",selectedChoiceId:"support"}),"handled");
+  const r=resumeArgs(calls);
+  assert.equal(r.p_run,id.run);assert.equal(r.p_status,"completed");
+  assert.equal(r.p_effects[0].payload.text,"تواصل معنا");
+ });
+});
+test("image card: free text re-sends the SAME card (one question effect, re-ask key); stale tap unchanged",async()=>{
+ await withCard("true",async()=>{
+  // A stale tap ends the wait exactly like on a quick-reply question (free_text, fallback).
+  const stale=lifecycleDb({document:cardDoc,awaiting:[waitingRun()]});
+  assert.equal(await attemptDurableInstagram(stale.db,{...baseEvent,selectedChoiceId:"gone"}),"fallback");
+  assert.deepEqual(names(stale.calls),["flow_cancel_run"]);
+  assert.equal(stale.calls[0].args.p_reason,"free_text");
+  for(const ev of [{...baseEvent,selectedChoiceId:null,text:"؟"},{...baseEvent}]){
+   const {db,calls}=lifecycleDb({document:cardDoc,awaiting:[waitingRun()]});
+   assert.equal(await attemptDurableInstagram(db,ev as any),"handled");
+   const r=resumeArgs(calls);
+   assert.equal(r.p_status,"awaiting_input");assert.equal(r.p_next,"choose");
+   assert.deepEqual(r.p_variables,{[reaskFieldOf("choose")]:"1"});
+   assert.equal(r.p_effects.length,1);
+   const e=r.p_effects[0];
+   assert.equal(e.kind,"question");assert.equal(e.payload.imageUrl,CARD_IMG);
+   assert.deepEqual(e.payload.choices,["الأسعار","المساعدة"]);
+   assert.equal(e.idempotencyKey,JSON.stringify(["flow",1,"meta-x",2,"choose","reask"]));
+  }
+  // Re-ask bound: the PR #254 cap still ends the run and hands over.
+  const conversation=openConversation();
+  const {db,calls}=lifecycleDb({document:cardDoc,conversation,
+   awaiting:[waitingRun({variables:{[reaskFieldOf("choose")]:String(MAX_REASKS)},step_count:5})]});
+  assert.equal(await attemptDurableInstagram(db,baseEvent),"handled");
+  assert.deepEqual(names(calls),["flow_cancel_run","flow_claim_inbound"]);
+  assertStaffHandoff(conversation);
+ });
+});

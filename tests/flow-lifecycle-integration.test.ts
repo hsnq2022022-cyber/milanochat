@@ -580,6 +580,66 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    await outboxTick();assert.equal(meta.calls.length,2);
   });
 
+  await t.step("image card question (FLOW_MEDIA_SEND_ENABLED): start -> ONE generic-template card with postback buttons -> free text re-sends the SAME card -> tap continues its own branch; flag OFF holds the card unsent",async()=>{
+   await freshDb();resetMeta();
+   // SUPABASE_URL is http://pg.local here: the allowlist compares the host.
+   const IMG="https://"+PG_HOST+"/storage/v1/object/public/flow-media/u1/0f8c2b1e-1111-4222-8333-444455556666.jpg";
+   const cardDoc={...buttonsDoc,name:"image card",nodes:buttonsDoc.nodes.map(n=>n.id==="choose"?
+    {...n,data:{...n.data,contentBlocks:[{id:"img",type:"image",url:IMG}]}}:n)};
+   await exec(`INSERT INTO public.automation_flow_publications(tenant_id,flow_key,revision,channel_account_id,platform,document,published_by)
+    VALUES('${A}','card',1,'${ACC}','instagram',${lit(cardDoc)},'88888888-8888-4888-8888-888888888888');
+    INSERT INTO public.automation_flow_activations(tenant_id,channel_account_id,platform,flow_key,revision,is_active)
+    VALUES('${A}','${ACC}','instagram','card',1,true);`);
+   const c=await conv("1500001");
+   try{
+    // Flag OFF: the card graph is not whitelisted (no run, V2 answers as before).
+    Deno.env.delete("FLOW_MEDIA_SEND_ENABLED");
+    const m0=await inbound(c,"mid.card.0");
+    assert.equal(await attemptDurableInstagram(sb,ev(c,m0,"mid.card.0",null)),"fallback");
+    assert.equal((await runsOf(c)).length,0);
+    Deno.env.set("FLOW_MEDIA_SEND_ENABLED","true");
+    const m1=await inbound(c,"mid.card.1");
+    assert.equal(await attemptDurableInstagram(sb,ev(c,m1,"mid.card.1",null)),"handled");
+    let runs=await runsOf(c);
+    assert.equal(runs.length,1);assert.equal(runs[0].run_status,"awaiting_input");assert.equal(runs[0].current_node_id,"choose");
+    let fx=await effectsOf(c);
+    assert.equal(fx.length,1);assert.equal(fx[0].effect_kind,"question");assert.equal(fx[0].payload.imageUrl,IMG);
+    // Flag switched OFF before delivery: the card is held untouched (never degraded to text).
+    Deno.env.delete("FLOW_MEDIA_SEND_ENABLED");
+    await outboxTick();
+    assert.equal(meta.calls.length,0);
+    assert.equal((await effectsOf(c))[0].delivery_status,"pending");
+    Deno.env.set("FLOW_MEDIA_SEND_ENABLED","true");
+    let o=await outboxTick();
+    assert.equal(o.body.status.settled,1,JSON.stringify(o.body));
+    assert.equal(meta.calls.length,1);
+    const card={attachment:{type:"template",payload:{template_type:"generic",elements:[{title:"اختر",image_url:IMG,
+     buttons:[{type:"postback",title:"الأسعار",payload:"flow-choice:prices"},{type:"postback",title:"المساعدة",payload:"flow-choice:support"}]}]}}};
+    assert.deepEqual(meta.calls[0].body,{recipient:{id:"1500001"},message:card});
+    fx=await effectsOf(c);
+    assert.equal(fx[0].delivery_status,"settled");assert.match(String(fx[0].provider_message_id),/^mid\.out\.[0-9]+$/);
+    // Free text: the SAME card again (re-ask), the run keeps waiting.
+    const m2=await inbound(c,"mid.card.2");
+    assert.equal(await attemptDurableInstagram(sb,evText(c,m2,"mid.card.2","كم السعر؟",null)),"handled");
+    runs=await runsOf(c);
+    assert.equal(runs.length,1);assert.equal(runs[0].run_status,"awaiting_input");
+    o=await outboxTick();
+    assert.equal(meta.calls.length,2);
+    assert.deepEqual(meta.calls[1].body,{recipient:{id:"1500001"},message:card});
+    // Postback tap (same "flow-choice:<id>" id) continues down its own branch.
+    const m3=await inbound(c,"mid.card.3");
+    assert.equal(await attemptDurableInstagram(sb,ev(c,m3,"mid.card.3",selectedFlowChoice({quick_reply:{payload:"flow-choice:support"}}))),"handled");
+    runs=await runsOf(c);
+    assert.equal(runs[0].run_status,"completed");assert.equal(runs[0].current_node_id,"no");
+    await outboxTick();
+    assert.equal(meta.calls.length,3);
+    assert.equal(meta.calls[2].body.message.text,"تواصل معنا");
+    // Replay of the tap is inert.
+    assert.equal(await attemptDurableInstagram(sb,ev(c,m3,"mid.card.3","support")),"handled");
+    await outboxTick();assert.equal(meta.calls.length,3);
+   }finally{Deno.env.delete("FLOW_MEDIA_SEND_ENABLED");}
+  });
+
   await t.step("signed webhook: real HMAC check, real persistInboundOnce on the messages unique index; replays (sequential/concurrent/late), duplicate and out-of-order taps give one claim, one run, one reply each",async()=>{
    await freshDb();resetMeta();await activate("buttons",true);
    // milan-api/index.ts order for an Instagram message (its Deno.serve handler

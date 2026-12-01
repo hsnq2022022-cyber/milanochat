@@ -85,3 +85,39 @@ export function metaSelectedQuickReply(message:unknown):string|null{
  const id=raw.slice("flow-choice:".length);
  return validId(id)?id:null;
 }
+/**
+ * Image card question (planner src/flow/richQuestion.ts; FLOW_MEDIA_SEND_ENABLED
+ * + FLOW_RICH_BUTTONS_ENABLED): Instagram / Messenger generic template with ONE
+ * element {title, image_url, buttons:[postback]}. Limits (Meta): title <= 80,
+ * 1..3 postback buttons, button title <= 20. Each button's payload is
+ * "flow-choice:<option id>", the SAME payload the quick-reply button question
+ * uses, so the tap reaches the same durable answer path (milan-api
+ * selectedFlowChoice / normalizeMetaMessage flowChoiceFromPayload).
+ */
+export const CARD_TITLE_MAX=80,CARD_BUTTONS_MAX=3,CARD_BUTTON_TITLE_MAX=20;
+export type QuestionCardProblem="card_title_invalid"|"card_title_too_long"|"card_buttons_invalid"|
+ "card_button_invalid";
+/** Pre-send validation (no IO, image URL checked by the caller): null = representable. */
+export function questionCardProblem(text:unknown,options:unknown):QuestionCardProblem|null{
+ if(typeof text!=="string"||!text.trim())return "card_title_invalid";
+ if(codePoints(text)>CARD_TITLE_MAX)return "card_title_too_long";
+ if(!Array.isArray(options)||options.length<1||options.length>CARD_BUTTONS_MAX)return "card_buttons_invalid";
+ const used=new Set<string>();
+ for(const o of options as unknown[]){
+  const item=o&&typeof o==="object"?o as Record<string,unknown>:null;
+  const label=item?.label;
+  if(!item||!validId(item.id)||used.has(item.id)||typeof label!=="string"||!label.trim()||
+     codePoints(label)>CARD_BUTTON_TITLE_MAX||CONTROL.test(label))return "card_button_invalid";
+  used.add(item.id);
+ }
+ return null;
+}
+/** Throws (no request) when not representable; the worker checks the same rule BEFORE reserving. */
+export function genericQuestionCard(text:string,imageUrl:string,options:unknown){
+ const problem=questionCardProblem(text,options);
+ if(problem)throw Error("Invalid question card: "+problem);
+ return {attachment:{type:"template",payload:{template_type:"generic",elements:[{
+  title:text,image_url:imageUrl,
+  buttons:(options as QuickOption[]).map(o=>({type:"postback" as const,title:o.label,payload:"flow-choice:"+o.id}))
+ }]}}};
+}
