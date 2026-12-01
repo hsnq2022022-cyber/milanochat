@@ -1,6 +1,6 @@
 # Context handoff
 
-Last updated: 2026-12-01 (Flow-only phases 2 and 1 merged, NOT deployed; Inbound Recovery 24h monitoring complete, clean)
+Last updated: 2026-12-01 (Flow-only phases 2 and 1 merged and deployed in milan-api 147; no account has ai_enabled=false yet; waiting on the operator's manual checks)
 
 ## Completed
 - F-1: Flow System completion and global-readiness audit — `docs/audits/F-1-flow-completion.md`
@@ -67,18 +67,24 @@ Operator must poll `system_alerts_status` daily until proactive notification is 
 - Two separate steps: `provision_tenant` = TEST MODE only (`enabled=true, test_only=true, production_approved=false`); `approve_production` = a separate action that needs the typed tenant name. Provisioning never grants production approval. Deprovision closes the switch and keeps the registry row (fail-closed).
 - No tenant has been provisioned through it yet (the one production tenant, `e4318f83-ce13-4996-98e0-de53d8e5a04f`, predates it).
 
-## Deployed Edge Function versions (2026-11-30)
-milan-api 145, salla-webhook 37, flow-publication 40, flow-outbox-worker 36, flow-runtime-worker 34, flow-internal-worker 9, flow-provisioning 1. Deploys go only through the protected manual workflows (each needs its own go; every identity pin was re-pinned after the last code change, see `.github/workflows/deploy-*-manual.yml`; any later change to `supabase/functions` or `scripts/deploy-functions.js` needs a re-pin PR before the next deploy).
+## Deployed Edge Function versions (2026-12-01)
+milan-api 147, salla-webhook 37, flow-publication 40, flow-outbox-worker 36, flow-runtime-worker 34, flow-internal-worker 9, flow-provisioning 1. Deploys go only through the protected manual workflows (each needs its own go; every identity pin was re-pinned after the last code change, see `.github/workflows/deploy-*-manual.yml`; any later change to `supabase/functions` or `scripts/deploy-functions.js` needs a re-pin PR before the next deploy).
 
-## Flow-only (one owner per message): merged, NOT deployed
+## Flow-only (one owner per message): DEPLOYED (milan-api 147, 2026-12-01), NOT enabled on any account
 Goal: an account can be Flow-only, so the AI autoresponder never answers there; ownership is still decided once per event in `automation_message_claims`.
 - Phase 2 (PR #254, merged first): free text on a waiting button question re-asks the same question with its buttons (after the activation and document checks), a tap clears the `__reask_` counters, and at `MAX_REASKS=3` (button and typed questions) the conversation is handed to staff (`ai_handoff`, `_shared/conversationHandoff.ts`), the run is cancelled (`free_text`) and the result is `handled`, never the AI.
 - Phase 1 (Flow-only PR, merged second): `channel_accounts.ai_enabled` (existing column, default true, no migration) is read by every milan-api account select; `ai_enabled=false` makes `legacyAnswer` skip the AI (`messageRouting.ts` `aiAllowed` / `answerUnlessAiDisabled`), record `unresolved_questions` and send nothing (`ai_disabled_for_account`). true/null = unchanged.
 - No UI switch yet: the channels PATCH allowlist excludes `ai_enabled`; setting it is an operator SQL write with its own go. A Dashboard switch is a later, separate task.
-- Remaining before `ai_enabled=false` on any account, in order:
-  1. Re-pin PR for the protected deploy workflows, then milan-api dry run and real deploy (each its own go).
-  2. Pending MANUAL operator checks (do not block code): Meta app Instagram/WhatsApp webhook URLs point only to milan-api, no second Meta app connected to the account; the old Railway server (`server/`, its own AI in `server/src/rag/reply.ts`) is stopped or receives no webhook traffic.
-  3. Database check: no outgoing messages without a matching claim since the last check.
+- Deploy: re-pin PR #256 (all 7 protected workflows pinned to `34c0b3da`), milan-api dry run (run 46624059948) then real deploy (run 46624129424): version 147, contains `answerUnlessAiDisabled` and `reaskButtonQuestion`; first requests after the deploy all HTTP 200.
+- STOP: do NOT set `ai_enabled=false` until the operator signals that every manual check below passed.
+- Operator manual checklist (before enabling Flow-only on an account):
+  1. Meta app dashboard > Instagram > Webhooks: callback URL is the milan-api webhook URL only (`.../functions/v1/milan-api/...`); not a Railway or other host. Subscribed fields include `messages` and `messaging_postbacks`.
+  2. Meta app dashboard > WhatsApp > Configuration: callback URL is the milan-api webhook URL only.
+  3. Messenger/Facebook Page webhooks (if used): callback URL is milan-api only.
+  4. Instagram account settings > Apps and websites (and the Facebook Page's connected apps): exactly one app (ours) connected; remove any older/second app that could still receive messages.
+  5. Railway: the old `server/` service is stopped or deleted (no running deployment), or at minimum receives no webhook traffic (its logs show no Meta webhook requests). Note: Railway can also serve the old website widget; confirm nothing customer-facing still depends on it.
+  6. Tell Claude when done; then Claude runs the database check: no outgoing messages without a matching `automation_message_claims` row since the last check, and zero new `legacy_ai` claims expected after enabling.
+- Enabling (only on the operator's signal, its own go): `UPDATE public.channel_accounts SET ai_enabled=false WHERE id='<account id>' AND tenant_id='<tenant id>';` Rollback: set it back to true. Then a live test: matching message -> Flow answers; non-matching -> silence + `unresolved_questions` row; free text on a button question -> the same question is re-sent; after 3 -> staff hand-over.
 - Accepted as unverified (operator, 2026-12-01): deployed non-repo functions `conversation-previews`, `img-proxy`, `create-payment`, `wayl-webhook`, `channel-token-lifecycle`, `salla-test-products` (no AI paths suspected). Verified clean: `api` v110, `agent-prompt` v78, `meta-auth` v65.
 - Out of scope, still AI: the website widget (milan-api and server).
 - Known: re-asks still unsent when the cap hands over are not delivered (the outbox skips taken-over conversations); `flow-outbox-worker/aiEscalation.ts` keeps an inline copy of the hand-over patch (its test pins it import-free).
