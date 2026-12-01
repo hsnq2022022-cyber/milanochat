@@ -186,3 +186,49 @@ export function normalizeMetaMessages(body:unknown):NormalizedInboundMessage[]{
   return [];
  }
 }
+
+/**
+ * Instagram postback taps on a flow image card (generic template postback
+ * buttons, payload "flow-choice:<safe id>"; flow-outbox-worker
+ * flowRichActions.ts genericQuestionCard). Signed Instagram webhook body
+ * (object "instagram") -> the same shape extractIgMessages (index.ts) yields
+ * for a quick-reply tap: sender, recipient, button title as text, the
+ * postback mid and the choice id. Accepts entry.messaging[] events and
+ * entry.changes[] with field "messaging_postbacks" (value = one event or
+ * {messaging:[...]}).
+ * ONLY flow-choice postbacks with a Meta mid; anything else (other payloads,
+ * echoes, self-sent, missing mid/title) yields nothing. Never throws.
+ * Not an authorization boundary: call it only AFTER signature verification;
+ * account/registry checks stay with the caller.
+ */
+export type InstagramFlowPostback={senderId:string;recipientId:string;text:string;
+ mid:string;choiceId:string;timestampMs:number|null};
+function instagramPostback(ev:unknown):InstagramFlowPostback|null{
+ if(!rec(ev)||!rec(ev.postback))return null;
+ const senderId=rec(ev.sender)?metaId(ev.sender.id):"";
+ const recipientId=rec(ev.recipient)?metaId(ev.recipient.id):"";
+ if(!senderId||!recipientId||senderId===recipientId)return null;
+ const p=ev.postback;
+ if(p.is_echo===true)return null;
+ const text=str(p.title),mid=providerId(p.mid),choiceId=flowChoiceFromPayload(p.payload);
+ if(!textOk(text)||!mid||!choiceId)return null;
+ return {senderId,recipientId,text,mid,choiceId,timestampMs:msTimestamp(ev.timestamp)};
+}
+export function instagramFlowPostbacks(body:unknown):InstagramFlowPostback[]{
+ try{
+  if(!rec(body)||body.object!=="instagram")return [];
+  const out:InstagramFlowPostback[]=[];
+  for(const entry of arr(body.entry)){
+   if(!rec(entry))continue;
+   const events=[...arr(entry.messaging),
+    ...arr(entry.changes).filter(c=>rec(c)&&c.field==="messaging_postbacks")
+     .flatMap(c=>{const v=(c as Rec).value;return rec(v)&&Array.isArray(v.messaging)?v.messaging:[v];})];
+   for(const ev of events){
+    const m=instagramPostback(ev);
+    if(m)out.push(m);
+    if(out.length>=MAX_NORMALIZED_MESSAGES)return out;
+   }
+  }
+  return out;
+ }catch{return [];}
+}

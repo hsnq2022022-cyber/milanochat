@@ -10,7 +10,7 @@
  * sent text. No implicit retry: any failed send is classified, never resent.
  */
 import {scrubPlaceholders,ProviderHttpError,metaErrorInfo,type ProviderRequest} from "./deliveryCore.ts";
-import {metaQuickReplies} from "./flowRichActions.ts";
+import {metaQuickReplies,genericQuestionCard,questionCardProblem} from "./flowRichActions.ts";
 import {isAllowedFlowImageUrl} from "./mediaPolicy.ts";
 
 /**
@@ -33,7 +33,7 @@ export type MultichannelProblem=
  "wa_phone_id_invalid"|"wa_text_invalid"|"wa_text_too_long"|"wa_body_too_long"|
  "wa_mixed_buttons"|"wa_too_many_buttons"|"wa_button_title_invalid"|"wa_button_id_invalid"|
  "wa_button_duplicate"|"wa_cta_url_single_only"|"wa_cta_display_text_invalid"|"wa_cta_url_invalid"|
- "wa_image_format_unsupported"|
+ "wa_image_format_unsupported"|"mc_card_invalid"|"mc_card_image_invalid"|
  "fb_text_invalid"|"fb_text_too_long"|"fb_mixed_buttons"|"fb_quick_replies_invalid"|
  "fb_website_buttons_invalid"|"fb_button_text_too_long"|"fb_button_title_invalid"|"fb_button_url_invalid";
 export type BuiltRequest={url:string;headers:Record<string,string>;payload:Record<string,unknown>};
@@ -105,6 +105,20 @@ function imageProblem(input:ProviderRequest):MultichannelProblem|null{
     !isAllowedFlowImageUrl(input.imageUrl,input.imageHost))return "mc_image_url_invalid";
  return null;
 }
+/**
+ * Image card question (cardImageUrl, planner src/flow/richQuestion.ts): text
+ * as title/body, 1..3 reply buttons (flowRichActions.ts questionCardProblem:
+ * text <= 80, labels <= 20, unique safe ids), image in the flow-media
+ * allowlist (imageHost = SUPABASE_URL), no website buttons / plain image /
+ * private reply.
+ */
+function cardProblem(input:ProviderRequest):MultichannelProblem|null{
+ if(input.imageUrl!==undefined||input.websiteButtons!==undefined||input.recipientCommentId!==undefined||
+    questionCardProblem(input.text,input.quickReplies)!==null)return "mc_card_invalid";
+ if(typeof input.imageHost!=="string"||!input.imageHost||
+    !isAllowedFlowImageUrl(input.cardImageUrl,input.imageHost))return "mc_card_image_invalid";
+ return null;
+}
 /** WhatsApp image messages accept JPEG/PNG only; the editor uploads WebP (refused, no request). */
 const webpPath=(url:string)=>{try{return /\.webp$/i.test(new URL(url).pathname);}catch{return true;}};
 
@@ -117,6 +131,8 @@ const webpPath=(url:string)=>{try{return /\.webp$/i.test(new URL(url).pathname);
  *  cta_url:  type:"interactive", interactive:{type:"cta_url",body:{text},
  *            action:{name:"cta_url",parameters:{display_text,url}}}
  *            exactly ONE website button, display_text <= 20, https url, body <= 1024
+ *  card:     buttons + header:{type:"image",image:{link}} (image card question,
+ *            cardImageUrl; text <= 80, 1..3 buttons, .webp refused)
  *  image:    {messaging_product,recipient_type,to,type:"image",image:{link}}   (no caption)
  *            flow-media allowlist; .webp refused (WhatsApp: JPEG/PNG only)
  */
@@ -141,6 +157,13 @@ export function buildWhatsAppRequest(raw:ProviderRequest):BuildResult{
  if(!nonEmpty(text))return {ok:false,code:"wa_text_invalid"};
  const replies=input.quickReplies,sites=input.websiteButtons;
  if(replies!==undefined&&sites!==undefined)return {ok:false,code:"wa_mixed_buttons"};
+ // Image card question: interactive reply buttons with an image header.
+ const card=input.cardImageUrl!==undefined;
+ if(card){
+  const problem=cardProblem(input);
+  if(problem)return {ok:false,code:problem};
+  if(webpPath(input.cardImageUrl as string))return {ok:false,code:"wa_image_format_unsupported"};
+ }
  let payload:Record<string,unknown>;
  if(replies!==undefined){
   if(!Array.isArray(replies)||replies.length<1)return {ok:false,code:"wa_button_id_invalid"};
@@ -155,7 +178,9 @@ export function buildWhatsAppRequest(raw:ProviderRequest):BuildResult{
    ids.add(o.id);titles.add(o.label);
    buttons.push({type:"reply",reply:{id:"flow-choice:"+o.id,title:o.label}});
   }
-  payload={...head,type:"interactive",interactive:{type:"button",body:{text},action:{buttons}}};
+  payload={...head,type:"interactive",interactive:card?
+   {type:"button",header:{type:"image",image:{link:input.cardImageUrl}},body:{text},action:{buttons}}:
+   {type:"button",body:{text},action:{buttons}}};
  }else if(sites!==undefined){
   const problem=whatsappCtaProblem(text,sites);
   if(problem)return {ok:false,code:problem};
@@ -179,6 +204,8 @@ export function buildWhatsAppRequest(raw:ProviderRequest):BuildResult{
  *   (The legacy non-multichannel Messenger path keeps its generic template,
  *   flowRichActions.ts messengerWebsiteButtons, unchanged.)
  *  image: message:{attachment:{type:"image",payload:{url}}} (flow-media allowlist).
+ *  card (image card question, cardImageUrl): generic template {title,image_url,
+ *   buttons:[{type:"postback",title,payload:"flow-choice:<id>"}]} (1..3, title <= 80).
  * Token in the Authorization header (never in the URL or body).
  */
 export function buildFacebookRequest(raw:ProviderRequest):BuildResult{
@@ -204,6 +231,12 @@ export function buildFacebookRequest(raw:ProviderRequest):BuildResult{
  if(chars(text)>FB_TEXT_MAX)return {ok:false,code:"fb_text_too_long"};
  const replies=input.quickReplies,sites=input.websiteButtons;
  if(replies!==undefined&&sites!==undefined)return {ok:false,code:"fb_mixed_buttons"};
+ // Image card question: generic template, postback buttons "flow-choice:<id>".
+ if(input.cardImageUrl!==undefined){
+  const problem=cardProblem(input);
+  if(problem)return {ok:false,code:problem};
+  return envelope(genericQuestionCard(text,input.cardImageUrl,replies));
+ }
  let message:Record<string,unknown>={text};
  try{
   if(replies!==undefined)message={text,quick_replies:metaQuickReplies(replies,"facebook")};

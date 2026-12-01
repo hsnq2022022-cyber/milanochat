@@ -35,7 +35,7 @@ const EN: Partial<Record<IssueKind, string>> = {
   unreachable: "This step cannot be reached from the start",
   no_exit: "This step has no way out",
   implicit_end: "The flow ends after this step",
-  rich_question: "A question cannot contain an image. Put the image in a message before the question",
+  rich_question: "This image question cannot be sent as a card (one image, button question, up to 3 buttons, text up to 80 characters). Fix it or put the image in a message before the question",
   empty_content: "The message is empty",
   duplicate_output: "One output has more than one connection",
   invalid_connection: "A connection is not allowed",

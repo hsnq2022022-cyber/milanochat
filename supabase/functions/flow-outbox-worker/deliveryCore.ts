@@ -1,4 +1,5 @@
-import {metaQuickReplies,messengerWebsiteButtons,instagramWebsiteButtons,type QuickOption,type WebOption} from "./flowRichActions.ts";
+import {metaQuickReplies,messengerWebsiteButtons,instagramWebsiteButtons,genericQuestionCard,CARD_TITLE_MAX,
+ type QuickOption,type WebOption} from "./flowRichActions.ts";
 import {isAllowedFlowImageUrl} from "./mediaPolicy.ts";
 import {hasPlaceholder,sanitizePlaceholders,sanitizeLabel,clipChars,clipUtf8Bytes} from "../../../src/flow/placeholders.ts";
 // Server-only Meta transport. No browser import and no implicit retry.
@@ -12,6 +13,14 @@ export type ProviderRequest={
   * `imageHost` = SUPABASE_URL for the allowlist host check.
   */
  imageUrl?:string;imageHost?:string;
+ /**
+  * Image card question (FLOW_MEDIA_SEND_ENABLED, flowRichActions.ts
+  * genericQuestionCard): Instagram / Messenger generic template with this
+  * image, `text` as the title and `quickReplies` as postback buttons
+  * (WhatsApp: multichannelSend.ts image header). Allowlisted against
+  * `imageHost`. Absent: the request is byte-identical to before.
+  */
+ cardImageUrl?:string;
  /**
   * Comment automation only (FLOW_COMMENT_AUTOMATION_ENABLED): Instagram /
   * Messenger private reply to this comment id (recipient {comment_id}).
@@ -145,9 +154,11 @@ function valid(text:string,max:number){return typeof text==="string"&&text.lengt
  * unchanged. Call it ONCE on the raw text (a second pass is not guaranteed to
  * be a no-op for nested braces such as `{{{{x}}}}`).
  */
-export function deliveredText(input:Pick<ProviderRequest,"platform"|"text"|"websiteButtons">):string{
+export function deliveredText(input:Pick<ProviderRequest,"platform"|"text"|"websiteButtons">&
+ {cardImageUrl?:string}):string{
  if(typeof input.text!=="string"||!hasPlaceholder(input.text))return input.text;
  const text=sanitizePlaceholders(input.text);
+ if(input.cardImageUrl!==undefined)return clipChars(text,CARD_TITLE_MAX);
  return input.websiteButtons?
   clipChars(text,input.platform==="instagram"?640:80):clipUtf8Bytes(text,1000);
 }
@@ -183,6 +194,12 @@ export async function sendProviderMessage(input:ProviderRequest,perform:typeof f
  if(image&&(input.platform!=="instagram"||input.quickReplies||input.websiteButtons||
   !isAllowedFlowImageUrl(input.imageUrl,input.imageHost)))
   throw Error("Invalid provider image message");
+ const card=input.cardImageUrl!==undefined;
+ if(card&&(image||input.websiteButtons||!input.quickReplies||input.recipientCommentId!==undefined||
+  (input.platform!=="instagram"&&input.platform!=="facebook")||
+  typeof input.imageHost!=="string"||!input.imageHost||
+  !isAllowedFlowImageUrl(input.cardImageUrl,input.imageHost)))
+  throw Error("Invalid provider question card");
  const privateReply=input.recipientCommentId!==undefined;
  if(privateReply&&(image||input.platform==="whatsapp"||
   typeof input.recipientCommentId!=="string"||!/^[0-9]{1,32}(_[0-9]{1,32})?$/.test(input.recipientCommentId)))
@@ -199,7 +216,8 @@ export async function sendProviderMessage(input:ProviderRequest,perform:typeof f
  }else{
   let message:Record<string,unknown>=image?
    {attachment:{type:"image",payload:{url:input.imageUrl}}}:{text:input.text};
-  if(input.quickReplies) message={...message,quick_replies:metaQuickReplies(input.quickReplies,input.platform)};
+  if(card)message=genericQuestionCard(input.text,input.cardImageUrl as string,input.quickReplies);
+  else if(input.quickReplies) message={...message,quick_replies:metaQuickReplies(input.quickReplies,input.platform)};
   if(input.websiteButtons){
    // Instagram: button template (text <= 640, 1..3 web_url buttons).
    if(input.platform==="instagram")message=instagramWebsiteButtons(input.text,input.websiteButtons);

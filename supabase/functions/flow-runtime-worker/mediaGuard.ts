@@ -7,7 +7,9 @@
  * ingress (milan-api/flowDurableIngress.ts liveEffectKinds/safePlan) holds:
  * message_image only while FLOW_MEDIA_SEND_ENABLED is exactly "true" (read
  * fail-closed), with a safe node id and a URL re-validated server-side by
- * isAllowedFlowImageUrl against SUPABASE_URL. Every other kind is unaffected.
+ * isAllowedFlowImageUrl against SUPABASE_URL. An image card question
+ * ("question" with imageUrl) follows the same rule. Every other kind is
+ * unaffected.
  *
  * A disallowed image ENDS the run (nothing is committed) via the existing
  * flow_cancel_run with the already-allowed reason 'ineligible', tenant-scoped
@@ -32,11 +34,14 @@ export function wakeMediaSendEnabled(read:()=>string|undefined|null):boolean{
  * message_image always pass (flag OFF + text-only behaves exactly as before).
  */
 export function wakeEffectsMediaAllowed(
- effects:ReadonlyArray<{kind:string;nodeId?:unknown;url?:unknown}>,
+ effects:ReadonlyArray<{kind:string;nodeId?:unknown;url?:unknown;imageUrl?:unknown}>,
  flagEnabled:boolean,supabaseUrl:string|null|undefined):boolean{
- return effects.every(e=>e.kind!==WAKE_IMAGE_EFFECT_KIND||
-  (flagEnabled===true&&typeof supabaseUrl==="string"&&supabaseUrl.length>0&&
-   safeId(e.nodeId)&&isAllowedFlowImageUrl(e.url,supabaseUrl)));
+ const ok=(nodeId:unknown,url:unknown)=>flagEnabled===true&&typeof supabaseUrl==="string"&&
+  supabaseUrl.length>0&&safeId(nodeId)&&isAllowedFlowImageUrl(url,supabaseUrl);
+ // An image card question (a "question" carrying imageUrl, src/flow/richQuestion.ts)
+ // follows the same rule as message_image; every other effect is unaffected.
+ return effects.every(e=>e.kind===WAKE_IMAGE_EFFECT_KIND?ok(e.nodeId,e.url):
+  e.kind==="question"&&e.imageUrl!==undefined?ok(e.nodeId,e.imageUrl):true);
 }
 
 export type WakeRpc=(fn:string,args:Record<string,unknown>)=>

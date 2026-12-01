@@ -59,7 +59,7 @@ import { prepareSimpleFlowReply } from "./flowPrepareMessage.ts";
 import { readConversationStart } from "./conversationStart.ts";
 import {attemptDurableInstagram,selectedFlowChoice,multichannelEnabled,
   durableIngressConfigured,durableRegistered,supportedDurableDocument} from "./flowDurableIngress.ts";
-import { normalizeMetaMessages } from "./normalizeMetaMessage.ts";
+import { normalizeMetaMessages, instagramFlowPostbacks } from "./normalizeMetaMessage.ts";
 import { chargeWidgetReply } from "./widgetCredit.ts";
 // Comment automation (FLOW_COMMENT_AUTOMATION_ENABLED, default OFF) and its Inbox read contract.
 import { ingestSignedComments, commentAutomationEnabled } from "./commentIngress.ts";
@@ -3237,7 +3237,24 @@ const milanApiHandler = (async (req: Request) => {
                   }))
               : [];
 
-          for (const msg of [...msgs, ...pagePostbacks]) {
+          // FLOW_MEDIA_SEND_ENABLED only: signed Instagram postbacks from a flow
+          // image card (generic template buttons, "flow-choice:<id>", Meta mid;
+          // normalizeMetaMessage.ts instagramFlowPostbacks). Same registered-
+          // durable-account rule as the Facebook postbacks below. OFF: [].
+          const igPostbacks =
+            body.object === "instagram" && env("FLOW_MEDIA_SEND_ENABLED") === "true"
+              ? instagramFlowPostbacks({ object: "instagram", entry: [entry] })
+                  .map((m) => ({
+                    senderId: m.senderId,
+                    recipientId: m.recipientId,
+                    text: m.text,
+                    mid: m.mid,
+                    choiceId: m.choiceId,
+                    postback: true as const,
+                  }))
+              : [];
+
+          for (const msg of [...msgs, ...pagePostbacks, ...igPostbacks]) {
             const candidates = [
               entryId,
               msg.recipientId,

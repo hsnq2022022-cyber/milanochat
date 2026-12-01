@@ -1,6 +1,7 @@
 import type { FlowDocument, FlowNode } from "./model";
 import { isAllowedImageUrl } from "./model.ts";
 import { chooseWeightedPort, validCustomerInput } from "./simulation.ts";
+import { isRichQuestion, richQuestionProblem, richQuestionImageUrl } from "./richQuestion.ts";
 
 export const MAX_RUNTIME_STEPS = 150;
 export const MAX_TRANSITIONS_PER_TICK = 24;
@@ -18,7 +19,9 @@ export type RuntimeState = {
 export type PlannedEffect =
   | { kind: "message"; idempotencyKey: string; nodeId: string; text: string; websiteButtons?: {label:string;url:string}[] }
   | { kind: "message_image"; idempotencyKey: string; nodeId: string; url: string }
-  | { kind: "question"; idempotencyKey: string; nodeId: string; text: string; inputMode: string; choices: string[]; choiceIds: string[] }
+  | { kind: "question"; idempotencyKey: string; nodeId: string; text: string; inputMode: string; choices: string[]; choiceIds: string[];
+      /** Image card (richQuestion.ts): present ONLY for a supported rich button question. */
+      imageUrl?: string }
   | { kind: "delay"; idempotencyKey: string; nodeId: string; wakeAt: number }
   | { kind: "handoff"; idempotencyKey: string; nodeId: string }
   | { kind: "tag" | "untag"; idempotencyKey: string; nodeId: string; tag: string }
@@ -252,8 +255,19 @@ export function planRuntimeTransition(
         return { state: proceed(state, nextNode(doc, node, "next")), effects: [effect] };
       }
       case "question": {
-        if (data.image || data.contentBlocks.length)
-          return fail(state, "rich question is not supported");
+        if (data.image || data.contentBlocks.length) {
+          // Image card with up to 3 buttons (richQuestion.ts); every other
+          // rich shape stays refused with its specific reason.
+          const problem = isRichQuestion(data) ? richQuestionProblem(data) : "rich_question_blocks";
+          if (problem) return fail(state, "rich question is not supported: " + problem);
+          const effect: PlannedEffect = {
+            kind: "question", idempotencyKey: key(state, input, node.id),
+            nodeId: node.id, text: data.text, inputMode: "buttons",
+            choices: data.options.map(o => o.label), choiceIds: data.options.map(o => o.id),
+            imageUrl: richQuestionImageUrl(data)!
+          };
+          return { state: { ...state, status: "awaiting_input" }, effects: [effect] };
+        }
         if (data.inputMode === "buttons" &&
             (data.options.length>13 || data.options.length<1 ||
              new Set(data.options.map(o=>o.id)).size!==data.options.length ||

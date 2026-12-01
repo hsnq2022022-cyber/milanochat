@@ -207,7 +207,69 @@ test("image message refuses every other rich shape exactly like before; question
   }
   // Exactly five effects (node text + 4 blocks) are fine.
   assert.equal(run(imageNode(Array.from({length:4},(_,i)=>({id:"b"+i,type:"image",url:IMG})))).effects.length,5);
-  // Question nodes keep refusing any content block.
+  // Typed questions keep refusing any content block (image cards are button questions only).
   const q=makeNode("question",{x:0,y:0},{text:"?",inputMode:"email",inputField:"email",contentBlocks:[{id:"b",type:"image",url:IMG}] as never});
-  assert.equal(run(q).error,"rich question is not supported");
+  assert.equal(run(q).error,"rich question is not supported: rich_question_typed");
+});
+
+// ---------------------------------------------------------------- image card question
+const cardQ=(over:Record<string,unknown>={})=>makeNode("question",{x:0,y:0},{text:"Pick one",inputMode:"buttons",
+  options:[{id:"a",label:"A"},{id:"b",label:"B"}],contentBlocks:[{id:"i",type:"image",url:IMG}],...over} as never);
+function cardFlow(q:FlowNode){
+  const t=trigger(),a=makeNode("message",{x:0,y:200},{text:"chose A"}),b=makeNode("message",{x:0,y:200},{text:"chose B"});
+  const ids=q.data.options.map(o=>o.id);
+  const targets=[a,b];
+  return {f:doc([t,q,a,b],[[t,"next",q],...ids.slice(0,2).map((id,i)=>[q,id,targets[i]] as [FlowNode,string,FlowNode])]),a,b};
+}
+test("image card question: ONE question effect with imageUrl, run waits exactly like a button question",()=>{
+  const q=cardQ();const {f}=cardFlow(q);
+  const p=planRuntimeTransition(f,createRuntimeState(f,"f",1),input);
+  assert.equal(p.error,undefined);
+  assert.equal(p.state.status,"awaiting_input");
+  assert.equal(p.state.nodeId,q.id);
+  assert.equal(p.effects.length,1);
+  const e=p.effects[0];
+  assert.equal(e.kind,"question");
+  assert.deepEqual(e,{kind:"question",idempotencyKey:e.idempotencyKey,nodeId:q.id,text:"Pick one",inputMode:"buttons",
+    choices:["A","B"],choiceIds:["a","b"],imageUrl:IMG});
+  // Tap -> own branch.
+  const tap=planRuntimeTransition(f,p.state,{...input,eventKey:"tap-1",answer:"b"});
+  assert.equal(tap.error,undefined);
+  assert.equal(tap.effects[0].kind,"message");
+  assert.equal((tap.effects[0] as {text:string}).text,"chose B");
+  // A plain button question keeps its exact previous effect (no imageUrl key at all).
+  const plain=makeNode("question",{x:0,y:0},{text:"Pick one",inputMode:"buttons",options:[{id:"a",label:"A"},{id:"b",label:"B"}]});
+  const pf=cardFlow(plain).f;
+  const pe=planRuntimeTransition(pf,createRuntimeState(pf,"f",1),input).effects[0];
+  assert.equal("imageUrl" in pe,false);
+});
+test("image card question: every unsupported rich shape is refused with a specific reason",()=>{
+  const run=(q:FlowNode)=>{const {f}=cardFlow(q);return planRuntimeTransition(f,createRuntimeState(f,"f",1),input);};
+  const four=[1,2,3,4].map(i=>({id:"o"+i,label:"L"+i}));
+  for(const [label,q,reason] of [
+    ["typed",cardQ({inputMode:"text",inputField:"name",options:[]}),"rich_question_typed"],
+    ["legacy image",cardQ({image:IMG,contentBlocks:[]}),"rich_question_legacy_image"],
+    ["legacy + block",cardQ({image:IMG}),"rich_question_legacy_image"],
+    ["two images",cardQ({contentBlocks:[{id:"i",type:"image",url:IMG},{id:"j",type:"image",url:IMG}]}),"rich_question_image_count"],
+    ["text block",cardQ({contentBlocks:[{id:"t",type:"text",text:"x"},{id:"i",type:"image",url:IMG}]}),"rich_question_blocks"],
+    ["pdf",cardQ({contentBlocks:[{id:"p",type:"pdf",url:IMG}]}),"rich_question_blocks"],
+    ["delay block",cardQ({contentBlocks:[{id:"d",type:"delay",seconds:3}]}),"rich_question_blocks"],
+    ["http image",cardQ({contentBlocks:[{id:"i",type:"image",url:IMG.replace("https:","http:")}]}),"rich_question_image_url"],
+    ["query image",cardQ({contentBlocks:[{id:"i",type:"image",url:IMG+"?x=1"}]}),"rich_question_image_url"],
+    ["data image",cardQ({contentBlocks:[{id:"i",type:"image",url:"data:image/png;base64,AAAA"}]}),"rich_question_image_url"],
+    ["four buttons",cardQ({options:four}),"rich_question_too_many_buttons"],
+    ["website button",cardQ({options:[{id:"a",label:"A",action:"website",url:"https://a.example"}]}),"rich_question_button_invalid"],
+    ["long label",cardQ({options:[{id:"a",label:"x".repeat(21)}]}),"rich_question_button_invalid"],
+    ["long title",cardQ({text:"x".repeat(81)}),"rich_question_title_too_long"],
+    ["blank text",cardQ({text:"  "}),"rich_question_text_invalid"],
+  ] as Array<[string,FlowNode,string]>){
+    const p=run(q);
+    assert.equal(p.error,"rich question is not supported: "+reason,label);
+    assert.deepEqual(p.effects,[],label);
+    assert.equal(p.state.status,"blocked",label);
+  }
+  // Exactly 80 code points (Arabic) and 3 buttons are fine.
+  const ok=run(cardQ({text:"س".repeat(80),options:[1,2,3].map(i=>({id:"o"+i,label:"L"+i}))}));
+  assert.equal(ok.error,undefined);
+  assert.equal(ok.effects.length,1);
 });

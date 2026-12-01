@@ -23,6 +23,7 @@ import {multichannelCapabilityProblem,DOCUMENT_PLATFORM,type MultichannelPlatfor
 import {whatsappCtaProblem,facebookButtonTemplateProblem}
  from "../flow-outbox-worker/multichannelSend.ts";
 import {aiStepEnabled} from "../flow-outbox-worker/aiStep.ts";
+import {richQuestionProblem,RICH_QUESTION_MAX_BUTTONS} from "../../../src/flow/richQuestion.ts";
 import {handOffConversation} from "../_shared/conversationHandoff.ts";
 
 type RecordValue=Record<string,unknown>;
@@ -139,6 +140,22 @@ const multichannelWebsiteMessage=(d:RecordValue,triggerPlatform:string)=>{
  return (triggerPlatform==="whatsapp"?whatsappCtaProblem(d.text.trim(),buttons):
   facebookButtonTemplateProblem(d.text.trim(),buttons))===null;
 };
+/**
+ * Image card question (src/flow/richQuestion.ts: buttons question, ONE image
+ * block, 1..3 step buttons, text <= 80), ONLY while FLOW_MEDIA_SEND_ENABLED is
+ * on (read fail-closed), with the image URL in the project's public
+ * flow-media bucket (mediaPolicy.ts). Instagram; WhatsApp / Messenger only
+ * with FLOW_MULTICHANNEL_ENABLED too. The buttons sender
+ * (FLOW_RICH_BUTTONS_ENABLED) is required like any button question
+ * (durableRuntimeNeeds). OFF / any other rich shape: refused as before.
+ */
+const richQuestionCard=(d:RecordValue,triggerPlatform:string)=>{
+ if(!mediaSendEnabled()||!(triggerPlatform==="instagram"||
+   (multichannelTrigger(triggerPlatform)&&multichannelEnabled())))return false;
+ if(richQuestionProblem(d)!==null||!stepButtons(d.options,1))return false;
+ const block=(d.contentBlocks as RecordValue[])[0];
+ return isAllowedFlowImageUrl(block.url,supabaseHost());
+};
 /** Run variable names usable by set_field/condition. "message" (the inbound text) is never allowed. */
 const fieldOk=(f:unknown):f is string=>typeof f==="string"&&
  /^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/.test(f)&&!f.startsWith("__")&&
@@ -196,7 +213,13 @@ function durablePorts(d:RecordValue,triggerPlatform="instagram"):{ports:string[]
    return {ports:ids,required:ids};
   }
   case "question":{
-   if(!textOk(d.text)||!plain(d))return null;
+   if(!textOk(d.text))return null;
+   if(!plain(d)){
+    // Image card with buttons (flag ON only); every other rich question: refused.
+    if(!richQuestionCard(d,triggerPlatform))return null;
+    const cardIds=(d.options as RecordValue[]).map(o=>o.id as string);
+    return {ports:cardIds,required:cardIds};
+   }
    // Typed-answer questions (text/email/phone; number stays unsupported):
    // the answer is stored under inputField (same name rules as set_field,
    // never "message"). Planner ports: "valid", else "next"; exactly one of
@@ -413,6 +436,20 @@ const imageEffectOk=(e:ChainPlan["effects"][number],platform:string)=>e.kind!=="
  ((platform==="instagram"||(isMultichannel(platform)&&multichannelEnabled()))&&
   safeId(e.nodeId)&&isAllowedFlowImageUrl(e.url,supabaseHost()));
 /**
+ * Image card question (a "question" effect carrying imageUrl, planner
+ * richQuestion.ts): committed only while FLOW_MEDIA_SEND_ENABLED is on, on
+ * Instagram (WhatsApp/Facebook with FLOW_MULTICHANNEL_ENABLED), with a safe
+ * node id, 1..3 buttons and a server-side re-validated image URL. Every
+ * effect without imageUrl is unaffected.
+ */
+const richQuestionEffectOk=(e:ChainPlan["effects"][number],platform:string)=>!("imageUrl" in e)||
+ (e.kind==="question"&&mediaSendEnabled()&&
+  (platform==="instagram"||(isMultichannel(platform)&&multichannelEnabled()))&&
+  safeId(e.nodeId)&&e.inputMode==="buttons"&&
+  Array.isArray(e.choices)&&Array.isArray(e.choiceIds)&&e.choices.length>=1&&
+  e.choices.length<=RICH_QUESTION_MAX_BUTTONS&&e.choiceIds.length===e.choices.length&&
+  isAllowedFlowImageUrl(e.imageUrl,supabaseHost()));
+/**
  * Website buttons are committed only while FLOW_RICH_BUTTONS_ENABLED is on and
  * representable on the event platform: Instagram button template (unchanged);
  * WhatsApp cta_url / Messenger button template only with FLOW_MULTICHANNEL_ENABLED.
@@ -445,6 +482,7 @@ export const safePlan=(plan:ChainPlan,platform:string="instagram")=>{
  plan.effects.length>=1&&plan.effects.length<=MAX_CHAIN_EFFECTS&&
  plan.effects.every((e,i)=>e.seq===i&&
   kinds.includes(e.kind)&&aiEffectOk(e,platform)&&imageEffectOk(e,platform)&&websiteEffectOk(e,platform)&&
+  richQuestionEffectOk(e,platform)&&
   (e.kind!=="handoff"||i===plan.effects.length-1))&&
  (plan.state.status==="handoff")===(plan.effects[plan.effects.length-1].kind==="handoff");
 };

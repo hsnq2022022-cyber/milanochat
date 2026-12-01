@@ -3,6 +3,7 @@ import { planRuntimeTransition, type PlannedEffect, type RuntimeInput, type Runt
 import { chooseWeightedPort } from "./simulation.ts";
 import { FIRST_NAME_FALLBACK, MISSING_VALUE_FALLBACK, clipChars, clipUtf8Bytes, hasPlaceholder,
   replacePlaceholders, sanitizeLabel } from "./placeholders.ts";
+import { RICH_QUESTION_TITLE_MAX } from "./richQuestion.ts";
 
 /**
  * Pure multi-step planner for the durable engine. Never performs IO.
@@ -206,6 +207,8 @@ function rendered(effect: PlannedEffect, variables: Record<string, string>, fiel
   const resolve = customerResolver(variables, fields);
   const label = (l: string) => sanitizeLabel(l, resolve);
   if (effect.kind === "question") {
+    // Image card title (richQuestion.ts): rendering never exceeds the publish-time limit.
+    if (effect.imageUrl !== undefined && text !== effect.text) text = clipChars(text, RICH_QUESTION_TITLE_MAX);
     const choices = effect.choices.map(label);
     const same = choices.every((c, i) => c === effect.choices[i]);
     return text === effect.text && same ? effect : { ...effect, text, choices: same ? effect.choices : choices };

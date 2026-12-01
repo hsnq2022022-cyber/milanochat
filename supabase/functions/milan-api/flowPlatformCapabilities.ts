@@ -8,7 +8,8 @@
  * only, FLOW_MULTICHANNEL_ENABLED); Instagram rules stay there unchanged.
  * Representable (message_image / website_buttons): text + image content
  * blocks (no buttons) and website-only buttons within PLATFORM_LIMITS. This
- * module is pure: the operator flags (FLOW_MEDIA_SEND_ENABLED for images,
+ * Image card questions (src/flow/richQuestion.ts) are representable on both.
+ * This module is pure: the operator flags (FLOW_MEDIA_SEND_ENABLED for images,
  * FLOW_RICH_BUTTONS_ENABLED for website buttons) and the image URL allowlist
  * are enforced by the ingress whitelist, safePlan and the Outbox worker.
  * Still refused: legacy node images, pdf/collection/delay blocks, delays and
@@ -17,6 +18,8 @@
  * Note the id mapping: channel_accounts / runs use "facebook", the flow
  * document trigger uses "messenger" (src/flow/model.ts Platform).
  */
+import {isRichQuestion,richQuestionProblem} from "../../../src/flow/richQuestion.ts";
+
 export type MultichannelPlatform="whatsapp"|"facebook";
 export const DOCUMENT_PLATFORM:Record<MultichannelPlatform,"whatsapp"|"messenger">=
  {whatsapp:"whatsapp",facebook:"messenger"};
@@ -79,6 +82,13 @@ export function multichannelCapabilityProblem(raw:unknown,platform:MultichannelP
   if(d.kind==="question"){
    // The worker sends plain (typed-answer) questions on Instagram only.
    if(d.inputMode!=="buttons")return "typed_question_unsupported";
+   // Image card (richQuestion.ts): one image + 1..3 buttons, text <= 80, any
+   // other rich question is refused. WhatsApp image headers are JPEG/PNG only.
+   if(isRichQuestion(d)){
+    if(richQuestionProblem(d)!==null)return "media_unsupported";
+    const url=String(((d.contentBlocks as unknown[])[0] as Rec).url);
+    if(platform==="whatsapp"&&/\.webp$/i.test(url.split(/[?#]/)[0]))return "media_unsupported";
+   }
    const opts=Array.isArray(d.options)?d.options:[];
    if(opts.some(o=>rec(o)&&isWebsite(o)))return "mixed_buttons";
    const p=optionsProblem(platform,d.text,opts);
