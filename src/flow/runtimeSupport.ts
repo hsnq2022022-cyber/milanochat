@@ -119,11 +119,26 @@ export function runtimeUnsupportedIssues(doc:{nodes:ReadonlyArray<{id:string;dat
  }));
 }
 
+/** Message of the "image inside a question" error (issueActions classifies it by this prefix). */
+export const RICH_QUESTION_MSG="لا يمكن إرسال صورة داخل سؤال. ضع الصورة في رسالة قبل السؤال";
+export const FLOW_QUESTION_RICH="FLOW_QUESTION_RICH";
+/** The runtime planner refuses a question carrying an image or content blocks: block it before publishing. */
+export function richQuestionIssues(doc:FlowDocument):ValidationIssue[]{
+ const out:ValidationIssue[]=[];
+ for(const n of doc.nodes){
+  const d=n.data;
+  if(d?.kind!=="question")continue;
+  if((typeof d.image==="string"&&d.image.trim())||(Array.isArray(d.contentBlocks)&&d.contentBlocks.length>0))
+   out.push({message:RICH_QUESTION_MSG+" — "+(String(d.title??"").trim()||n.id),nodeId:n.id,severity:"error",code:FLOW_QUESTION_RICH});
+ }
+ return out;
+}
+
 /**
  * validateDocument + the structural runtime findings. The ONE validation used where "can this go live?" matters:
  * the editor check list and the server's publication preparation. (Drafting, import and AI generation keep
  * using plain validateDocument, so an unrunnable draft can still be saved, edited and fixed.)
  */
 export function validateForRuntime(doc:FlowDocument,library?:readonly ValidationLibraryItem[]):ValidationIssue[]{
- return [...validateDocument(doc,library),...runtimeUnsupportedIssues(doc)];
+ return [...validateDocument(doc,library),...runtimeUnsupportedIssues(doc),...richQuestionIssues(doc)];
 }
