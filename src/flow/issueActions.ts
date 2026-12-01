@@ -1,5 +1,6 @@
-import { canConnect, edgeFor, outputs } from "./model.ts";
-import type { FlowDocument, ValidationIssue } from "./model.ts";
+import { canConnect, edgeFor, makeNode, outputs } from "./model.ts";
+import type { ContentBlock, FlowDocument, ValidationIssue } from "./model.ts";
+import { uuid } from "../lib/uuid.ts";
 import type { FlowLanguage } from "./uiLocale.ts";
 
 /**
@@ -9,7 +10,7 @@ import type { FlowLanguage } from "./uiLocale.ts";
  */
 export type IssueKind =
   | "dangling_edge" | "option_no_destination" | "unreachable" | "no_exit" | "implicit_end"
-  | "empty_content" | "duplicate_output" | "invalid_connection" | "unsupported" | "other";
+  | "rich_question" | "empty_content" | "duplicate_output" | "invalid_connection" | "unsupported" | "other";
 
 const PATTERNS: Array<[IssueKind, (m: string) => boolean]> = [
   ["dangling_edge", m => m.startsWith("خط متصل بخطوة محذوفة")],
@@ -17,6 +18,7 @@ const PATTERNS: Array<[IssueKind, (m: string) => boolean]> = [
   ["unreachable", m => m.startsWith("العقدة غير قابلة للوصول")],
   ["no_exit", m => m.startsWith("العقدة بلا مخرج")],
   ["implicit_end", m => m.startsWith("نهاية ضمنية")],
+  ["rich_question", m => m.startsWith("لا يمكن إرسال صورة داخل سؤال")],
   ["empty_content", m => m.startsWith("محتوى الرسالة فارغ")],
   ["duplicate_output", m => m.startsWith("هناك أكثر من اتصال لنفس مخرج")],
   ["invalid_connection", m => m.startsWith("توصيل غير صالح")],
@@ -33,6 +35,7 @@ const EN: Partial<Record<IssueKind, string>> = {
   unreachable: "This step cannot be reached from the start",
   no_exit: "This step has no way out",
   implicit_end: "The flow ends after this step",
+  rich_question: "A question cannot contain an image. Put the image in a message before the question",
   empty_content: "The message is empty",
   duplicate_output: "One output has more than one connection",
   invalid_connection: "A connection is not allowed",
@@ -89,6 +92,35 @@ export function connectOptionToOrphan(doc: FlowDocument, nodeId: string, label?:
   return { ...doc, edges: [...doc.edges, edgeFor(c, ports[0].label)] };
 }
 
+/**
+ * Moves a question's image / content blocks into a NEW message step placed just above it. Every
+ * connection that pointed at the question now points at the message, and one "next" connection
+ * goes message -> question. The question keeps its text and buttons. The planner needs a non-empty
+ * text on a media message: leading text blocks become that text, else a neutral "تفضل".
+ */
+export function splitRichQuestion(doc: FlowDocument, nodeId: string): FlowDocument {
+  const q = doc.nodes.find(n => n.id === nodeId);
+  if (!q || q.data.kind !== "question") return doc;
+  const image = typeof q.data.image === "string" ? q.data.image.trim() : "";
+  const moved: ContentBlock[] = [...(image ? [{ id: uuid(), type: "image" as const, url: image }] : []), ...(q.data.contentBlocks ?? [])];
+  if (!moved.length) return doc;
+  let lead = 0;
+  while (lead < moved.length && moved[lead].type === "text") lead++;
+  const hasImage = moved.some(b => b.type === "image");
+  // Without an image block the planner would refuse a block-only message: fold text blocks into the text.
+  const take = hasImage ? lead : moved.every(b => b.type === "text") ? moved.length : lead;
+  const text = moved.slice(0, take).map(b => (b.text ?? "").trim()).filter(Boolean).join("\n\n") || "تفضل";
+  const msg = makeNode("message", { x: q.position.x, y: q.position.y - 160 }, {
+    title: "صورة قبل: " + (q.data.title || "السؤال"), text, image: "", options: [], contentBlocks: moved.slice(take),
+  });
+  const nodes = doc.nodes.map(n => n.id !== nodeId ? n
+    : { ...n, data: { ...n.data, image: "", contentBlocks: [] } })
+    .map(n => n.data.kind === "goto" && n.data.gotoNode === nodeId ? { ...n, data: { ...n.data, gotoNode: msg.id } } : n);
+  const edges = doc.edges.map(e => e.target === nodeId ? { ...e, target: msg.id } : e);
+  const link = edgeFor({ source: msg.id, sourceHandle: "next", target: nodeId, targetHandle: "in" }, "التالي");
+  return { ...doc, nodes: [...nodes, msg], edges: [...edges, link] };
+}
+
 /** A fix only when one is safe and deterministic; otherwise null (the list then offers go-to-step only). */
 export function issueFix(issue: ValidationIssue, doc: FlowDocument): IssueFix | null {
   const kind = issueKind(issue);
@@ -100,6 +132,10 @@ export function issueFix(issue: ValidationIssue, doc: FlowDocument): IssueFix | 
     const label = /^الخيار «(.*?)» بلا وجهة/s.exec(issue.message)?.[1];
     if (connectOptionToOrphan(doc, issue.nodeId, label) === doc) return null;
     return { id: "connect_option", apply: d => connectOptionToOrphan(d, issue.nodeId!, label) };
+  }
+  if (kind === "rich_question" && issue.nodeId) {
+    if (splitRichQuestion(doc, issue.nodeId) === doc) return null;
+    return { id: "split_rich_question", apply: d => splitRichQuestion(d, issue.nodeId!) };
   }
   return null;
 }
