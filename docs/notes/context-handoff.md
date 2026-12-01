@@ -1,6 +1,6 @@
 # Context handoff
 
-Last updated: 2026-12-01 (Flow-only phases 2 and 1 merged and deployed in milan-api 147; no account has ai_enabled=false yet; waiting on the operator's manual checks)
+Last updated: 2026-12-01 (Flow-only ACTIVE: Instagram account ai_enabled=false since 10:42Z; milan-api 147; project closed)
 
 ## Completed
 - F-1: Flow System completion and global-readiness audit — `docs/audits/F-1-flow-completion.md`
@@ -70,13 +70,16 @@ Operator must poll `system_alerts_status` daily until proactive notification is 
 ## Deployed Edge Function versions (2026-12-01)
 milan-api 147, salla-webhook 37, flow-publication 40, flow-outbox-worker 36, flow-runtime-worker 34, flow-internal-worker 9, flow-provisioning 1. Deploys go only through the protected manual workflows (each needs its own go; every identity pin was re-pinned after the last code change, see `.github/workflows/deploy-*-manual.yml`; any later change to `supabase/functions` or `scripts/deploy-functions.js` needs a re-pin PR before the next deploy).
 
-## Flow-only (one owner per message): DEPLOYED (milan-api 147, 2026-12-01), NOT enabled on any account
+## Flow-only (one owner per message): ACTIVE on Instagram (2026-12-01)
+- ENABLED 2026-12-01 ~10:42Z on the operator's go: `channel_accounts` row `98baa5e7-c342-4452-a321-f21dc4e38120` (Instagram, tenant `e4318f83-...`) `ai_enabled=false` (one row; `agent_enabled`/`auto_reply` unchanged). Rollback: `UPDATE public.channel_accounts SET ai_enabled=true WHERE id='98baa5e7-c342-4452-a321-f21dc4e38120';`
+- Pre-enable checks passed: operator confirmed no Railway; read-only health check (0 alerts, 0 cron failures in 12h, no open runs, no stuck outbox beyond the known inert/uncertain rows; deployed v147 gates `legacyAnswer` behind `answerUnlessAiDisabled`); live test DM 10:38Z -> `flow` claim -> delay -> reply delivered 10:41:05Z with a provider id, 0 `legacy_ai` claims.
+- Other accounts unchanged (`ai_enabled=true`): Facebook (never received a message; token expires 2026-12-01 19:35Z; webhook subscription unverified), WhatsApp (no token, last inbound 2026-09-26), Salla WhatsApp (never received a message). No WhatsApp traffic reaches this system.
+- Follow-up: watch `automation_message_claims.route` on Instagram for `legacy_ai` (expected none); Dashboard switch for `ai_enabled` not built (setting it is an operator SQL write).
 Goal: an account can be Flow-only, so the AI autoresponder never answers there; ownership is still decided once per event in `automation_message_claims`.
 - Phase 2 (PR #254, merged first): free text on a waiting button question re-asks the same question with its buttons (after the activation and document checks), a tap clears the `__reask_` counters, and at `MAX_REASKS=3` (button and typed questions) the conversation is handed to staff (`ai_handoff`, `_shared/conversationHandoff.ts`), the run is cancelled (`free_text`) and the result is `handled`, never the AI.
 - Phase 1 (Flow-only PR, merged second): `channel_accounts.ai_enabled` (existing column, default true, no migration) is read by every milan-api account select; `ai_enabled=false` makes `legacyAnswer` skip the AI (`messageRouting.ts` `aiAllowed` / `answerUnlessAiDisabled`), record `unresolved_questions` and send nothing (`ai_disabled_for_account`). true/null = unchanged.
 - No UI switch yet: the channels PATCH allowlist excludes `ai_enabled`; setting it is an operator SQL write with its own go. A Dashboard switch is a later, separate task.
 - Deploy: re-pin PR #256 (all 7 protected workflows pinned to `34c0b3da`), milan-api dry run (run 46624059948) then real deploy (run 46624129424): version 147, contains `answerUnlessAiDisabled` and `reaskButtonQuestion`; first requests after the deploy all HTTP 200.
-- STOP: do NOT set `ai_enabled=false` until the operator signals that every manual check below passed.
 - Operator manual checklist (before enabling Flow-only on an account):
   1. Meta app dashboard > Instagram > Webhooks: callback URL is the milan-api webhook URL only (`.../functions/v1/milan-api/...`); not a Railway or other host. Subscribed fields include `messages` and `messaging_postbacks`.
   2. Meta app dashboard > WhatsApp > Configuration: callback URL is the milan-api webhook URL only.
