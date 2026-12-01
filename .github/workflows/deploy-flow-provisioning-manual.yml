@@ -37,7 +37,7 @@ jobs:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       SUPABASE_PROJECT_REF: nmhefwvhoholcjrbbila
       # The deploy refuses to run while supabase/functions or the deploy script differ from this commit.
-      EXPECTED_BASE: 1875a7fd5229ec160e183674a63d9fde1126fbb5
+      EXPECTED_BASE: 34c0b3da9bc6910f3af8799f51bdde6b1d782867
     steps:
       - name: Checkout reviewed revision
         uses: actions/checkout@v4
