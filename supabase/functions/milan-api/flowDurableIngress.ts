@@ -23,6 +23,7 @@ import {multichannelCapabilityProblem,DOCUMENT_PLATFORM,type MultichannelPlatfor
 import {whatsappCtaProblem,facebookButtonTemplateProblem}
  from "../flow-outbox-worker/multichannelSend.ts";
 import {aiStepEnabled} from "../flow-outbox-worker/aiStep.ts";
+import {handOffConversation} from "../_shared/conversationHandoff.ts";
 
 type RecordValue=Record<string,unknown>;
 const record=(v:unknown):v is RecordValue=>!!v&&typeof v==="object"&&!Array.isArray(v);
@@ -484,7 +485,8 @@ type Db=Pick<SupabaseClient,"from"|"rpc">;
  *  handled:  KNOWN TERMINAL outcome: a flow owns the event (claim acquired /
  *            run started or resumed), it was already claimed by a prior
  *            delivery (duplicate), a replay of the run's own start event, a
- *            stale button choice, a pending human handoff, or a RESUME plan
+ *            stale button choice, a pending human handoff, a re-ask, a
+ *            re-ask bound handed to staff, or a RESUME plan
  *            the engine deterministically refuses. Never re-processed.
  *            (A refused plan of a NEW run, or workers that are not ready,
  *            is "fallback": nothing was claimed, V2/AI answers once.)
@@ -639,7 +641,11 @@ async function claimInbound(db:Db,event:DurableEvent,canary:boolean):Promise<Cla
   return "handled";
  return "acquired";
 }
-/** Max default re-asks per typed question; afterwards V2 answers, the run keeps waiting. */
+/**
+ * Max re-asks per waiting question (typed text/email/phone AND button
+ * questions). The next unusable message ends the run and hands the
+ * conversation to staff (endWithStaffHandoff); it is never given to the AI.
+ */
 export const MAX_REASKS=3;
 type TypedQuestion={nodeId:string;mode:DurableAnswerMode;text:string};
 /** The whitelisted text/email/phone question the run waits at, else null. */
@@ -651,65 +657,145 @@ function typedQuestionAt(raw:unknown,nodeId:unknown,platform="instagram"):TypedQ
   {nodeId,mode:d.inputMode,text:d.text}:null;
 }
 /**
+ * True when the run waits at a step-button question (question inputMode
+ * "buttons", or a message with step buttons) of a whitelisted document.
+ */
+function buttonQuestionAt(doc:FlowDocument,nodeId:string):boolean{
+ const d=(doc.nodes as unknown as RecordValue[]).find(x=>x.id===nodeId)?.data as RecordValue|undefined;
+ if(!d||!Array.isArray(d.options)||d.options.length<1)return false;
+ return (d.kind==="question"&&d.inputMode==="buttons")||
+  (d.kind==="message"&&stepButtons(d.options,1));
+}
+/**
  * Invalid-answer counter of one question. "__" names can never be read or
  * written by a document (fieldOk) or rendered; it exists only while the run
- * waits at that node and is removed by the valid answer.
+ * waits at that node and is removed by the valid answer (typed) or tap.
  */
 export const reaskField=(nodeId:string)=>"__reask_"+hash32(nodeId).toString(16).padStart(8,"0");
 const withoutReaskCounters=(v:Record<string,string>)=>
  Object.fromEntries(Object.entries(v).filter(([k])=>!k.startsWith("__reask_")));
+/** Re-asks already sent for nodeId (an unreadable counter counts as the bound). */
+const reaskCount=(variables:Record<string,string>,nodeId:string)=>{
+ const raw=variables[reaskField(nodeId)];
+ return raw===undefined?0:/^[0-9]$/.test(String(raw))?Number(raw):MAX_REASKS;
+};
+/** Effect key of a re-ask: never equal to a planner key (extra "reask" element). */
+const reaskKey=(state:RuntimeState,eventId:string,nodeId:string)=>
+ JSON.stringify([state.flowId,state.revision,eventId,state.stepCount,nodeId,"reask"]);
+type ResumeNext={nodeId:string;stepCount:number;status:string;
+ variables:Record<string,string>;wakeAt:number|null};
+/**
+ * Claim + commit of a resume or re-ask through the unchanged
+ * flow_resume_button_run (claim 'flow' route, receipt per provider event,
+ * FOR UPDATE on the expected step/node), so a redelivered or concurrent copy
+ * of the same message can never resume or re-ask twice.
+ */
+async function commitResume(db:Db,event:DurableEvent,canary:boolean,runId:string,
+ state:RuntimeState,next:ResumeNext,effects:ReturnType<typeof effectsPayload>,label:string):Promise<Result>{
+ const claimed=await claimInbound(db,event,canary);
+ if(claimed!=="acquired")return claimed;
+ const r=await db.rpc("flow_resume_button_run",{
+  p_tenant:event.tenantId,p_run:runId,p_event:event.eventId,
+  p_inbound:event.inboundId,p_expect_step:state.stepCount,
+  p_expect_node:state.nodeId,p_next:next.nodeId,
+  p_next_step:next.stepCount,p_status:next.status,
+  p_variables:next.variables,
+  p_wake:next.wakeAt?new Date(next.wakeAt).toISOString():null,
+  p_effects:effects
+ });
+ if(r.error||r.data!==true)
+  console.warn("[flow-durable] "+label+" continuation pending manual review");
+ return "handled";
+}
+/**
+ * Re-ask bound reached (or no step budget left) on a waiting question: the
+ * customer keeps sending messages the flow cannot use, so the run ends and a
+ * person takes over (never the AI). Order (each step idempotent, so a retry
+ * repeats them safely):
+ *  1. hand the conversation to staff (_shared/conversationHandoff.ts, the
+ *     same 'ai_handoff' patch as the handoff effect and the AI escalation).
+ *     From here milan-api's ownership check stops every later delivery
+ *     (live human takeover) before the durable path, so a retry can never
+ *     start a new run or reach the AI;
+ *  2. end the waiting run (flow_cancel_run, reason free_text; false = it
+ *     already left awaiting_input, which is fine);
+ *  3. claim the inbound as 'flow' (dedupe receipt for later copies).
+ * An unconfirmed handoff or cancel is "retry"; otherwise "handled", never
+ * "fallback" (the AI must not answer after the takeover). Logs carry codes only.
+ */
+async function endWithStaffHandoff(db:Db,event:DurableEvent,canary:boolean,runId:string):Promise<Result>{
+ const h=await handOffConversation(db,{tenantId:event.tenantId,
+  conversationId:event.conversationId,accountId:event.accountId,nowMs:Date.now()});
+ if(h.status==="error"||h.status==="missing"){
+  console.warn("[flow-durable] re-ask bound handoff unconfirmed",{code:"handoff_"+h.status});
+  return "retry";
+ }
+ if(!await cancelRun(db,event.tenantId,runId,"free_text","awaiting_input")){
+  console.warn("[flow-durable] re-ask bound cancel unconfirmed",{code:"cancel_unconfirmed"});
+  return "retry";
+ }
+ const claimed=await claimInbound(db,event,canary);
+ return claimed==="retry"?"retry":"handled";
+}
 /**
  * Typed answer to the waiting question, after priorDelivery, the run scope
- * checks and the activation check. Both outcomes commit through the
- * unchanged flow_resume_button_run (claim 'flow' route, receipt per provider
- * event, FOR UPDATE on the expected step/node), so a redelivered or
- * concurrent copy of the same answer can never resume or re-ask twice.
+ * checks and the activation check. Both outcomes commit through
+ * commitResume. The answer is never logged or put into an error.
  *  valid:   normalized value -> variables[inputField]; plan from the next
  *           node with planUntilWait (same safety rules as a tap).
  *  invalid: the run stays awaiting_input at the SAME node (step + 1, counter
- *           + 1) with one plain re-ask message; after MAX_REASKS the message
- *           goes to V2 with no state change (the input-timeout sweep ends it).
- * The answer is never logged or put into an error.
+ *           + 1) with one plain re-ask message; after MAX_REASKS the run ends
+ *           and staff take over (endWithStaffHandoff).
  */
 async function answerTypedQuestion(db:Db,event:DurableEvent,canary:boolean,runId:string,
  doc:FlowDocument,state:RuntimeState,q:TypedQuestion):Promise<Result>{
  const variables=record(state.variables)?state.variables as Record<string,string>:{};
  const answer=normalizeDurableAnswer(q.mode,event.text);
- const commit=async(next:{nodeId:string;stepCount:number;status:string;
-  variables:Record<string,string>;wakeAt:number|null},effects:ReturnType<typeof effectsPayload>)=>{
-  const claimed=await claimInbound(db,event,canary);
-  if(claimed!=="acquired")return claimed;
-  const r=await db.rpc("flow_resume_button_run",{
-   p_tenant:event.tenantId,p_run:runId,p_event:event.eventId,
-   p_inbound:event.inboundId,p_expect_step:state.stepCount,
-   p_expect_node:state.nodeId,p_next:next.nodeId,
-   p_next_step:next.stepCount,p_status:next.status,
-   p_variables:next.variables,
-   p_wake:next.wakeAt?new Date(next.wakeAt).toISOString():null,
-   p_effects:effects
-  });
-  if(r.error||r.data!==true)
-   console.warn("[flow-durable] typed answer continuation pending manual review");
-  return "handled" as Result;
- };
  if(answer!==null){
   const plan=planUntilWait(doc,{...state,variables:withoutReaskCounters(variables)},{
    eventKey:event.eventId,nowMs:Date.now(),seed:seedFromEventKey(event.eventId),answer
   });
   if(!safeAnswerPlan(plan,event.platform))return "handled";
-  return commit(plan.state,effectsPayload(plan.effects));
+  return commitResume(db,event,canary,runId,state,plan.state,effectsPayload(plan.effects),"typed answer");
  }
- const key=reaskField(q.nodeId);
- const raw=variables[key];
- const count=raw===undefined?0:/^[0-9]$/.test(String(raw))?Number(raw):MAX_REASKS;
- // Bound reached (or no step budget left): V2 answers, run untouched.
- if(count>=MAX_REASKS||state.stepCount+1>150)return "fallback";
+ const count=reaskCount(variables,q.nodeId);
+ // Bound reached (or no step budget left): the run ends, staff take over.
+ if(count>=MAX_REASKS||state.stepCount+1>150)return endWithStaffHandoff(db,event,canary,runId);
  const effect={kind:"message" as const,
-  idempotencyKey:JSON.stringify([state.flowId,state.revision,event.eventId,state.stepCount,q.nodeId,"reask"]),
+  idempotencyKey:reaskKey(state,event.eventId,q.nodeId),
   nodeId:q.nodeId,
   text:reaskText(q.mode,renderCollectedTemplate(q.text,variables,collectedFields(doc))),seq:0};
- return commit({nodeId:q.nodeId,stepCount:state.stepCount+1,status:"awaiting_input",
-  variables:{...variables,[key]:String(count+1)},wakeAt:null},effectsPayload([effect]));
+ return commitResume(db,event,canary,runId,state,{nodeId:q.nodeId,stepCount:state.stepCount+1,
+  status:"awaiting_input",variables:{...variables,[reaskField(q.nodeId)]:String(count+1)},wakeAt:null},
+  effectsPayload([effect]),"typed answer");
+}
+/**
+ * Free text (or a missing payload) while the run waits at a BUTTON question,
+ * after priorDelivery, the run scope checks, the activation check and the
+ * supported-document check. The SAME question is sent again with its buttons:
+ * the planner re-plans the waiting node (status "ready"), so text, labels and
+ * rendering are exactly the original ask; the run stays awaiting_input at
+ * that node (step + 1, counter + 1). The effect key is the typed re-ask key.
+ * After MAX_REASKS the run ends and staff take over (endWithStaffHandoff).
+ * The customer's text is never read, stored or logged here.
+ */
+async function reaskButtonQuestion(db:Db,event:DurableEvent,canary:boolean,runId:string,
+ doc:FlowDocument,state:RuntimeState):Promise<Result>{
+ const variables=record(state.variables)?state.variables as Record<string,string>:{};
+ const count=reaskCount(variables,state.nodeId);
+ if(count>=MAX_REASKS||state.stepCount+1>150)return endWithStaffHandoff(db,event,canary,runId);
+ const next={...variables,[reaskField(state.nodeId)]:String(count+1)};
+ const plan=planUntilWait(doc,{...state,status:"ready",variables:next},{
+  eventKey:event.eventId,nowMs:Date.now(),seed:seedFromEventKey(event.eventId)
+ });
+ // Exactly one question effect at the same node, the run waiting there again.
+ if(!safePlan(plan,event.platform)||plan.state.status!=="awaiting_input"||
+    plan.state.nodeId!==state.nodeId||plan.state.stepCount!==state.stepCount+1||
+    plan.effects.length!==1||plan.effects[0].kind!=="question"||
+    plan.effects[0].nodeId!==state.nodeId)return "handled";
+ const effect={...plan.effects[0],idempotencyKey:reaskKey(state,event.eventId,state.nodeId)};
+ return commitResume(db,event,canary,runId,state,{nodeId:state.nodeId,stepCount:state.stepCount+1,
+  status:"awaiting_input",variables:next,wakeAt:null},effectsPayload([effect]),"button re-ask");
 }
 const UUID_SHAPE=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /**
@@ -975,13 +1061,11 @@ export async function attemptDurableInstagram(
     .eq("flow_key",run.flow_key).eq("revision",run.publication_revision).maybeSingle();
    let publication:Awaited<ReturnType<typeof readPublication>>|null=null;
    if(!tapped){
-    // Free text / missing payload: only a waiting text/email/phone question
-    // takes it as its answer; any other wait ends so the existing reply path
-    // answers (unchanged behaviour).
+    // Free text / missing payload: a waiting text/email/phone question takes
+    // it as its answer, a waiting button question is asked again (after the
+    // activation and document checks below, which still end the run).
     publication=await readPublication();
     if(publication.error)return "retry";
-    if(!typedQuestionAt(publication.data?.document,run.current_node_id,event.platform))
-     return cancelThenFallback(db,event.tenantId,run.id,"free_text");
    }
    const live=await db.from("automation_flow_activations")
     .select("flow_key,revision,is_active").eq("tenant_id",event.tenantId)
@@ -1011,7 +1095,15 @@ export async function attemptDurableInstagram(
     if(tapped)return "fallback";
     return answerTypedQuestion(db,event,canaryMode,run.id as string,doc,state,typed);
    }
-   const plan=planUntilWait(doc,state,{
+   if(!tapped){
+    if(typeof state.nodeId==="string"&&buttonQuestionAt(doc,state.nodeId))
+     return reaskButtonQuestion(db,event,canaryMode,run.id as string,doc,state);
+    // Any other wait (never produced by the whitelisted planner): unchanged.
+    return cancelThenFallback(db,event.tenantId,run.id,"free_text");
+   }
+   // A valid tap ends the wait at this node: its re-ask counter goes.
+   const plan=planUntilWait(doc,{...state,variables:withoutReaskCounters(
+    record(state.variables)?state.variables as Record<string,string>:{})},{
     eventKey:event.eventId,nowMs:Date.now(),seed:seedFromEventKey(event.eventId),answer:choice as string
    });
    // A stale/unknown button for this question behaves like free text.

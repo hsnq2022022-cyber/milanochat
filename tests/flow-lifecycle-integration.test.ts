@@ -669,23 +669,52 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    await outboxTick();assert.equal(meta.calls.length,3,"nothing sent for the out-of-order tap");
   });
 
-  await t.step("free text, unknown button and deactivated revision end the waiting run and fall back without consuming the claim",async()=>{
+  await t.step("free text re-asks the button question (bound -> run ended + staff handoff, never AI); unknown button and deactivated revision end the waiting run and fall back without consuming the claim",async()=>{
    await freshDb();resetMeta();await activate("buttons",true);
    const start=async(psid:string)=>{
     const c=await conv(psid);const m=await inbound(c,"mid.s."+psid);
     assert.equal(await attemptDurableInstagram(sb,ev(c,m,"mid.s."+psid,null)),"handled");
     return c;
    };
-   const c1=await start("2000001"),c2=await start("2000002"),c3=await start("2000003");
-   await outboxTick();assert.equal(meta.calls.length,3);
-   // free text
-   const f=await inbound(c1,"mid.free");
-   assert.equal(await attemptDurableInstagram(sb,ev(c1,f,"mid.free",null)),"fallback");
+   const c1=await start("2000001"),c2=await start("2000002"),c3=await start("2000003"),c4=await start("2000004");
+   await outboxTick();assert.equal(meta.calls.length,4);resetMeta();
+   // free text: the SAME question with its buttons again, the run keeps waiting
+   const free=async(n:number)=>{
+    const i=await inbound(c1,"mid.free."+n);
+    return {i,r:await attemptDurableInstagram(sb,evText(c1,i,"mid.free."+n,"كم السعر "+n))};
+   };
+   const f1=await free(1);
+   assert.equal(f1.r,"handled");
+   assert.deepEqual((await runRow(c1)).map(r=>[r.run_status,r.current_node_id,r.step_count,r.variables]),
+    [["awaiting_input","choose",3,{[reaskField("choose")]:"1"}]]);
+   assert.equal(await val(`SELECT count(*)::int FROM public.automation_message_claims WHERE provider_event_id='mid.free.1' AND route='flow'`),1);
+   // a redelivery of the same free text: no second re-ask
+   assert.equal(await attemptDurableInstagram(sb,evText(c1,f1.i,"mid.free.1","كم السعر 1")),"handled");
+   assert.equal((await effectsOf(c1)).length,2,"question + ONE re-ask");
+   await outboxTick();
+   assert.equal(meta.calls.length,1);
+   assert.equal(meta.calls[0].body.message.text,"اختر");
+   assert.deepEqual(meta.calls[0].body.message.quick_replies.map((q:any)=>q.payload),
+    ["flow-choice:prices","flow-choice:support"]);
+   assert.ok(!JSON.stringify(await effectsOf(c1)).includes("كم السعر"),"free text never stored");
+   for(const n of [2,3])assert.equal((await free(n)).r,"handled");
+   assert.deepEqual((await runRow(c1))[0].variables,{[reaskField("choose")]:"3"});
+   await outboxTick();assert.equal(meta.calls.length,3,"three re-asks in total");
+   // the 4th: no re-ask, the run ends and staff take over; never the AI
+   const f4=await free(4);
+   assert.equal(f4.r,"handled");
    assert.deepEqual((await runsOf(c1)).map(r=>[r.run_status,r.ended_reason]),[["blocked","free_text"]]);
-   // The existing V2/AI path can still own this inbound.
-   assert.equal(await val(`SELECT count(*)::int FROM public.automation_message_claims WHERE provider_event_id='mid.free'`),0);
-   assert.deepEqual(await rows(`SELECT acquired,route FROM public.flow_claim_inbound('${A}','${ACC}','instagram','mid.free','${c1}','${f}',false)`,"service_role"),
-    [{acquired:true,route:"legacy_ai"}]);
+   const handed=(await rows<{transferred:boolean;auto_paused_reason:string;human_agent_expires_at:string}>(
+    `SELECT transferred,auto_paused_reason,human_agent_expires_at FROM public.conversations WHERE id='${c1}'`))[0];
+   assert.equal(handed.transferred,true);assert.equal(handed.auto_paused_reason,"ai_handoff");
+   assert.ok(Date.parse(handed.human_agent_expires_at)>Date.now()+14*60000);
+   assert.deepEqual(await rows(`SELECT acquired,route FROM public.flow_claim_inbound('${A}','${ACC}','instagram','mid.free.4','${c1}','${f4.i}',false)`,"service_role"),
+    [{acquired:false,route:"flow"}],"the flow path owns it: V2/AI sees a duplicate");
+   assert.equal(await attemptDurableInstagram(sb,evText(c1,f4.i,"mid.free.4","كم السعر 4")),"handled","redelivery inert");
+   await outboxTick();assert.equal(meta.calls.length,3,"nothing sent at the bound");
+   for(const c of [c2,c3,c4])
+    assert.equal((await rows(`SELECT transferred FROM public.conversations WHERE id='${c}'`))[0].transferred,false);
+   resetMeta();
    // unknown/stale button id for the waiting question
    const s=await inbound(c2,"mid.stale");
    assert.equal(await attemptDurableInstagram(sb,ev(c2,s,"mid.stale","old_option")),"fallback");
@@ -695,8 +724,13 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    const tap=await inbound(c3,"mid.tap");
    assert.equal(await attemptDurableInstagram(sb,ev(c3,tap,"mid.tap","prices")),"fallback");
    assert.deepEqual((await runsOf(c3)).map(r=>[r.run_status,r.ended_reason]),[["blocked","revision_inactive"]]);
-   for(const c of [c1,c2,c3])assert.equal((await effectsOf(c)).length,1,"no branch effect queued");
-   await outboxTick();assert.equal(meta.calls.length,3,"nothing else sent");
+   // free text on a deactivated revision: ended as before, no re-ask
+   const ft=await inbound(c4,"mid.free.off");
+   assert.equal(await attemptDurableInstagram(sb,evText(c4,ft,"mid.free.off","hello")),"fallback");
+   assert.deepEqual((await runsOf(c4)).map(r=>[r.run_status,r.ended_reason]),[["blocked","revision_inactive"]]);
+   assert.equal(await val(`SELECT count(*)::int FROM public.automation_message_claims WHERE provider_event_id='mid.free.off'`),0);
+   for(const c of [c2,c3,c4])assert.equal((await effectsOf(c)).length,1,"no branch effect queued");
+   await outboxTick();assert.equal(meta.calls.length,0,"nothing else sent");
   });
 
   // B1: a duplicate or previously processed event must never cancel, resume or
@@ -760,11 +794,11 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    const c=await conv("4100001");
    const t1=await deliver(c,"mid.b1.t1",null);assert.equal(t1.durable,"handled");
    const f1=await deliver(c,"mid.b1.f1",null);
-   assert.deepEqual([f1.durable,f1.v2],["fallback",true],"new free text cancels and V2 answers once");
+   assert.deepEqual([f1.durable,f1.v2],["handled",undefined],"new free text re-asks the question; V2/AI never answers");
    const t2=await deliver(c,"mid.b1.t2",null);assert.equal(t2.durable,"handled");
    let before=await state(c);
-   assert.deepEqual(before,[["blocked","choose","free_text"],["awaiting_input","choose",null]]);
-   let fx=(await effectsOf(c)).length;assert.equal(fx,2);
+   assert.deepEqual(before,[["awaiting_input","choose",null]],"the run keeps waiting");
+   let fx=(await effectsOf(c)).length;assert.equal(fx,3,"question + two re-asks");
    await inert(c,await replay(c,f1,"mid.b1.f1",null),"mid.b1.f1",before,fx);
    await inert(c,await replay(c,t1,"mid.b1.t1",null),"mid.b1.t1",before,fx);
    await inert(c,await replay(c,t2,"mid.b1.t2",null),"mid.b1.t2",before,fx);
@@ -772,7 +806,7 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    const tap1=await deliver(c,"mid.b1.tap1","prices");assert.equal(tap1.durable,"handled");
    const t3=await deliver(c,"mid.b1.t3",null);assert.equal(t3.durable,"handled");
    before=await state(c);fx=(await effectsOf(c)).length;
-   assert.deepEqual(before.slice(1),[["completed","yes",null],["awaiting_input","choose",null]]);
+   assert.deepEqual(before,[["completed","yes",null],["awaiting_input","choose",null]]);
    await inert(c,await replay(c,tap1,"mid.b1.tap1","prices"),"mid.b1.tap1",before,fx);
    assert.equal(await receipts("mid.b1.tap1"),1,"old tap never resumes the newer run");
    const stale=await deliver(c,"mid.b1.stale","old_option");
@@ -790,13 +824,12 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    assert.equal((await deliver(cf,"mid.b1.cf.t",null)).durable,"handled");
    const fxCf=(await effectsOf(cf)).length;
    const freeBoth=await Promise.all([deliver(cf,"mid.b1.cf.f",null),deliver(cf,"mid.b1.cf.f",null)]);
-   assert.equal(answered(freeBoth),1,JSON.stringify(freeBoth));
+   // Exactly one answer: one re-ask, or (repeat delivery without the index) V2 once.
+   const reasks=(await effectsOf(cf)).length-fxCf;
+   assert.equal(answered(freeBoth)+reasks,1,JSON.stringify(freeBoth));
+   assert.ok(withIndex?reasks===1:reasks<=1,JSON.stringify(freeBoth));
    assert.equal(await claims("mid.b1.cf.f"),1);
-   const cfState=await state(cf);
-   assert.equal(cfState.length,1);
-   assert.ok(JSON.stringify(cfState[0])===JSON.stringify(["blocked","choose","free_text"])||
-    (!withIndex&&cfState[0][0]==="awaiting_input"),JSON.stringify(cfState));
-   assert.equal((await effectsOf(cf)).length,fxCf);
+   assert.deepEqual(await state(cf),[["awaiting_input","choose",null]],"free text never ends the run");
    const ct=await conv("4100003");
    assert.equal((await deliver(ct,"mid.b1.ct.t",null)).durable,"handled");
    const tapBoth=await Promise.all([deliver(ct,"mid.b1.ct.tap","support"),deliver(ct,"mid.b1.ct.tap","support")]);
@@ -2161,7 +2194,7 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    await outboxTick();assert.equal(meta.calls.length,4,"never re-sent");
   });
 
-  await t.step("typed answers (b): invalid answer -> exactly one re-ask, run still awaiting; bound -> V2 without cancel; then a valid answer resumes",async()=>{
+  await t.step("typed answers (b): invalid answer -> exactly one re-ask, run still awaiting; bound -> run ended + staff handoff (never AI); a valid answer after re-asks resumes",async()=>{
    await freshDb();resetMeta();await activate("collect",true);
    const c=await conv("9300001");const m=await inbound(c,"mid.inv.0");
    assert.equal(await attemptDurableInstagram(sb,evText(c,m,"mid.inv.0","hi")),"handled");
@@ -2185,23 +2218,36 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    // Two more invalid answers reach the bound (3 re-asks)...
    for(const n of [2,3])assert.equal((await bad(n)).r,"handled");
    assert.deepEqual((await runRow(c))[0].variables,{[key]:"3"});
-   // ...the 4th is handed to V2: no claim by the durable path, no cancel, no re-ask.
-   const fourth=await bad(4);
-   assert.equal(fourth.r,"fallback");
-   assert.equal(await val(`SELECT count(*)::int FROM public.automation_message_claims WHERE provider_event_id='mid.inv.4'`),0);
-   assert.deepEqual(await rows(`SELECT acquired,route FROM public.flow_claim_inbound('${A}','${ACC}','instagram','mid.inv.4','${c}','${fourth.i}',false)`,"service_role"),
-    [{acquired:true,route:"legacy_ai"}],"V2/AI owns it");
-   r=await runRow(c);
-   assert.deepEqual(r.map(x=>[x.run_status,x.current_node_id,x.step_count,x.ended_reason]),[["awaiting_input","askEmail",6,null]]);
+   // ...the 4th ends the run and hands the conversation to staff: claimed by
+   // the flow path (V2/AI sees a duplicate), no re-ask, never the AI.
    await outboxTick();
    assert.equal(meta.calls.length,3,"three re-asks in total");
-   // A valid answer still resumes the run and clears the counter.
-   const ok=await inbound(c,"mid.inv.ok");
-   assert.equal(await attemptDurableInstagram(sb,evText(c,ok,"mid.inv.ok","late@shop.example")),"handled");
-   assert.deepEqual((await runRow(c)).map(x=>[x.run_status,x.current_node_id,x.variables]),
+   const fourth=await bad(4);
+   assert.equal(fourth.r,"handled");
+   assert.equal(await val(`SELECT count(*)::int FROM public.automation_message_claims WHERE provider_event_id='mid.inv.4' AND route='flow'`),1);
+   assert.deepEqual(await rows(`SELECT acquired,route FROM public.flow_claim_inbound('${A}','${ACC}','instagram','mid.inv.4','${c}','${fourth.i}',false)`,"service_role"),
+    [{acquired:false,route:"flow"}],"V2/AI never owns it");
+   r=await runRow(c);
+   assert.deepEqual(r.map(x=>[x.run_status,x.current_node_id,x.step_count,x.ended_reason]),[["blocked","askEmail",6,"free_text"]]);
+   assert.deepEqual(await rows(`SELECT transferred,auto_paused_reason FROM public.conversations WHERE id='${c}'`),
+    [{transferred:true,auto_paused_reason:"ai_handoff"}]);
+   await outboxTick();
+   assert.equal(meta.calls.length,3,"nothing sent at the bound");
+   // A valid answer after re-asks (below the bound) resumes and clears the counter.
+   const c2=await conv("9300002");const m2=await inbound(c2,"mid.inv.b0");
+   assert.equal(await attemptDurableInstagram(sb,evText(c2,m2,"mid.inv.b0","hi")),"handled");
+   for(const n of [1,2]){
+    const i=await inbound(c2,"mid.inv.b"+n);
+    assert.equal(await attemptDurableInstagram(sb,evText(c2,i,"mid.inv.b"+n,"nope")),"handled");
+   }
+   assert.deepEqual((await runRow(c2))[0].variables,{[key]:"2"});
+   await outboxTick();resetMeta();
+   const ok=await inbound(c2,"mid.inv.ok");
+   assert.equal(await attemptDurableInstagram(sb,evText(c2,ok,"mid.inv.ok","late@shop.example")),"handled");
+   assert.deepEqual((await runRow(c2)).map(x=>[x.run_status,x.current_node_id,x.variables]),
     [["completed","std",{email:"late@shop.example"}]]);
    await outboxTick();
-   assert.deepEqual(sentTexts().slice(3),["شكراً، سجلنا late@shop.example","عرض عادي"]);
+   assert.deepEqual(sentTexts(),["شكراً، سجلنا late@shop.example","عرض عادي"]);
   });
 
   await t.step("typed answers (c): duplicate and concurrent redelivery of the same answer -> one resume, one set of sends",async()=>{
@@ -2249,13 +2295,15 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    assert.equal(await attemptDurableInstagram(sb,{...evText(c,bm,"mid.unrel.4","x@y.example"),tenantId:B,accountId:ACCB}),"fallback");
    assert.deepEqual(await runRow(c),before,"status, node, step and variables unchanged");
    assert.equal((await effectsOf(c)).length,fx);
-   // Old durable shape: free text (now carrying text) on a BUTTON question still cancels as free_text.
+   // Free text (now carrying text) on a BUTTON question: the button question is asked again.
    await activate("collect",false);await activate("buttons",true);
    const bc=await conv("9500003");const b0=await inbound(bc,"mid.unrel.5");
    assert.equal(await attemptDurableInstagram(sb,evText(bc,b0,"mid.unrel.5","hi")),"handled");
    const b1=await inbound(bc,"mid.unrel.6");
-   assert.equal(await attemptDurableInstagram(sb,evText(bc,b1,"mid.unrel.6","ali@shop.example")),"fallback");
-   assert.deepEqual((await runsOf(bc)).map(r=>[r.run_status,r.ended_reason]),[["blocked","free_text"]]);
+   assert.equal(await attemptDurableInstagram(sb,evText(bc,b1,"mid.unrel.6","ali@shop.example")),"handled");
+   assert.deepEqual((await runRow(bc)).map(r=>[r.run_status,r.current_node_id,r.variables]),
+    [["awaiting_input","choose",{[reaskField("choose")]:"1"}]]);
+   assert.deepEqual((await effectsOf(bc)).map(e=>e.effect_kind),["question","question"]);
   });
 
   await t.step("typed answers (e): worker restarts between the answer and its delivery; answer -> delay -> wake; exactly-once sends",async()=>{
