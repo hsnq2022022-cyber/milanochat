@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { MOCK_HOST, mockAccounts, mockActivation, operatorActionCalls, type ActivationServer, type MultiAccountServer } from "./flowActivationMock";
+import { openAdvanced, openMore, openOperatorPublications } from "./flowHeader";
 
 /**
  * Operator-only controls come from the server's `operator_status` (fail closed).
@@ -42,6 +43,11 @@ async function settledCustomer(page: Page, s: ActivationServer) {
 async function expectNoOperatorToolbar(page: Page) {
   for (const id of OPERATOR_TOOLBAR) await expect(page.getByTestId(id)).toHaveCount(0);
   await expect(page.getByTestId("flow-publications")).not.toContainText("الإصدارات المنشورة");
+  // "⋯" offers no "Advanced versions" entry to a customer.
+  const menu = await openMore(page);
+  await expect(menu.getByTestId("flow-advanced-versions")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
 }
 async function openCustomerPanel(page: Page) {
   await page.getByTestId("flow-publications").click();
@@ -116,6 +122,7 @@ test("while operator_status is pending no operator control flashes; they appear 
   await expectNoOperatorToolbar(page);
   expect(operatorActionCalls(s.calls)).toEqual([]);
   release();
+  await openAdvanced(page);
   await expect(page.getByTestId("flow-enabled-toggle")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("flow-live-revision")).toHaveText("الإصدار المباشر: v2 · أحدث منشور: v3");
 });
@@ -136,21 +143,23 @@ test("operator: every operator control is shown and behaves as before", async ({
   const dialogs = dialogsOf(page);
   await mockActivation(page, s);
   await page.goto("/milanochat/#/flows");
+  // Everyone gets the simple Publish button; operator controls live behind "⋯ > Advanced versions".
+  await expect(page.getByTestId("flow-publications")).toHaveText("نشر");
+  await openAdvanced(page);
   const toggle = page.getByTestId("flow-enabled-toggle");
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("flow-live-revision")).toHaveText("الإصدار المباشر: v2 · أحدث منشور: v3");
   await expect(page.getByTestId("flow-update-latest")).toBeVisible();
   await expect(page.getByTestId("flow-revision-select")).toHaveValue("");
   await expect(page.getByTestId("flow-activate-selected")).toBeDisabled();
-  await expect(page.getByTestId("flow-publications")).toContainText("الإصدارات المنشورة");
   // Update to latest: readiness for exactly r3, then one activate.
   await page.getByTestId("flow-update-latest").click();
   await expect(page.getByRole("status").filter({ hasText: "تم تحديث التدفق إلى الإصدار v3" })).toBeVisible();
   expect(s.calls.filter((c) => c.action === "readiness")).toEqual([expect.objectContaining({ flowKey: LOCAL_KEY, revision: 3 })]);
   expect(s.calls.filter((c) => c.action === "activate")).toEqual([expect.objectContaining({ accountId: ACCOUNT, flowKey: LOCAL_KEY, revision: 3 })]);
   expect(dialogs.at(-1)).toContain("from revision v2 to v3");
-  // The full operator panel (not the customer one).
-  await page.getByTestId("flow-publications").click();
+  // The full operator panel (not the customer one), from the Advanced versions panel.
+  await openOperatorPublications(page);
   const dialog = page.getByRole("dialog", { name: "الإصدارات المنشورة" });
   await expect(dialog.getByTestId("flow-readiness-check")).toBeVisible();
   await expect(dialog.getByTestId("flow-stop")).toHaveCount(0);

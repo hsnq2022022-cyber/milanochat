@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { moreAction, openMore } from "./flowHeader";
 
 /**
  * F-4c: one spec per previously uncovered Builder control (docs/audits/F-4-builder-ui.md).
@@ -67,9 +68,13 @@ test("switcher footer 'From scratch' creates a flow with only the start step", a
 
 test("delete flow is disabled with one flow; a dismissed confirm keeps it; an accepted confirm removes it", async ({ page }) => {
   await page.goto("/milanochat/#/flows");
-  const del = page.getByRole("button", { name: "حذف التدفق الحالي" });
+  // Delete lives in the "⋯" menu (which closes after each action).
+  const del = page.getByTestId("flow-more-list").getByRole("button", { name: "حذف التدفق الحالي" });
+  await openMore(page);
   await expect(del).toBeDisabled();
-  await page.getByRole("button", { name: "إنشاء تدفق جديد" }).click();
+  await page.keyboard.press("Escape");
+  await moreAction(page, "إنشاء تدفق جديد");
+  await openMore(page);
   await expect(del).toBeEnabled();
   expect(await flowCount(page)).toBe(2);
   let accept = false;
@@ -80,10 +85,11 @@ test("delete flow is disabled with one flow; a dismissed confirm keeps it; an ac
   await expect(nodes(page)).toHaveCount(2); // dismissed: still on the new flow
   expect(await flowCount(page)).toBe(2);
   accept = true;
-  await del.click();
+  await moreAction(page, "حذف التدفق الحالي");
   await expect(toast(page)).toContainText("حُذف التدفق المحلي");
   await expect(nodes(page)).toHaveCount(6); // back on the original flow
   expect(await flowCount(page)).toBe(1);
+  await openMore(page);
   await expect(del).toBeDisabled();
 });
 
@@ -114,7 +120,7 @@ test.describe("validation findings", () => {
 
 test("export downloads social-flow-v3.json containing the open document", async ({ page }) => {
   await page.goto("/milanochat/#/flows");
-  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "تصدير" }).click()]);
+  const [download] = await Promise.all([page.waitForEvent("download"), moreAction(page, "تصدير")]);
   expect(download.suggestedFilename()).toBe("social-flow-v3.json");
   const fs = await import("node:fs/promises");
   const doc = JSON.parse(await fs.readFile((await download.path())!, "utf8"));
@@ -125,7 +131,7 @@ test("export downloads social-flow-v3.json containing the open document", async 
 test("save writes the document and library to the browser and confirms", async ({ page }) => {
   await page.goto("/milanochat/#/flows");
   await page.getByRole("textbox", { name: "اسم التدفق" }).fill("اسم محفوظ يدويًا");
-  await page.getByRole("button", { name: "حفظ", exact: true }).click();
+  await moreAction(page, "حفظ");
   await expect(toast(page)).toContainText("حُفظت المسودة ومكتبة التدفقات في متصفحك");
   const stored = await page.evaluate(([a, b]) => ({ doc: JSON.parse(localStorage.getItem(a)!), lib: JSON.parse(localStorage.getItem(b)!) }), [SAVE, LIB]);
   expect(stored.doc.name).toBe("اسم محفوظ يدويًا");
@@ -158,7 +164,7 @@ test("a multi-output step asks which branch to extend before showing the palette
 
 test("toast dismisses when clicked", async ({ page }) => {
   await page.goto("/milanochat/#/flows");
-  await page.getByRole("button", { name: "نسخ التدفق", exact: true }).click();
+  await moreAction(page, "نسخ التدفق");
   await expect(toast(page)).toBeVisible();
   await toast(page).click();
   await expect(toast(page)).toHaveCount(0);
@@ -179,7 +185,7 @@ test("minimap shows every step on desktop and panning it moves the viewport", as
 /* ---- canvas gestures (flow with one trigger + an unconnected step) ---- */
 async function flowWithLooseStep(page: Page) {
   await page.goto("/milanochat/#/flows");
-  await page.getByRole("button", { name: "البدء من الصفر" }).click();
+  await moreAction(page, "البدء من الصفر");
   await expect(nodes(page)).toHaveCount(1);
   await addStepToolbar(page).click();
   await paletteDialog(page).getByTestId("pal-kind-message").click();
@@ -216,7 +222,7 @@ test("dragging from an output port to an input port creates a connection", async
 
 test("dropping a connection on empty canvas opens the palette for that output", async ({ page }) => {
   await page.goto("/milanochat/#/flows");
-  await page.getByRole("button", { name: "البدء من الصفر" }).click();
+  await moreAction(page, "البدء من الصفر");
   await expect(nodes(page)).toHaveCount(1);
   const out = page.locator(".react-flow__node .react-flow__handle.source").first();
   const from = await center(out);
@@ -231,7 +237,7 @@ test("dropping a connection on empty canvas opens the palette for that output", 
 
 test("dragging an edge end onto another step reconnects it", async ({ page }) => {
   await page.goto("/milanochat/#/flows");
-  await page.getByRole("button", { name: "إنشاء تدفق جديد" }).click(); // trigger -> message, connected
+  await moreAction(page, "إنشاء تدفق جديد"); // trigger -> message, connected
   await expect(nodes(page)).toHaveCount(2);
   await addStepToolbar(page).click();
   await paletteDialog(page).getByTestId("pal-kind-message").click();

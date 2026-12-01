@@ -19,15 +19,61 @@ export function accountCanActivate(a:ActivationAccount|null|undefined,commentPla
 }
 
 /**
- * Non-comment flows: exactly the previous choice (first canActivate, else first).
- * Comment flows: prefer an account of the trigger's own platform that may activate it.
+ * Which channel account a flow uses (UI choice only; the server re-checks on every call).
+ * - Comment flows (commentPlatform set): unchanged rule, prefer an account of the
+ *   trigger's own platform that may activate it, else the first canActivate, else first.
+ * - Other flows with a known trigger platform (messenger -> "facebook", instagram,
+ *   whatsapp): ONLY accounts of that platform, the first canActivate one, else the
+ *   first one; none of that platform -> null ("not connected"), never another platform.
+ * - Unknown trigger platform: the previous choice (first canActivate, else first).
  */
-export function pickActivationAccount(list:ActivationAccount[],commentPlatform:ProviderPlatform|null):ActivationAccount|null{
+export function pickActivationAccount(list:ActivationAccount[],commentPlatform:ProviderPlatform|null,
+ triggerPlatform:ProviderPlatform|null=null):ActivationAccount|null{
  if(commentPlatform!==null){
   const own=list.find(a=>a.platform===commentPlatform&&accountCanActivate(a,commentPlatform));
   if(own)return own;
+  return list.find(a=>a.canActivate===true)??list[0]??null;
+ }
+ if(triggerPlatform!==null){
+  const own=platformAccounts(list,triggerPlatform);
+  return own.find(a=>a.canActivate===true)??own[0]??null;
  }
  return list.find(a=>a.canActivate===true)??list[0]??null;
+}
+
+/** Accounts of exactly `platform` (all accounts when the platform is unknown). */
+export function platformAccounts<T extends {platform:string}>(list:readonly T[],platform:ProviderPlatform|null):T[]{
+ return platform===null?[...list]:list.filter(a=>a.platform===platform);
+}
+
+/**
+ * Provider platform of the document's single trigger (messenger -> "facebook"),
+ * whatever its trigger mode; null when there is not exactly one trigger or the
+ * channel is unknown.
+ */
+export function triggerProviderPlatform(doc:unknown):ProviderPlatform|null{
+ if(!doc||typeof doc!=="object"||Array.isArray(doc))return null;
+ const nodes=(doc as {nodes?:unknown}).nodes;
+ if(!Array.isArray(nodes))return null;
+ const triggers=nodes.filter(n=>!!n&&typeof n==="object"&&(n as {data?:{kind?:unknown}}).data?.kind==="trigger") as Array<{data:Record<string,unknown>}>;
+ if(triggers.length!==1)return null;
+ const p=triggers[0].data.platform;
+ return p==="instagram"?"instagram":p==="messenger"?"facebook":p==="whatsapp"?"whatsapp":null;
+}
+
+/**
+ * Optional display name of an account ("@username" or a page name) when the
+ * server sends one; null otherwise (the current `accounts` reply has none).
+ * Plain text only, trimmed and capped.
+ */
+export function accountDisplayName(a:ActivationAccount|null|undefined):string|null{
+ if(!a||typeof a!=="object")return null;
+ const r=a as Record<string,unknown>;
+ const clean=(v:unknown)=>typeof v==="string"?v.replace(/[\u0000-\u001f\u007f]/g,"").trim().slice(0,40):"";
+ const user=clean(r.username);
+ if(user)return user.startsWith("@")?user:"@"+user;
+ const name=clean(r.name)||clean(r.display_name);
+ return name||null;
 }
 
 /** One entry of the server `catalog` reply (latest revision per published flow key). */

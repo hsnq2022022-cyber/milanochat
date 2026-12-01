@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openMore } from "./flowHeader";
 
 test("phase 6 phone editor is a bounded bottom sheet; collapse does not lose edits",async({page})=>{
  await page.setViewportSize({width:390,height:844});
@@ -24,17 +25,20 @@ test("phase 6 phone editor is a bounded bottom sheet; collapse does not lose edi
  await expect(panel).toHaveCount(0);
 });
 
-test("phase 6 phone toolbars fit viewport and remain scrollable",async({page})=>{
+test("phase 6 phone header fits viewport; flow tools live in the ⋯ menu",async({page})=>{
  await page.setViewportSize({width:360,height:740});
  await page.goto("/milanochat/#/flows");
- await expect(page.getByTestId("flow-toolbar-actions")).toBeVisible();
- await expect(page.getByTestId("flow-toolbar-secondary")).toBeVisible();
+ await expect(page.getByTestId("flow-header-row")).toBeVisible();
  const safe=await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2);
  expect(safe,"No horizontal body overflow on small phones").toBe(true);
- await page.getByRole("button",{name:"طي شريط أدوات التدفقات"}).click();
- await expect(page.getByTestId("flow-toolbar-secondary")).toHaveCount(0);
- await page.getByRole("button",{name:"إظهار شريط أدوات التدفقات"}).click();
- await expect(page.getByTestId("flow-toolbar-secondary")).toBeVisible();
+ const menu=await openMore(page);
+ await expect(menu.getByTestId("flow-toolbar-actions")).toBeVisible();
+ const box=await menu.boundingBox();
+ expect(box).not.toBeNull();
+ expect(box!.x).toBeGreaterThanOrEqual(0);
+ expect(box!.x+box!.width).toBeLessThanOrEqual(361);
+ await page.keyboard.press("Escape");
+ await expect(menu).toHaveCount(0);
  await expect(page.locator(".react-flow__minimap")).toBeHidden();
 });
 
@@ -42,17 +46,19 @@ test("phase 6 language toggle reverses shell direction without altering graph co
  await page.goto("/milanochat/#/flows");
  await expect(page.getByRole("textbox",{name:"اسم التدفق"})).toBeVisible();
  const before=await page.locator(".react-flow__node").allTextContents();
- await page.getByTestId("flow-ui-language").selectOption("en");
- await expect(page.locator('[data-testid="flow-toolbar-secondary"]')).toBeVisible();
+ await (await openMore(page)).getByTestId("flow-ui-language").selectOption("en");
+ await expect(page.getByTestId("flow-more-list")).toHaveAttribute("aria-label","More options");
+ await page.keyboard.press("Escape");
  await expect(page.getByRole("button",{name:"Preview"})).toBeVisible();
  await expect(page.getByRole("textbox",{name:"Flow name"})).toBeVisible();
- await expect(page.getByRole("button",{name:"Hide flow toolbar"})).toBeVisible();
+ await expect(page.getByRole("button",{name:"More options"})).toBeVisible();
+ await expect(page.getByRole("button",{name:"AI assistant"})).toBeVisible();
  await expect(page.locator(".react-flow__node")).toHaveText(before);
  await expect(page.locator('div[dir="ltr"]').first()).toBeVisible();
  await page.locator(".react-flow__node").nth(2).click();
  await expect(page.getByTestId("step-settings-panel")).toHaveAttribute("dir","ltr");
  await expect(page.getByTestId("step-settings-panel").getByRole("combobox",{name:"Response type"})).toBeVisible();
- await page.getByTestId("flow-ui-language").selectOption("ar");
+ await (await openMore(page)).getByTestId("flow-ui-language").selectOption("ar");
  await expect(page.getByRole("button",{name:"تجربة"})).toBeVisible();
  await expect(page.getByTestId("step-settings-panel")).toHaveAttribute("dir","rtl");
  await expect(page.locator(".react-flow__node")).toHaveText(before);

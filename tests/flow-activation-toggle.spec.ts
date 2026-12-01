@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { closeAdvanced, gotoAdvanced, moreAction, openAdvanced, openMore, openOperatorPublications } from "./flowHeader";
 import { ADVANCED_ONLY_CHECKS, MOCK_HOST, mockAccounts, mockActivation, mockMultiFlows, type ActivationServer, type MultiAccountServer, type MultiFlowServer } from "./flowActivationMock";
 
 test.skip(!MOCK_HOST, "needs VITE_SUPABASE_URL=http://mock.supabase.test (fake host)");
@@ -19,7 +20,7 @@ const liveR2 = (o: Partial<ActivationServer> = {}) => fresh({ active: 2, activeK
 test("toggle shows loading then reflects the real inactive status; no 'locally enabled' wording", async ({ page }) => {
   const s = fresh({ delayMs: 0 });
   await mockActivation(page, s);
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   const toggle = page.getByTestId("flow-enabled-toggle");
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await expect(toggle).toBeEnabled();
@@ -34,7 +35,7 @@ test("toggle shows loading then reflects the real inactive status; no 'locally e
 
 test("toggle reflects an already active server flow", async ({ page }) => {
   await mockActivation(page, fresh({ active: 2 }));
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   const toggle = page.getByTestId("flow-enabled-toggle");
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await expect(toggle).toContainText("مفعّل");
@@ -44,7 +45,7 @@ test("activate sends latest revision once, shows busy state and success toast; d
   const s = fresh({ delayMs: 400 });
   const dialogs = acceptDialogs(page);
   await mockActivation(page, s);
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   const toggle = page.getByTestId("flow-enabled-toggle");
   await expect(toggle).toBeEnabled();
   await toggle.click();
@@ -73,7 +74,7 @@ test("unsupported-feature rejection shows an Arabic error and the toggle stays o
   const s = fresh({ mutationError: { status: 422, error: "This flow uses unsupported runtime features" } });
   acceptDialogs(page);
   await mockActivation(page, s);
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   const toggle = page.getByTestId("flow-enabled-toggle");
   await toggle.click();
   await expect(page.getByRole("status").filter({ hasText: "تعذر التفعيل: الميزة غير مدعومة" })).toBeVisible();
@@ -85,7 +86,7 @@ test("unsupported-feature rejection shows an Arabic error and the toggle stays o
 test("unknown server error falls back to the generic Arabic message", async ({ page }) => {
   acceptDialogs(page);
   await mockActivation(page, fresh({ mutationError: { status: 500, error: "weird" } }));
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   await page.getByTestId("flow-enabled-toggle").click();
   await expect(page.getByRole("status").filter({ hasText: /^تعذر التفعيل \(رمز: weird · HTTP 500\)/ })).toBeVisible();
 });
@@ -93,7 +94,7 @@ test("unknown server error falls back to the generic Arabic message", async ({ p
 test("no published revision: activation is refused with guidance, nothing is sent", async ({ page }) => {
   const s = fresh({ items: [] });
   await mockActivation(page, s);
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   await page.getByTestId("flow-enabled-toggle").click();
   await expect(page.getByRole("status").filter({ hasText: "انشر التدفق أولًا" })).toBeVisible();
   expect(mutations(s)).toHaveLength(0);
@@ -101,7 +102,7 @@ test("no published revision: activation is refused with guidance, nothing is sen
 
 test("service unavailable: toggle is disabled with an Arabic explanation and never looks active", async ({ page }) => {
   await mockActivation(page, fresh({ accountsFail: true }));
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   const toggle = page.getByTestId("flow-enabled-toggle");
   await expect(page.getByTestId("flow-activation-reason")).toContainText("غير متاحة");
   await expect(toggle).toBeDisabled();
@@ -110,7 +111,7 @@ test("service unavailable: toggle is disabled with an Arabic explanation and nev
 
 test("account without activation approval: toggle disabled with explanation", async ({ page }) => {
   await mockActivation(page, fresh({ canActivate: false }));
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   await expect(page.getByTestId("flow-activation-reason")).toContainText("غير متاح لحسابك");
   await expect(page.getByTestId("flow-enabled-toggle")).toBeDisabled();
 });
@@ -119,7 +120,7 @@ test("cancelling the confirm sends no mutation and leaves the toggle off", async
   const s = fresh();
   page.on("dialog", (d) => void d.dismiss());
   await mockActivation(page, s);
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   const toggle = page.getByTestId("flow-enabled-toggle");
   await toggle.click();
   await expect(page.getByRole("status").filter({ hasText: "أُلغي التفعيل" })).toBeVisible();
@@ -132,7 +133,8 @@ test("live r2 under a server key with a local uuid draft: toggle ON and live rev
   await mockActivation(page, s);
   await page.goto("/milanochat/#/flows");
   // A brand-new local flow has a uuid editor id, never the server flow_key.
-  await page.getByRole("button", { name: "إنشاء تدفق جديد" }).click();
+  await moreAction(page, "إنشاء تدفق جديد");
+  await openAdvanced(page);
   const toggle = page.getByTestId("flow-enabled-toggle");
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await expect(toggle).toContainText("مفعّل");
@@ -143,7 +145,10 @@ test("live r2 under a server key with a local uuid draft: toggle ON and live rev
   expect(uuidCatalog.length).toBeGreaterThan(0);
   // Every list after resolution targets the server key, never the local uuid.
   expect(s.calls.filter((c) => c.action === "list").every((c) => c.flowKey === LIVE)).toBe(true);
-  await page.getByTestId("flow-ui-language").selectOption("en");
+  await closeAdvanced(page);
+  await (await openMore(page)).getByTestId("flow-ui-language").selectOption("en");
+  await page.keyboard.press("Escape");
+  await openAdvanced(page);
   await expect(line).toHaveText("Live: v2 · Latest published: v4");
   expect(mutations(s)).toHaveLength(0);
 });
@@ -151,7 +156,7 @@ test("live r2 under a server key with a local uuid draft: toggle ON and live rev
 test("update to latest: readiness(r4) then exactly one activate(LIVE, 4) after a confirm naming key and v2 -> v4", async ({ page }) => {
   const s = liveR2();
   await mockActivation(page, s);
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   const update = page.getByTestId("flow-update-latest");
   await expect(update).toHaveText("تحديث إلى أحدث إصدار");
   // First attempt: the user cancels -> nothing is sent.
@@ -184,7 +189,7 @@ test("update to latest: blocked readiness shows the blockers and never activates
   const s = liveR2({ readinessMissing: ["canary", "buttons"] });
   const dialogs = acceptDialogs(page);
   await mockActivation(page, s);
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   await page.getByTestId("flow-update-latest").click();
   await expect(page.getByRole("status").filter({ hasText: "غير جاهز للتفعيل" })).toContainText("canary, buttons");
   expect(s.calls.filter((c) => c.action === "readiness")).toEqual([expect.objectContaining({ flowKey: LIVE, revision: 4 })]);
@@ -197,7 +202,7 @@ test("update to latest: a server rejection leaves state unchanged and shows the 
   const s = liveR2({ mutationError: { status: 403, error: "Account not authorized" } });
   acceptDialogs(page);
   await mockActivation(page, s);
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   await page.getByTestId("flow-update-latest").click();
   const status = page.getByRole("status").filter({ hasText: "تعذر التحديث" });
   await expect(status).toContainText("الحساب غير مصرّح له");
@@ -214,7 +219,7 @@ test("a different flow_key active on the account: activation is NOT refused and 
   const s = fresh({ items: [3, 2, 1], activeKey: "other_live_flow" });
   const dialogs = acceptDialogs(page);
   await mockActivation(page, s);
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   const toggle = page.getByTestId("flow-enabled-toggle");
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await expect(page.getByTestId("flow-live-revision")).toHaveText("الإصدار المباشر: — · أحدث منشور: v3");
@@ -235,7 +240,7 @@ test("deactivate targets the resolved server key after a confirm naming it and t
   const s = liveR2();
   const dialogs = acceptDialogs(page);
   await mockActivation(page, s);
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   const toggle = page.getByTestId("flow-enabled-toggle");
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await toggle.click();
@@ -253,10 +258,11 @@ test("local draft validation errors do not block updating an unrelated server fl
   acceptDialogs(page);
   await mockActivation(page, s);
   await page.goto("/milanochat/#/flows");
-  await expect(page.getByTestId("flow-update-latest")).toBeVisible();
   // An isolated node is a blocking local error for the draft.
   await page.getByRole("button", { name: "فتح إضافة خطوة" }).click();
   await page.getByTestId("add-step-menu").getByRole("button", { name: "إرسال رسالة" }).click();
+  await openAdvanced(page);
+  await expect(page.getByTestId("flow-update-latest")).toBeVisible();
   await page.getByTestId("flow-update-latest").click();
   await expect(page.getByRole("status").filter({ hasText: "تم تحديث التدفق إلى الإصدار v4" })).toBeVisible();
   expect(mutations(s)).toEqual([expect.objectContaining({ action: "activate", flowKey: LIVE, revision: 4 })]);
@@ -265,7 +271,7 @@ test("local draft validation errors do not block updating an unrelated server fl
 test("catalog failure falls back to the local key and shows the server code", async ({ page }) => {
   const s = fresh({ catalogError: { status: 409, error: "Conflicting active revisions" } });
   await mockActivation(page, s);
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   await expect(page.getByTestId("flow-activation-reason")).toContainText("Conflicting active revisions · HTTP 409");
   expect(s.calls.filter((c) => c.action === "list").every((c) => c.flowKey === "default")).toBe(true);
   // Activation is refused fail-closed while the account's active flow cannot be verified.
@@ -280,7 +286,7 @@ test("simple text-only flow (legacy server path) can still be activated: no adva
   const s = fresh({ items: [3, 2, 1], readinessKinds: { 3: "unsupported" }, readinessMissing: ADVANCED_ONLY_CHECKS });
   const dialogs = acceptDialogs(page);
   await mockActivation(page, s);
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   const toggle = page.getByTestId("flow-enabled-toggle");
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   await toggle.click();
@@ -297,7 +303,7 @@ test("simple text revision as latest: Update to latest activates exactly that re
   const s = liveR2({ readinessKinds: { 4: "text" }, readinessMissing: ADVANCED_ONLY_CHECKS });
   acceptDialogs(page);
   await mockActivation(page, s);
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   await page.getByTestId("flow-update-latest").click();
   await expect(page.getByRole("status").filter({ hasText: "تم تحديث التدفق إلى الإصدار v4" })).toBeVisible();
   expect(mutations(s)).toEqual([expect.objectContaining({ action: "activate", flowKey: LIVE, revision: 4 })]);
@@ -307,7 +313,7 @@ test("advanced delay flow with failed readiness stays blocked on the toggle", as
   const s = fresh({ items: [3, 2, 1], readinessKinds: { 3: "delay" }, readinessMissingByRevision: { 3: ["scheduler"] } });
   const dialogs = acceptDialogs(page);
   await mockActivation(page, s);
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   const toggle = page.getByTestId("flow-enabled-toggle");
   await toggle.click();
   await expect(page.getByRole("status").filter({ hasText: "غير جاهز للتفعيل" })).toContainText("scheduler");
@@ -321,7 +327,7 @@ test("an unclassifiable readiness report fails closed: no activate", async ({ pa
   const s = fresh({ items: [3, 2, 1], readinessMalformed: true });
   const dialogs = acceptDialogs(page);
   await mockActivation(page, s);
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   await page.getByTestId("flow-enabled-toggle").click();
   await expect(page.getByRole("status").filter({ hasText: "غير جاهز للتفعيل" })).toContainText("readiness_unclassified");
   expect(mutations(s)).toHaveLength(0);
@@ -347,7 +353,7 @@ test("isolation: session owning only A sends only A's id, flow key and revisions
   const bBefore = JSON.stringify(s.accounts[ACC_B]);
   acceptDialogs(page);
   await mockAccounts(page, s, { name: "user-a", owned: [ACC_A], operator: true });
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   const toggle = page.getByTestId("flow-enabled-toggle");
   const line = page.getByTestId("flow-live-revision");
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
@@ -383,7 +389,7 @@ test("isolation: a second session (tenant B) in a fresh context sees only its ow
   const s = twoTenants();
   acceptDialogs(page);
   await mockAccounts(page, s, { name: "user-a", owned: [ACC_A], operator: true });
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   await page.getByTestId("flow-update-latest").click();
   await expect(page.getByRole("status").filter({ hasText: "تم تحديث التدفق إلى الإصدار v3" })).toBeVisible();
   const aAfter = JSON.stringify(s.accounts[ACC_A]);
@@ -391,7 +397,7 @@ test("isolation: a second session (tenant B) in a fresh context sees only its ow
   try {
     const pageB = await ctx.newPage();
     await mockAccounts(pageB, s, { name: "user-b", owned: [ACC_B], operator: true });
-    await pageB.goto("/milanochat/#/flows");
+    await gotoAdvanced(pageB);
     await expect(pageB.getByTestId("flow-enabled-toggle")).toHaveAttribute("aria-pressed", "true");
     const lineB = pageB.getByTestId("flow-live-revision");
     await expect(lineB).toHaveText("الإصدار المباشر: v4 · أحدث منشور: v5");
@@ -414,7 +420,7 @@ test("isolation: a stale/foreign account id gets the server 403, shown with its 
   acceptDialogs(page);
   // The session's tenant owns only A, but a stale/foreign id B reaches the client.
   await mockAccounts(page, s, { name: "user-a", owned: [ACC_A], listed: [ACC_B], operator: true });
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   const toggle = page.getByTestId("flow-enabled-toggle");
   await expect(page.getByTestId("flow-activation-reason")).toContainText("Account not authorized · HTTP 403");
   await expect(toggle).toBeDisabled();
@@ -436,15 +442,12 @@ test("two active flows: this toggle manages only its own flow; the other stays O
   const s = multi({ flows: { default: [2, 1], other_flow: [5, 4] }, active: { other_flow: 4, default: 2 } });
   const dialogs = acceptDialogs(page);
   await mockMultiFlows(page, s);
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   const toggle = page.getByTestId("flow-enabled-toggle");
   const line = page.getByTestId("flow-live-revision");
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await expect(line).toHaveText("الإصدار المباشر: v2 · أحدث منشور: v2");
   await expect(line).toHaveAttribute("data-flow-key", "default");
-  // Neutral note: flows never switch the main chatbot off.
-  await expect(page.getByTestId("flow-chatbot-note")).toContainText("المساعد الذكي يواصل الرد");
-  await expect(page.getByTestId("flow-chatbot-note")).toHaveAttribute("title", /The AI chatbot keeps answering/);
   // OFF: only this flow is deactivated.
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
@@ -463,7 +466,7 @@ test("two active flows: this toggle manages only its own flow; the other stays O
   expect(s.calls.filter((c) => c.flowKey === "other_flow")).toHaveLength(0);
   expect(dialogs).toHaveLength(2);
   // The panel lists every active flow with ITS OWN revision.
-  await page.getByTestId("flow-publications").click();
+  await openOperatorPublications(page);
   const dialog = page.getByRole("dialog", { name: "الإصدارات المنشورة" });
   await dialog.getByRole("combobox").first().selectOption("22222222-2222-4222-8222-222222222222");
   const items = dialog.getByTestId("flow-active-server-item");
@@ -478,9 +481,11 @@ test("a new local flow (own key) activates while two other flows stay active; no
   const s = multi({ flows: { default: [2], other_flow: [5, 4] }, active: { default: 2, other_flow: 4 }, localRevisions: [3] });
   const dialogs = acceptDialogs(page);
   await mockMultiFlows(page, s);
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   await expect(page.getByTestId("flow-enabled-toggle")).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("button", { name: "إنشاء تدفق جديد" }).click();
+  await closeAdvanced(page);
+  await moreAction(page, "إنشاء تدفق جديد");
+  await openAdvanced(page);
   const toggle = page.getByTestId("flow-enabled-toggle");
   const line = page.getByTestId("flow-live-revision");
   // Its own server key: OFF although two other flows are ON.
@@ -501,7 +506,7 @@ test("old server compatibility: catalog without activeFlows still resolves, show
   const s = multi({ flows: { [LIVE]: [4, 3, 2, 1] }, active: { [LIVE]: 2 }, legacyCatalog: true });
   acceptDialogs(page);
   await mockMultiFlows(page, s);
-  await page.goto("/milanochat/#/flows");
+  await gotoAdvanced(page);
   const toggle = page.getByTestId("flow-enabled-toggle");
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("flow-live-revision")).toHaveText("الإصدار المباشر: v2 · أحدث منشور: v4");

@@ -94,7 +94,7 @@ test("a draft with an unsupported trigger: check list, preview and Publish all s
 
   await page.goto("/milanochat/#/flows");
   // 1) the check list reports the trigger as an error
-  await page.locator(".fs-chip-btn").click();
+  await page.getByTestId("flow-issues").click(); // header issues indicator
   await expect(page.locator(".fs-issues")).toContainText("بداية الأتمتة غير مدعوم");
   // 2) the preview stops at it and never claims completion
   await page.getByRole("button", { name: /تجربة/ }).click();

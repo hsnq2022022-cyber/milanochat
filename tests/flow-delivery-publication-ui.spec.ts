@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { openOperatorPublications } from "./flowHeader";
 
 /**
  * Requires a Supabase-configured build with a FAKE host so no real network is used:
@@ -125,7 +126,7 @@ test("publication panel shows active, inactive and readiness states from mocked 
   });
   page.on("dialog", (d) => void d.accept());
   await page.goto("/milanochat/#/flows");
-  await page.getByTestId("flow-publications").click();
+  await openOperatorPublications(page); // operators: "⋯ > Advanced versions > Manage published revisions"
   const dialog = page.getByRole("dialog", { name: "الإصدارات المنشورة" });
   await dialog.getByRole("combobox").first().selectOption(ACCOUNT);
   const status = dialog.getByTestId("flow-active-server-status");
@@ -253,7 +254,7 @@ test("publication readiness warns when internal actions are required but not ena
     },
   });
   await page.goto("/milanochat/#/flows");
-  await page.getByTestId("flow-publications").click();
+  await openOperatorPublications(page); // operators: "⋯ > Advanced versions > Manage published revisions"
   const dialog = page.getByRole("dialog", { name: "الإصدارات المنشورة" });
   await dialog.getByRole("combobox").first().selectOption(ACCOUNT);
   await dialog.getByTestId("flow-readiness-check").click();

@@ -103,9 +103,13 @@ test("editor: operator controls only inside the isOperator block; opener and pan
   assert.equal(ui.split('data-testid="'+id+'"').length,2,id+" rendered only once");
  }
  assert.match(ui,/const isOperator=operatorStatus==="operator";/);
- assert.match(ui,/useFlowActivation\(activeFlowId,showPublications,localCommentPlatform,operatorStatus\)/);
+ assert.match(ui,/useFlowActivation\(activeFlowId,showPublications,localCommentPlatform,operatorStatus,triggerPlatform\)/);
  assert.match(ui,/useFlowCapabilities\(activation\.accountId,activeFlowId\)/);
- assert.match(ui,/<FlowPublicationPanel key=\{activeFlowId\+":"\+operatorStatus\} operator=\{isOperator\}/);
+ // "نشر" opens the customer panel for everyone; the operator panel only from "⋯ > Advanced versions".
+ assert.match(ui,/<FlowPublicationPanel key=\{activeFlowId\+":"\+operatorStatus\+":"\+showPublications\} operator=\{isOperator&&showPublications==="advanced"\}/);
+ assert.match(ui,/\{isOperator&&showAdvanced&&<div className="fs-adv-overlay"/);
+ assert.match(ui,/\{isOperator&&PUBLICATION_UI_ENABLED&&<div className="fs-more-sec">/);
+ assert.match(ui,/data-testid="flow-publications" className="fs-btn fs-btn-primary fs-publish" onClick=\{\(\)=>\{setShowMore\(false\);setShowPublications\("publish"\);\}\}/);
  assert.doesNotMatch(ui,/VITE_ENABLE_FLOW_CANARY_CONTROLS/);
 });
 

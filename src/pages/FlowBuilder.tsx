@@ -7,7 +7,7 @@ import {
 import type { Connection, Edge, XYPosition } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import "../flow/flowSkin.css";
-import { ArrowRight, Plus, Play, Save, Upload, Download, Undo2, Redo2, LayoutGrid, Trash2, AlertTriangle, CheckCircle2, X, Copy, ChevronUp, ChevronDown, Send, Sparkles } from "lucide-react";
+import { ArrowRight, Plus, Play, Save, Upload, Download, Undo2, Redo2, LayoutGrid, Trash2, AlertTriangle, CheckCircle2, X, Copy, Send, Sparkles, MoreHorizontal, History, Cloud, Wand2, Unplug, Instagram, Facebook, MessageCircle } from "lucide-react";
 import AutomationNode from "../flow/AutomationNode";
 import AutomationEdge from "../flow/AutomationEdge";
 import NodeEditor from "../flow/NodeEditor";
@@ -45,6 +45,8 @@ import { useOperatorStatus } from "../flow/useOperatorStatus";
 import { useFlowCapabilities } from "../flow/useFlowCapabilities";
 import { CapabilityGateContext, UNAVAILABLE_BADGE, accountNotice, blockGate, type Gate } from "../flow/capabilityReasons";
 import { commentTriggerProviderPlatform } from "../flow/serverPublicationValidation";
+import type { ProviderPlatform } from "../flow/serverPublicationValidation";
+import { triggerProviderPlatform } from "../flow/activationAccount";
 import { staticUnsupportedReasons, unsupportedText, validateForRuntime } from "../flow/runtimeSupport";
 
 // لا تعرض أدوات الحفظ السحابي في الإنتاج قبل تجهيز الجدول والموافقة على النشر.
@@ -55,6 +57,8 @@ const PUBLICATION_UI_ENABLED=(import.meta as ImportMeta & {env?:Record<string,st
 const nodeTypes={flowNode:AutomationNode};
 const edgeTypes={flowEdge:AutomationEdge};
 const btn="fs-btn fs-btn-ghost";
+const PLATFORM_LABEL:Record<ProviderPlatform,string>={instagram:"Instagram",facebook:"Messenger",whatsapp:"WhatsApp"};
+const PLATFORM_ICON:Record<ProviderPlatform,typeof Instagram>={instagram:Instagram,facebook:Facebook,whatsapp:MessageCircle};
 type EdgeMenu={id:string;x:number;y:number}|null;
 
 /** Steps no live engine runs: unavailable for EVERY account, whatever the capability report says. */
@@ -72,12 +76,17 @@ function Editor(){
   const [showSimulator,setShowSimulator]=useState(false),[trail,setTrail]=useState<string[]>([]);
   const [publishedPreview,setPublishedPreview]=useState<FlowDocument|null>(null);
   const [showCloudDrafts,setShowCloudDrafts]=useState(false);
-  const [showPublications,setShowPublications]=useState(false);
+  // "publish": the one-step customer Publish panel (everyone); "advanced": the operator revisions panel.
+  const [showPublications,setShowPublications]=useState<false|"publish"|"advanced">(false);
+  const [showMore,setShowMore]=useState(false),[showAdvanced,setShowAdvanced]=useState(false);
+  const moreRoot=useRef<HTMLDivElement>(null),moreButton=useRef<HTMLButtonElement>(null);
   const [showAi,setShowAi]=useState(false);
   // Comment flows may target a Facebook Page account (server decides; UI hint only).
   // The local document describes the server flow only when serverKey===activeFlowId;
   // the hook applies this platform to canActivate only in that case.
   const localCommentPlatform=useMemo(()=>commentTriggerProviderPlatform(doc),[doc]);
+  // The flow's own channel (messenger -> facebook): the account is picked automatically from it.
+  const triggerPlatform=useMemo(()=>triggerProviderPlatform(doc),[doc]);
   // Server-decided (operator_status): operator controls render ONLY for "operator";
   // "loading" and every failure hide them. The server refuses operator actions
   // for everyone else, so this is UI hiding only, never the security boundary.
@@ -85,7 +94,7 @@ function Editor(){
   const isOperator=operatorStatus==="operator";
   // activeFlowId is the LOCAL editor id; the hook resolves the real server flow_key
   // (operator only; customers get the account from `accounts` alone).
-  const {state:activation,toggle:toggleActivation,updateToLatest,activateRevision}=useFlowActivation(activeFlowId,showPublications,localCommentPlatform,operatorStatus);
+  const {state:activation,toggle:toggleActivation,updateToLatest,activateRevision}=useFlowActivation(activeFlowId,showPublications,localCommentPlatform,operatorStatus,triggerPlatform);
   // Explicit revision choice (never defaults to latest); cleared when the managed server flow changes.
   const [selectedRevision,setSelectedRevision]=useState<number|null>(null);
   useEffect(()=>{setSelectedRevision(null);},[activation.serverKey]);
@@ -97,7 +106,6 @@ function Editor(){
   const editingOwnServerFlow=activation.serverKey===activeFlowId;
   const activeEnabled=activation.phase==="ready"&&activation.active;
   const activationLocked=activation.phase!=="ready"||activation.busy||(!activation.active&&!activation.canActivate);
-  const [toolbarCollapsed,setToolbarCollapsed]=useState(false);
   const [language,setLanguage]=useState<FlowLanguage>("ar");
   const t=(key:Parameters<typeof flowText>[0])=>flowText(key,language);
   const [isCompact,setIsCompact]=useState(()=>typeof window!=="undefined"&&window.innerWidth<768);
@@ -111,6 +119,12 @@ function Editor(){
   const errors=useMemo(()=>issues.filter(issue=>issue.severity==="error"),[issues]);
   const warnings=useMemo(()=>issues.filter(issue=>issue.severity==="warning"),[issues]);
   const recovery=useMemo(()=>getLibraryRecoveryReport(),[]);
+  useEffect(()=>{
+    if(!showMore)return;
+    const outside=(e:PointerEvent)=>{if(!moreRoot.current?.contains(e.target as Node))setShowMore(false);};
+    document.addEventListener("pointerdown",outside);
+    return()=>document.removeEventListener("pointerdown",outside);
+  },[showMore]);
   const [protectStoredLibrary,setProtectStoredLibrary]=useState(recovery.messages.length>0);
 
   useEffect(()=>{
@@ -338,50 +352,105 @@ function Editor(){
     ?{saved:"محفوظ في المتصفح",saving:"جارٍ الحفظ…",paused:"الحفظ التلقائي متوقف",failed:"تعذّر الحفظ — استخدم التصدير"}[saveState]
     :{saved:"Saved in browser",saving:"Saving…",paused:"Autosave paused",failed:"Save failed — use Export"}[saveState];
   const paletteAnchored=!!addRequest&&!addRequest.source;
+  // Leaving the builder (back link, channels link) asks first when work is not saved yet.
+  const confirmLeave=(e:{preventDefault:()=>void})=>{if(unsaved&&!window.confirm(LEAVE_CONFIRM_TEXT[language]))e.preventDefault();};
+  const issueCount=errors.length||warnings.length;
+  const issueTone=errors.length?"is-error":warnings.length?"is-warning":"is-ok";
+  const PlatformIcon=triggerPlatform?PLATFORM_ICON[triggerPlatform]:null;
+  const platformName=triggerPlatform?PLATFORM_LABEL[triggerPlatform]:"";
+  const connection=activation.accountId?"connected":activation.noAccount?"disconnected":activation.phase==="loading"?"loading":"unknown";
+  const runMenu=(fn:()=>void)=>()=>{setShowMore(false);fn();};
+  const createFromMenu=runMenu(createNewFlow),blankFromMenu=runMenu(createBlankFlow);
+  const duplicateFlow=runMenu(()=>{
+    // duplicateFlow returns null at the 30-flow cap: never report success then.
+    const copy=store().duplicateFlow();
+    setNotice((copy?DUPLICATE_OK_TEXT:DUPLICATE_LIMIT_TEXT)[language]);
+  });
+  const deleteFlow=runMenu(()=>{
+    if(!window.confirm("سيُحذف هذا التدفق المحلي. قد تكون أزرار في تدفقات أخرى مرتبطة به. هل تريد المتابعة؟"))return;
+    store().deleteFlow(activeFlowId);setNotice("حُذف التدفق المحلي.");
+  });
+  const saveNow=runMenu(()=>{
+    if(protectStoredLibrary&&!window.confirm("المكتبة المحلية تحتوي بيانات تالفـة أو غير قابلة للاسترجاع. الحفظ الآن سيستبدل الأصل؛ يُنصح بأخذ نسخة احتياطية أولًا. هل تريد المتابعة؟"))return;
+    try{
+      localStorage.setItem(SAVE_KEY,JSON.stringify(doc));
+      saveLibrary(snapshotLibrary(activeFlowId,doc,flows));
+      setProtectStoredLibrary(false);setNotice("حُفظت المسودة ومكتبة التدفقات في متصفحك.");
+    }catch{setNotice("تعذر الحفظ؛ استخدم التصدير.");}
+  });
 
   return <div dir={language==="ar"?"rtl":"ltr"} className="flow-skin flex h-[100dvh] flex-col">
-    <header className={"fs-topbar"+(toolbarCollapsed?" is-collapsed":"")}>
-      <div className="fs-tb-main">
-        <a className="fs-ibtn" href="#/dashboard" aria-label={t("back")}
-          onClick={e=>{if(unsaved&&!window.confirm(LEAVE_CONFIRM_TEXT[language]))e.preventDefault();}}><ArrowRight size={20}/></a>
+    <header className="fs-topbar" data-testid="flow-header" data-save-state={saveState}>
+      <div className="fs-tb-main" data-testid="flow-header-row">
+        <a className="fs-ibtn" href="#/dashboard" aria-label={t("back")} onClick={confirmLeave}><ArrowRight size={20}/></a>
         <div className="fs-tb-name">
-          <p className="fs-tb-cap"><span className="truncate">{t("designer")}</span></p>
           <input className="fs-name-input" aria-label={t("name")} maxLength={100} value={doc.name} onChange={e=>store().rename(e.target.value)}/>
+          {PlatformIcon&&(connection==="disconnected"
+            ?<a href="#/dashboard?tab=channels" data-testid="flow-channel-badge" data-state="disconnected" className="fs-ch-badge is-off"
+              title={t("connectChannel")} onClick={confirmLeave}>
+              <Unplug size={13} aria-hidden="true"/><span className="truncate">{platformName+" · "+t("notConnected")}</span></a>
+            :<span data-testid="flow-channel-badge" data-state={connection} className={"fs-ch-badge is-"+connection}
+              title={connection==="unknown"?(activation.reason||t("channelUnknown")):connection==="loading"?t("channelChecking"):undefined}>
+              <PlatformIcon size={13} aria-hidden="true"/><span className="truncate">{platformName+(connection==="connected"&&activation.accountName?" · "+activation.accountName:"")}</span>
+              {connection==="loading"&&<span className="sr-only">{t("channelChecking")}</span>}
+            </span>)}
         </div>
         <FlowSwitcher flows={flows} activeFlowId={activeFlowId} activeName={doc.name} liveDoc={doc} language={language} onSwitch={switchTo} onCreate={createNewFlow} onBlank={createBlankFlow}/>
-        {PUBLICATION_UI_ENABLED&&<button type="button" data-testid="flow-publications" className="fs-btn fs-btn-primary fs-publish" onClick={()=>setShowPublications(true)}>
-          <Send size={16}/><span className="sm:hidden">{t("publish")}</span><span className="hidden sm:inline">{isOperator?(language==="en"?"Published revisions":"الإصدارات المنشورة"):t("publish")}</span></button>}
-        <button type="button" className="fs-ibtn fs-tb-toggle" aria-label={toolbarCollapsed?t("expand"):t("collapse")} aria-expanded={!toolbarCollapsed} onClick={()=>setToolbarCollapsed(v=>!v)}>
-          {toolbarCollapsed?<ChevronDown size={18}/>:<ChevronUp size={18}/>} <span className="hidden lg:inline">{toolbarCollapsed?t("showTools"):t("hideTools")}</span>
+        <button type="button" data-testid="flow-issues" className={"fs-ibtn fs-issues-btn "+issueTone} title={t("check")}
+          aria-label={t("check")+" — "+(language==="en"?errors.length+" errors, "+warnings.length+" warnings":errors.length+" أخطاء، "+warnings.length+" تحذيرات")}
+          aria-expanded={showIssues} onClick={()=>setShowIssues(v=>!v)}>
+          {errors.length?<AlertTriangle size={18}/>:<CheckCircle2 size={18}/>}
+          {issueCount>0&&<span className="fs-count" aria-hidden="true">{issueCount>99?"99+":issueCount}</span>}
         </button>
+        {PUBLICATION_UI_ENABLED&&<button type="button" data-testid="flow-publications" className="fs-btn fs-btn-primary fs-publish" onClick={()=>{setShowMore(false);setShowPublications("publish");}}>
+          <Send size={16} aria-hidden="true"/><span>{t("publish")}</span></button>}
+        <div className="fs-more" ref={moreRoot} onKeyDown={e=>{if(e.key==="Escape"&&showMore){e.stopPropagation();setShowMore(false);moreButton.current?.focus();}}}>
+          <button ref={moreButton} type="button" data-testid="flow-more-menu" className="fs-ibtn fs-more-btn" aria-label={t("more")} title={t("more")}
+            aria-haspopup="dialog" aria-expanded={showMore} onClick={()=>setShowMore(v=>!v)}><MoreHorizontal size={20}/></button>
+          {showMore&&<div role="dialog" aria-label={t("more")} data-testid="flow-more-list" className="fs-more-pop">
+            <div className="fs-more-sec">
+              <label className="fs-more-label" htmlFor="flow-ui-language">{t("language")}</label>
+              <select id="flow-ui-language" data-testid="flow-ui-language" dir="ltr" className="fs-select w-full"
+                value={language} onChange={e=>setLanguage(e.target.value as FlowLanguage)}>
+                <option value="ar">العربية</option><option value="en">English</option>
+              </select>
+            </div>
+            <div className="fs-more-sec" data-testid="flow-toolbar-actions">
+              <span className="fs-more-label">{t("flowsSection")}</span>
+              <select className="fs-select w-full" aria-label={t("select")} value={activeFlowId} onChange={e=>{setShowMore(false);switchTo(e.target.value);}}>
+                {flows.map(f=><option key={f.id} value={f.id}>{f.id===activeFlowId?doc.name:f.doc.name}</option>)}
+              </select>
+              <button type="button" className="fs-more-item" onClick={createFromMenu}><Plus size={17} aria-hidden="true"/>{t("create")}</button>
+              <button type="button" className="fs-more-item" onClick={blankFromMenu}><LayoutGrid size={17} aria-hidden="true"/>{t("blank")}</button>
+              <button type="button" className="fs-more-item" onClick={duplicateFlow}><Copy size={17} aria-hidden="true"/>{t("duplicate")}</button>
+              <button type="button" className="fs-more-item is-danger" disabled={flows.length<2} onClick={deleteFlow}><Trash2 size={17} aria-hidden="true"/>{t("delete")}</button>
+            </div>
+            <div className="fs-more-sec">
+              <span className="fs-more-label">{t("fileSection")}</span>
+              <button type="button" className="fs-more-item" onClick={saveNow}><Save size={17} aria-hidden="true"/>{t("save")}</button>
+              <button type="button" className="fs-more-item" onClick={runMenu(exportFile)}><Download size={17} aria-hidden="true"/>{t("export")}</button>
+              <button type="button" className="fs-more-item" onClick={runMenu(()=>input.current?.click())}><Upload size={17} aria-hidden="true"/>{t("import")}</button>
+              {CLOUD_DRAFT_UI_ENABLED&&<button type="button" data-testid="flow-cloud-drafts" className="fs-more-item" onClick={runMenu(()=>setShowCloudDrafts(true))}><Cloud size={17} aria-hidden="true"/>{t("cloudDrafts")}</button>}
+              <button type="button" className="fs-more-item" title={t("arrange")} onClick={runMenu(arrange)}><Wand2 size={17} aria-hidden="true"/>{t("arrange")}</button>
+            </div>
+            {/* Operators only (server-decided); the server still refuses operator actions for everyone else. */}
+            {isOperator&&PUBLICATION_UI_ENABLED&&<div className="fs-more-sec">
+              <button type="button" data-testid="flow-advanced-versions" className="fs-more-item" onClick={runMenu(()=>setShowAdvanced(true))}><History size={17} aria-hidden="true"/>{t("advancedVersions")}</button>
+            </div>}
+          </div>}
+        </div>
       </div>
-      <div className="fs-tb-sub" aria-hidden={toolbarCollapsed||undefined}><div className="fs-tb-sub-in">
-        <div className="fs-tb-row fs-scroll-row">
-          <span className={"fs-status is-"+saveState} role="status" aria-live="polite"><i className="fs-dot" aria-hidden="true"/>{saveLabel}</span>
-          <label className="sr-only" htmlFor="flow-ui-language">{t("language")}</label>
-          <select id="flow-ui-language" data-testid="flow-ui-language" dir="ltr" aria-label={t("language")}
-            className="fs-select fs-lang"
-            value={language} onChange={e=>setLanguage(e.target.value as FlowLanguage)}>
-            <option value="ar">العربية</option><option value="en">English</option>
-          </select>
+    </header>
+    <input ref={input} className="hidden" type="file" accept=".json,application/json" onChange={e=>{void importFile(e.target.files?.[0]);e.target.value="";}}/>
+    {saveState==="failed"&&<p role="alert" data-testid="flow-save-warning" className="fs-status is-failed fs-save-warn"><i className="fs-dot" aria-hidden="true"/>{saveLabel}</p>}
+    {isOperator&&showAdvanced&&<div className="fs-adv-overlay" onClick={()=>setShowAdvanced(false)}>
+      <section role="dialog" aria-modal="true" aria-label={t("advancedVersions")} data-testid="flow-advanced-panel" className="fs-popover fs-adv"
+        dir={language==="ar"?"rtl":"ltr"} onClick={e=>e.stopPropagation()} onKeyDown={e=>{if(e.key==="Escape"){e.stopPropagation();setShowAdvanced(false);}}}>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="fs-display text-lg">{t("advancedVersions")}</h2>
+          <button type="button" autoFocus className="fs-ibtn fs-ibtn-sm" aria-label={t("closeLabel")} onClick={()=>setShowAdvanced(false)}><X size={18}/></button>
         </div>
-        <div className="fs-tb-row fs-scroll-row" data-testid="flow-toolbar-actions">
-          <select className="fs-select fs-flow-select" aria-label={t("select")} value={activeFlowId} onChange={e=>switchTo(e.target.value)}>
-            {flows.map(f=><option key={f.id} value={f.id}>{f.id===activeFlowId?doc.name:f.doc.name}</option>)}
-          </select>
-          <button className={btn} title={t("create")} aria-label={t("create")} onClick={createNewFlow}><Plus size={16}/></button>
-          <button className={btn} title={t("blank")} aria-label={t("blank")} onClick={createBlankFlow}><LayoutGrid size={16}/> <span className="hidden sm:inline">{t("blank")}</span></button>
-          <button className={btn} title={t("duplicate")} aria-label={t("duplicate")} onClick={()=>{
-            // duplicateFlow returns null at the 30-flow cap: never report success then.
-            const copy=store().duplicateFlow();
-            setNotice((copy?DUPLICATE_OK_TEXT:DUPLICATE_LIMIT_TEXT)[language]);
-          }}><Copy size={15}/></button>
-          <button className={btn+" fs-btn-danger"} disabled={flows.length<2} title={t("delete")} aria-label={t("delete")} onClick={()=>{
-            if(!window.confirm("سيُحذف هذا التدفق المحلي. قد تكون أزرار في تدفقات أخرى مرتبطة به. هل تريد المتابعة؟"))return;
-            store().deleteFlow(activeFlowId);setNotice("حُذف التدفق المحلي.");
-          }}><Trash2 size={15}/></button>
-        </div>
-      {!toolbarCollapsed&&<div className="fs-tb-row fs-scroll-row" data-testid="flow-toolbar-secondary">
+        <div className="fs-adv-row" data-testid="flow-toolbar-secondary">
         {/* Operator-only live controls (revisions, activation); customers publish/stop from the Publish panel. */}
         {isOperator&&<>
         <button data-testid="flow-enabled-toggle" type="button" aria-label={t("activate")} aria-pressed={activeEnabled}
@@ -428,40 +497,14 @@ function Editor(){
             {language==="en"?"Stale selection: v"+selectedRevision+" is no longer published. Choose again.":"اختيار قديم: الإصدار v"+selectedRevision+" لم يعد منشورًا. اختر من جديد."}</span>}
         </>}
         </>}
-        {activation.reason&&<span data-testid="flow-activation-reason" className="text-xs text-[#E5B54B]">{activation.reason}</span>}
-        {/* Each flow is activated independently; the main AI chatbot is never switched off by a flow. */}
-        <span data-testid="flow-chatbot-note" className="shrink-0 whitespace-nowrap text-xs text-[#BED4C9]"
-          title={"يستمر المساعد الذكي في الرد على الرسائل التي لا يتولاها أي تدفق نشط. / The AI chatbot keeps answering messages that no active flow handles."}>
-          {language==="en"?"AI chatbot still answers messages no active flow handles":"المساعد الذكي يواصل الرد على الرسائل التي لا يتولاها تدفق نشط"}
-        </span>
-        <div className="fs-grp">
-          <button className="fs-ibtn" onClick={()=>store().undo()} title={t("undo")}><Undo2 size={17}/></button>
-          <button className="fs-ibtn" onClick={()=>store().redo()} title={t("redo")}><Redo2 size={17}/></button>
         </div>
-        <button className={btn} onClick={e=>openAdd({x:e.clientX,y:e.clientY})} title={t("add")}><Plus size={16}/> <span className="hidden sm:inline">{t("addShort")}</span></button>
-        <button className={btn} onClick={arrange} title={t("arrange")}><LayoutGrid size={16}/><span className="hidden md:inline">{t("arrangeShort")}</span></button>
-        <button className={"fs-chip-btn "+(errors.length?"is-error":warnings.length?"is-warning":"is-ok")} onClick={()=>setShowIssues(v=>!v)} title={t("check")} aria-expanded={showIssues}>
-          {errors.length?<AlertTriangle size={15}/>:<CheckCircle2 size={15}/>}
-          <span className="hidden md:inline">{t("checkShort")}</span><span>{errors.length}</span><span className="fs-chip-warn">⚠ {warnings.length}</span>
-        </button>
-        <button className={btn} onClick={()=>setShowSimulator(true)}><Play size={16}/> {t("preview")}</button>
-        {CLOUD_DRAFT_UI_ENABLED&&<button data-testid="flow-cloud-drafts" className={btn} onClick={()=>setShowCloudDrafts(true)}>{language==="en"?"Cloud drafts":"مسودات سحابية"}</button>}
-        <button className={btn} onClick={exportFile}><Download size={16}/> {t("export")}</button>
-        <button className={btn} onClick={()=>input.current?.click()}><Upload size={16}/> {t("import")}</button>
-        <input ref={input} className="hidden" type="file" accept=".json,application/json" onChange={e=>{void importFile(e.target.files?.[0]);e.target.value="";}}/>
-        <button className="fs-btn fs-btn-gold" onClick={()=>{
-          if(protectStoredLibrary&&!window.confirm("المكتبة المحلية تحتوي بيانات تالفـة أو غير قابلة للاسترجاع. الحفظ الآن سيستبدل الأصل؛ يُنصح بأخذ نسخة احتياطية أولًا. هل تريد المتابعة؟"))return;
-          try{
-            localStorage.setItem(SAVE_KEY,JSON.stringify(doc));
-            saveLibrary(snapshotLibrary(activeFlowId,doc,flows));
-            setProtectStoredLibrary(false);setNotice("حُفظت المسودة ومكتبة التدفقات في متصفحك.");
-          }catch{setNotice("تعذر الحفظ؛ استخدم التصدير.");}
-        }}><Save size={16}/> {t("save")}</button>
-      </div>}
-      </div></div>
-    </header>
+        {activation.reason&&<p data-testid="flow-activation-reason" className="text-xs leading-5 text-[#E5B54B]">{activation.reason}</p>}
+        <button type="button" data-testid="flow-publications-operator" className={btn+" w-full"} onClick={()=>{setShowAdvanced(false);setShowPublications("advanced");}}>
+          <History size={16} aria-hidden="true"/> {t("manageRevisions")}</button>
+      </section>
+    </div>}
     {CLOUD_DRAFT_UI_ENABLED&&showCloudDrafts&&<CloudDraftPanel language={language} onClose={()=>setShowCloudDrafts(false)} onDirtyChange={setCloudDirty}/>}
-    {PUBLICATION_UI_ENABLED&&showPublications&&<FlowPublicationPanel key={activeFlowId+":"+operatorStatus} operator={isOperator} flowKey={activeFlowId} document={doc} language={language} onImportRevision={importPublishedRevision} onPreviewRevision={previewPublishedRevision} onClose={()=>setShowPublications(false)}/>}
+    {PUBLICATION_UI_ENABLED&&showPublications&&<FlowPublicationPanel key={activeFlowId+":"+operatorStatus+":"+showPublications} operator={isOperator&&showPublications==="advanced"} triggerPlatform={triggerPlatform} flowKey={activeFlowId} document={doc} language={language} onImportRevision={importPublishedRevision} onPreviewRevision={previewPublishedRevision} onClose={()=>setShowPublications(false)}/>}
     {recovery.messages.length>0&&<div role="alert" className="fs-recovery">
       <strong>تقرير استعادة التدفقات: </strong>{recovery.messages.join(" ")} تم استرجاع {recovery.recovered} وتجاهل {recovery.skipped}.
       {protectStoredLibrary&&<span className="mr-2 font-bold">الحفظ التلقائي متوقف لحماية بيانات المكتبة الأصلية؛ استخدم «تصدير» قبل تأكيد الحفظ اليدوي.</span>}
@@ -522,8 +565,14 @@ function Editor(){
         </FlowIssuesContext.Provider>
         </CapabilityGateContext.Provider>
         <WorkspaceTools language={language}/>
-        <button type="button" data-testid="ai-flow-fab" className="fs-ai-fab nodrag nopan" aria-haspopup="dialog" onClick={()=>setShowAi(true)}>
-          <Sparkles size={18} aria-hidden="true"/><span>مساعد الذكاء الاصطناعي</span></button>
+        <div className="fs-canvas-actions nodrag nopan" role="toolbar" aria-label={t("canvasActions")}>
+          <button type="button" data-testid="ai-flow-fab" className="fs-cbtn is-ai" aria-haspopup="dialog" aria-label={t("aiAssistant")} title={t("aiAssistant")} onClick={()=>setShowAi(true)}>
+            <Sparkles size={19} aria-hidden="true"/></button>
+          <button type="button" data-testid="flow-test" className="fs-cbtn" aria-label={t("preview")} title={t("preview")} onClick={()=>setShowSimulator(true)}><Play size={18} aria-hidden="true"/></button>
+          <span className="fs-cbtn-sep" aria-hidden="true"/>
+          <button type="button" className="fs-cbtn" aria-label={t("undoShort")} title={t("undo")} onClick={()=>store().undo()}><Undo2 size={18} aria-hidden="true"/></button>
+          <button type="button" className="fs-cbtn" aria-label={t("redoShort")} title={t("redo")} onClick={()=>store().redo()}><Redo2 size={18} aria-hidden="true"/></button>
+        </div>
 
         <button className="fs-fab nodrag" title={t("add")} aria-label={t("openAdd")} aria-expanded={paletteAnchored} onClick={e=>{if(paletteAnchored){closeAdd();return;}openAdd({x:e.clientX,y:e.clientY});}}><Plus size={28}/></button>
         {showIssues&&<div className="fs-popover fs-issues">

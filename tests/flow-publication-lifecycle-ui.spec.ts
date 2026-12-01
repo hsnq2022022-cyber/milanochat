@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { openOperatorPublications } from "./flowHeader";
 
 /**
  * Same fake-host guard as flow-delivery-publication-ui.spec.ts:
@@ -72,7 +73,7 @@ function server(state: { active: number | null }, opts: { canActivate?: boolean;
 async function openPanel(page: Page) {
   page.on("dialog", (d) => void d.accept());
   await page.goto("/milanochat/#/flows");
-  await page.getByTestId("flow-publications").click();
+  await openOperatorPublications(page); // operators: "⋯ > Advanced versions > Manage published revisions"
   const dialog = page.getByRole("dialog", { name: "الإصدارات المنشورة" });
   await dialog.getByRole("combobox").first().selectOption(ACCOUNT);
   await dialog.getByRole("button", { name: "عرض الإصدارات" }).click();

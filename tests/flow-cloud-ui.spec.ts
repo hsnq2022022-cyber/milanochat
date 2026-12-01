@@ -1,10 +1,12 @@
 import { test, expect } from "@playwright/test";
+import { openMore } from "./flowHeader";
 
 // The button exists only in builds with VITE_ENABLE_CLOUD_FLOW_DRAFTS=true; playwright.config.ts sets it for the dev server (as CI and deploy do).
 
 test("cloud draft preview requires explicit action and never overwrites local flows", async ({ page }) => {
   await page.goto("/milanochat/#/flows");
-  const button = page.getByTestId("flow-cloud-drafts");
+  // Cloud drafts live in the "⋯" menu (still behind the build flag).
+  const button = (await openMore(page)).getByTestId("flow-cloud-drafts");
   await expect(button).toBeVisible();
   await expect(page.getByRole("dialog", { name: "المسودات السحابية" })).toHaveCount(0);
 
