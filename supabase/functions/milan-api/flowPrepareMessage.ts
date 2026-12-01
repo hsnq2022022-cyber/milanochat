@@ -17,7 +17,20 @@ export function v2EngineAvailable(platform:string):boolean{
  let mode="";
  try{mode=Deno.env.get("FLOW_RUNTIME_MODE")??"";}catch{return false;}
  if(mode==="off")return false;
- return mode==="message_only"||platform==="instagram";
+ return mode==="message_only"||v2ProductionPlatform(platform);
+}
+
+/**
+ * Platforms the V2 engine answers for a production-approved account:
+ * Instagram (unchanged); WhatsApp / Facebook Messenger only while
+ * FLOW_MULTICHANNEL_ENABLED is on (the same flag and platform rule as the
+ * durable ingress and flow-publication's activation gate). Fail closed: no
+ * Deno runtime or any error = Instagram only.
+ */
+export function v2ProductionPlatform(platform:string):boolean{
+ if(platform==="instagram")return true;
+ if(platform!=="whatsapp"&&platform!=="facebook")return false;
+ try{return Deno.env.get("FLOW_MULTICHANNEL_ENABLED")==="true";}catch{return false;}
 }
 
 export type PrepareOptions={
@@ -70,7 +83,8 @@ export async function prepareSimpleFlowReply(
   if(mode!=="message_only"){
    // No environment flag is required for an approved production account,
    // but BOTH independent database switches and operator approval are.
-   if(platform!=="instagram")return null;
+   // Instagram; WhatsApp / Facebook only with FLOW_MULTICHANNEL_ENABLED on.
+   if(!v2ProductionPlatform(platform))return null;
    const [global,tenant]=await Promise.all([
     sb.from("automation_flow_global_switch").select("enabled")
       .eq("singleton",true).maybeSingle(),

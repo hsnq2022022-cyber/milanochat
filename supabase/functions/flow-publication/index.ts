@@ -6,7 +6,7 @@
 import {workersReleased} from "../_shared/workerRelease.ts";
 import {createClient} from "npm:@supabase/supabase-js@2";
 import {
- preparePublishedDocument,productionActivationAuthorized,testModeActivationAuthorized,
+ preparePublishedDocument,productionActivationAuthorized,productionDmActivationAuthorized,testModeActivationAuthorized,
  UUID_REGEX,VALID_FLOW_KEY,type ProviderPlatform,
  messageScopeActivationProblem,MESSAGE_SCOPE_PROBLEM_MESSAGES,runtimeUnsupportedRejection
 } from "../../../src/flow/serverPublicationValidation.ts";
@@ -24,7 +24,7 @@ import {evaluateActivationGates} from "./activationGates.ts";
 import {durableRegistryStatus,durableRuntimeAccepts,REGISTRY_MESSAGES} from "./registryGate.ts";
 import {activeFlowRuntimeNotes} from "./activeRuntimeStatus.ts";
 import {deriveRequirements} from "../../../src/flow/requirements.ts";
-import {notLiveReason,savedNotLive,registryCodeOf} from "./publishLive.ts";
+import {notLiveReason,savedNotLive,registryCodeOf,specificNotLiveReason} from "./publishLive.ts";
 import {parseOperatorAllowlist,isOperator,isCustomerAction} from "./operatorAuth.ts";
 import type {FlowDocument} from "../../../src/flow/model.ts";
 
@@ -50,6 +50,49 @@ const commentSwitches=()=>({
  commentAutomationEnabled:env("FLOW_COMMENT_AUTOMATION_ENABLED")==="true",
  multichannelEnabled:env("FLOW_MULTICHANNEL_ENABLED")==="true"
 });
+
+/**
+ * Account-scoped, read-only capability report (the `capabilities` action and
+ * publish_live's specific not-live reason). The same gate inputs as the
+ * activate action; only booleans/reason codes come out. null = a read failed
+ * (fail closed: the caller reports unavailable). Never mutates.
+ */
+async function readCapabilityReport(client:{from:(t:string)=>any},
+ scope:{tenantId:string;accountId:string;platform:ProviderPlatform},
+ tenant:{is_active?:unknown},
+ account:{is_active?:unknown;agent_enabled?:unknown;auto_reply?:unknown}
+):Promise<ReturnType<typeof capabilityAvailability>|null>{
+ const [globalSwitch,tenantSwitch]=await Promise.all([
+  client.from("automation_flow_global_switch").select("enabled")
+   .eq("singleton",true).maybeSingle(),
+  client.from("automation_flow_tenant_switches")
+   .select("enabled,test_only,production_approved").eq("tenant_id",scope.tenantId).maybeSingle()
+ ]);
+ if(globalSwitch.error||tenantSwitch.error)return null;
+ const registry=await durableRegistryStatus(client,scope);
+ if(registry==="unavailable")return null;
+ const switches=commentSwitches();
+ return capabilityAvailability({platform:scope.platform,
+  tenantActive:tenant.is_active===true,accountActive:account.is_active===true,
+  agentEnabled:account.agent_enabled===true,autoReply:account.auto_reply===true,
+  globalEnabled:globalSwitch.data?.enabled===true,tenantEnabled:tenantSwitch.data?.enabled===true,
+  productionApproved:tenantSwitch.data?.production_approved===true,
+  testOnly:tenantSwitch.data?.test_only===true,
+  activationReady:env("FLOW_DURABLE_ACTIVATION_READY")==="true",
+  durableIngress:env("FLOW_DURABLE_INGRESS_ENABLED")==="true",
+  canaryMatched:durableRuntimeAccepts(registry),
+  operatorReleased:workersReleased(env),
+  outboxEnabled:env("FLOW_OUTBOX_SEND_ENABLED")==="true",
+  atomicDebitReady:env("FLOW_ATOMIC_CONSUME_READY")==="true",
+  encryptionConfigured:env("FIELD_ENCRYPTION_KEY").length>0,
+  richButtons:env("FLOW_RICH_BUTTONS_ENABLED")==="true",
+  scheduler:env("FLOW_DURABLE_SCHEDULER_ENABLED")==="true",
+  internalActions:env("FLOW_INTERNAL_ACTIONS_ENABLED")==="true",
+  mediaAllowed:mediaActivationAllowed(parseCapabilities(env("FLOW_ACTIVATION_CAPABILITIES")),
+   env("FLOW_MEDIA_SEND_ENABLED")==="true"),
+  aiStep:aiStepEnabled(env),
+  commentAutomation:switches.commentAutomationEnabled,multichannel:switches.multichannelEnabled});
+}
 
 /** Canary capability set: trigger:keyword follows trigger:message (same V2 engine). */
 export {withKeywordTrigger} from "./activationGates.ts";
@@ -211,7 +254,7 @@ export async function handleFlowPublication(req:Request,
   if(request.action==="accounts"){
    const [accounts,globalSwitch,tenantSwitch]=await Promise.all([
     client.from("channel_accounts")
-     .select("id,platform,is_active,agent_enabled,auto_reply")
+     .select("id,platform,is_active,agent_enabled,auto_reply,ai_enabled")
      .eq("tenant_id",tenant.id).limit(100),
     client.from("automation_flow_global_switch").select("enabled")
      .eq("singleton",true).maybeSingle(),
@@ -222,16 +265,20 @@ export async function handleFlowPublication(req:Request,
     return error("Account list unavailable",503);
    const switches=commentSwitches();
    const visible=(accounts.data??[]).filter((a:{platform:unknown})=>hasPlatform(a.platform))
-    .map((a:{id:string;platform:ProviderPlatform;is_active:boolean;agent_enabled:boolean;auto_reply:boolean})=>{
+    .map((a:{id:string;platform:ProviderPlatform;is_active:boolean;agent_enabled:boolean;auto_reply:boolean;ai_enabled?:unknown})=>{
       const accountReady=tenant.is_active===true&&a.is_active===true&&
        a.agent_enabled===true&&a.auto_reply===true;
       return {
        id:a.id,platform:a.platform,is_active:a.is_active,
-       // Unchanged: DM (any flow) activation for this account.
+       // Read only, this tenant's own account: false = Flow-only (the AI assistant never
+       // answers; messageRouting.ts aiAllowed). Absent/null in the row = true (AI on), as there.
+       ai_enabled:a.ai_enabled!==false,
+       // DM (any flow) activation for this account: Instagram, or WhatsApp / Facebook
+       // under FLOW_MULTICHANNEL_ENABLED (the activate action's rule, activationGates.ts).
        // ADR-011 Q1: also true for database test mode (basic flow set).
        canActivate:accountReady&&
-        (productionActivationAuthorized(a.platform,globalSwitch.data?.enabled,
-         tenantSwitch.data?.enabled,tenantSwitch.data?.production_approved)||
+        (productionDmActivationAuthorized(a.platform,globalSwitch.data?.enabled,
+         tenantSwitch.data?.enabled,tenantSwitch.data?.production_approved,switches.multichannelEnabled)||
          testModeActivationAuthorized(a.platform,globalSwitch.data?.enabled,
          tenantSwitch.data?.enabled,tenantSwitch.data?.test_only,
          tenantSwitch.data?.production_approved)),
@@ -267,36 +314,8 @@ export async function handleFlowPublication(req:Request,
   // codes leave the server (never env names/values, never other ids). Any read
   // error fails closed (503, nothing reported as available). Never mutates.
   if(action==="capabilities"){
-   const [globalSwitch,tenantSwitch]=await Promise.all([
-    client.from("automation_flow_global_switch").select("enabled")
-     .eq("singleton",true).maybeSingle(),
-    client.from("automation_flow_tenant_switches")
-     .select("enabled,test_only,production_approved").eq("tenant_id",scope.tenantId).maybeSingle()
-   ]);
-   if(globalSwitch.error||tenantSwitch.error)return error("Capabilities unavailable",503);
-   const registry=await durableRegistryStatus(client,scope);
-   if(registry==="unavailable")return error("Capabilities unavailable",503);
-   const switches=commentSwitches();
-   const report=capabilityAvailability({platform:scope.platform,
-    tenantActive:tenant.is_active===true,accountActive:account.is_active===true,
-    agentEnabled:account.agent_enabled===true,autoReply:account.auto_reply===true,
-    globalEnabled:globalSwitch.data?.enabled===true,tenantEnabled:tenantSwitch.data?.enabled===true,
-    productionApproved:tenantSwitch.data?.production_approved===true,
-    testOnly:tenantSwitch.data?.test_only===true,
-    activationReady:env("FLOW_DURABLE_ACTIVATION_READY")==="true",
-    durableIngress:env("FLOW_DURABLE_INGRESS_ENABLED")==="true",
-    canaryMatched:durableRuntimeAccepts(registry),
-    operatorReleased:workersReleased(env),
-    outboxEnabled:env("FLOW_OUTBOX_SEND_ENABLED")==="true",
-    atomicDebitReady:env("FLOW_ATOMIC_CONSUME_READY")==="true",
-    encryptionConfigured:env("FIELD_ENCRYPTION_KEY").length>0,
-    richButtons:env("FLOW_RICH_BUTTONS_ENABLED")==="true",
-    scheduler:env("FLOW_DURABLE_SCHEDULER_ENABLED")==="true",
-    internalActions:env("FLOW_INTERNAL_ACTIONS_ENABLED")==="true",
-    mediaAllowed:mediaActivationAllowed(parseCapabilities(env("FLOW_ACTIVATION_CAPABILITIES")),
-     env("FLOW_MEDIA_SEND_ENABLED")==="true"),
-    aiStep:aiStepEnabled(env),
-    commentAutomation:switches.commentAutomationEnabled,multichannel:switches.multichannelEnabled});
+   const report=await readCapabilityReport(client,scope,tenant,account);
+   if(!report)return error("Capabilities unavailable",503);
    return respond({ok:true,platform:scope.platform,capabilities:report.capabilities,canPublish:report.canPublish});
   }
 
@@ -466,9 +485,20 @@ export async function handleFlowPublication(req:Request,
    const created=await createRevision(client,scope,flowKey,doc);
    if(!created.ok)return created.response;
    const revision=created.revision;
-   if(!gate.ok||unsupported)
-    return respond(savedNotLive(revision,notLiveReason(gate.ok?null:gate,unsupported),
+   if(!gate.ok||unsupported){
+    let reason=notLiveReason(gate.ok?null:gate,unsupported);
+    // A generic "some features unavailable" refusal is replaced by WHAT is unavailable
+    // (the editor's own capability report for this account); read failures keep it generic.
+    if(reason==="not_enabled"){
+     try{
+      const report=await readCapabilityReport(client,scope,tenant,account);
+      if(report)reason=specificNotLiveReason(
+       deriveRequirements(doc,scope.platform,report.capabilities).unavailable)??reason;
+     }catch{/* keep not_enabled */}
+    }
+    return respond(savedNotLive(revision,reason,
      unsupported?undefined:registryCodeOf(gate.ok?null:gate)));
+   }
    try{
     const {data:enabled,error:dbError}=await client.rpc("flow_activate_revision",{
      p_tenant_id:scope.tenantId,p_account_id:scope.accountId,

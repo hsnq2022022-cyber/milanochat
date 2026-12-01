@@ -789,7 +789,8 @@ const MAX_TRIGGER_TEXT_SERVER=()=>MAX_INBOUND_TEXT;
 // ============================================ A-2: capabilities and gates
 test("A-2: trigger:keyword is in the production V2 set and follows trigger:message for the canary; no channel is opened",async()=>{
  const src=readFileSync("supabase/functions/flow-publication/activationGates.ts","utf8");
- assert.match(src,/new Set<FlowCapability>\(\["execution-engine","instagram","trigger:message","trigger:keyword","message:text","condition"\]\)/);
+ assert.match(src,/new Set<FlowCapability>\(\["execution-engine",DOCUMENT_CHANNEL\[scope\.platform\],"trigger:message","trigger:keyword","message:text","condition"\]\)/);
+ assert.match(src,/const DOCUMENT_CHANNEL:Record<ProviderPlatform,FlowCapability>=\{instagram:"instagram",facebook:"messenger",whatsapp:"whatsapp"\};/);
  assert.deepEqual([...withKeywordTrigger(new Set(["trigger:message"] as any))].sort(),["trigger:keyword","trigger:message"]);
  // Facebook / WhatsApp keyword flows: V2 off without FLOW_RUNTIME_MODE=message_only, durable off without multichannel
  await withEnv({},async()=>{
@@ -808,7 +809,9 @@ test("A-2: trigger:keyword is in the production V2 set and follows trigger:messa
  const ingress=readFileSync("supabase/functions/milan-api/flowDurableIngress.ts","utf8");
  assert.match(ingress,/return Deno\.env\.get\("FLOW_MULTICHANNEL_ENABLED"\)==="true";/);
  const v2=readFileSync("supabase/functions/milan-api/flowPrepareMessage.ts","utf8");
- assert.match(v2,/if\(platform!=="instagram"\)return null;/);
+ // V2 production platforms: Instagram; WhatsApp / Facebook only with FLOW_MULTICHANNEL_ENABLED (fail closed).
+ assert.match(v2,/if\(!v2ProductionPlatform\(platform\)\)return null;/);
+ assert.match(v2,/try\{return Deno\.env\.get\("FLOW_MULTICHANNEL_ENABLED"\)==="true";\}catch\{return false;\}/);
 });
 test("D-2: editor model validation reports the list problems in Arabic+English; a valid long list is never truncated on import",async()=>{
  const {validateDocument,importFlow}=await import("../src/flow/model.ts");

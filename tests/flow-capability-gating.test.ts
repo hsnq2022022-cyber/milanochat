@@ -64,7 +64,7 @@ test("not loaded / failed / demo / other account: never gate, never claim",()=>{
 
 test("account-wide reasons are one notice, not per-block disabling",()=>{
  for(const [inputs,code] of [[{productionApproved:false},"account_not_approved"],[{autoReply:false},"account_paused"],
-  [{platform:"whatsapp"},"channel_not_supported"]] as const){
+  [{platform:"whatsapp",multichannel:false},"channel_not_supported"]] as const){
   const s=ready(inputs as any);
   assert.equal(accountNotice(s,ACC),reasonText(code));
   for(const k of KIND_LIST)if(k!=="request")assert.equal(blockGate(at(k),s,ACC),null,code+" "+k);
@@ -78,11 +78,12 @@ test("reason catalogue: plain Arabic for every code, no technical words",()=>{
   "delay_not_enabled","internal_actions_not_enabled","media_not_enabled","ai_not_enabled","comments_not_enabled","not_supported","unavailable",
   "malformed_document","unknown_block","trigger_not_supported","trigger_channel_mismatch","pdf_not_supported","number_question_not_supported",
   "http_request_not_supported","content_blocks_not_supported","legacy_image_not_supported","button_action_not_supported",
-  "mixed_buttons_not_supported","inbound_message_condition","action_not_supported"])assert.ok(codes.has(c),c);
+  "mixed_buttons_not_supported","inbound_message_condition","action_not_supported","platform_step_not_supported"])assert.ok(codes.has(c),c);
  // every reason the server can emit has a text
  const emitted=new Set<string>();
  for(const v of [base,{...base,canaryMatched:true,scheduler:false,richButtons:false,internalActions:false,mediaAllowed:false,aiStep:false,commentAutomation:false},
-  {...base,autoReply:false},{...base,productionApproved:false},{...base,platform:"whatsapp"}])
+  {...base,autoReply:false},{...base,productionApproved:false},{...base,platform:"whatsapp"},
+  {...base,platform:"whatsapp",multichannel:false},{...base,platform:"facebook",canaryMatched:true}])
   for(const e of Object.values(capabilityAvailability(v as any).capabilities))if(e.reason)emitted.add(e.reason);
  for(const r of emitted)assert.ok(codes.has(r),r);
  const FORBIDDEN=/engine|revision|canary|operator|flag|worker|durable|runtime|readiness|\bv[2-4]\b|محرك|إصدار|الإصدار|تجريبي|مشغّل|العامل|العمال|كناري|Outbox|ingress/i;
@@ -99,4 +100,31 @@ test("reason catalogue: plain Arabic for every code, no technical words",()=>{
  assert.match(palette,/if\(gate\)\{setNotice\(gate\.text\);return;\}/,"a disabled block is never added");
  assert.doesNotMatch(palette,/\.filter\([^)]*gate/,"disabled, not hidden");
  assert.ok(CAPABILITIES.length>0);
+});
+
+test("WhatsApp / Facebook under the multichannel flag: images and buttons open, real channel limits gated per block (not account-wide)",()=>{
+ for(const platform of ["whatsapp","facebook"] as const){
+  const s=ready({platform,canaryMatched:true});
+  assert.equal(accountNotice(s,ACC),null,platform+": no account-wide notice");
+  const image=at("message");(image as any).contentBlocks=[{id:"b",type:"image",url:"https://x.supabase.co/storage/v1/object/public/flow-media/a.png"}];
+  assert.equal(blockGate(image,s,ACC),null,platform+" image");
+  const buttons=at("message");(buttons as any).options=[{id:"o",label:"A",action:"step"}];
+  assert.equal(blockGate(buttons,s,ACC),null,platform+" step buttons");
+  assert.equal(blockGate(at("question"),s,ACC),null,platform+" button question");
+  for(const k of ["condition","randomizer","goto","end"] as const)assert.equal(blockGate(at(k),s,ACC),null,platform+" "+k);
+  assert.equal(blockGate(at("action",{actionType:"set_field"}),s,ACC),null,platform+" set_field");
+  // Genuine platform limits stay visible, with their own specific text.
+  assert.equal(blockGate(at("delay"),s,ACC)?.reason,"platform_step_not_supported",platform+" delay");
+  for(const t of ["tag","notify","handoff","ai"])
+   assert.equal(blockGate(at("action",{actionType:t}),s,ACC)?.reason,"platform_step_not_supported",platform+" "+t);
+  assert.match(blockGate(at("delay"),s,ACC)!.text,/إنستغرام فقط/);
+  // Image sending still follows its own operator flag.
+  assert.equal(blockGate(image,ready({platform,canaryMatched:true,mediaAllowed:false}),ACC)?.reason,"media_not_enabled");
+  // Flag off: exactly as before (one account-wide channel notice).
+  assert.equal(accountNotice(ready({platform,canaryMatched:true,multichannel:false}),ACC),reasonText("channel_not_supported"));
+ }
+ // Instagram, every flag on: nothing gated at all (no warning triangles).
+ const ig=ready({canaryMatched:true});
+ const image=at("message");(image as any).contentBlocks=[{id:"b",type:"image",url:"https://x.supabase.co/storage/v1/object/public/flow-media/a.png"}];
+ assert.equal(blockGate(image,ig,ACC),null);assert.equal(accountNotice(ig,ACC),null);
 });

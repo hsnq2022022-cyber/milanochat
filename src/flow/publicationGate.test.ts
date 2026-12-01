@@ -76,7 +76,9 @@ test("message:image counts only with FLOW_MEDIA_SEND_ENABLED; pdf stays refused;
  assert.ok(auditFlowPublication(pdf,withMediaGate(caps,true)).issues.some(x=>x.capability==="message:pdf"));
  // The non-canary default set (flow-publication) has no media capability.
  const api=readFileSync("supabase/functions/flow-publication/activationGates.ts","utf8");
- assert.ok(api.includes(`new Set<FlowCapability>(["execution-engine","instagram","trigger:message","trigger:keyword","message:text","condition"])`));
+ // The set names the account's own document channel (instagram unchanged; messenger / whatsapp under the multichannel flag).
+ assert.ok(api.includes(`new Set<FlowCapability>(["execution-engine",DOCUMENT_CHANNEL[scope.platform],"trigger:message","trigger:keyword","message:text","condition"])`));
+ assert.ok(api.includes(`const DOCUMENT_CHANNEL:Record<ProviderPlatform,FlowCapability>={instagram:"instagram",facebook:"messenger",whatsapp:"whatsapp"};`));
 });
 test("website buttons: message:link capability required; 4 buttons or text over 640 never publishable",()=>{
  const caps=new Set(["execution-engine","instagram","trigger:message","message:text","message:link"] as const);

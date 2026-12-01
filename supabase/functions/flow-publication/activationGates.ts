@@ -13,7 +13,7 @@
 import {workersReleased} from "../_shared/workerRelease.ts";
 import {
  publicationCanActivate,testCanaryArmed,productionActivationAuthorized,testModeActivationAuthorized,
- type ProviderPlatform,
+ productionDmActivationAuthorized,type ProviderPlatform,
  messageScopeActivationProblem,MESSAGE_SCOPE_PROBLEM_MESSAGES
 } from "../../../src/flow/serverPublicationValidation.ts";
 import {flowNeedsMedia,parseCapabilities,mediaActivationAllowed,withMediaGate,
@@ -25,6 +25,8 @@ import {commentFlowPlan} from "../milan-api/commentTrigger.ts";
 import {durableRegistryStatus,registryFailure} from "./registryGate.ts";
 
 type Db={from:(table:string)=>any};
+/** Document trigger channel of an account platform (src/flow/model.ts: facebook -> messenger). */
+const DOCUMENT_CHANNEL:Record<ProviderPlatform,FlowCapability>={instagram:"instagram",facebook:"messenger",whatsapp:"whatsapp"};
 
 /** Canary capability set: trigger:keyword follows trigger:message (same V2 engine). */
 export function withKeywordTrigger(caps:Set<FlowCapability>):Set<FlowCapability>{
@@ -89,13 +91,18 @@ export async function evaluateActivationGates(input:ActivationGateInput):Promise
  const testMode=testModeActivationAuthorized(
   scope.platform,globalSwitch.data?.enabled,tenantSwitch.data?.enabled,
   tenantSwitch.data?.test_only,tenantSwitch.data?.production_approved);
- const production=productionActivationAuthorized(
+ // DM flows: Instagram as before; WhatsApp / Facebook Messenger only while
+ // FLOW_MULTICHANNEL_ENABLED is on (the runtime's own platform rule:
+ // flowDurableIngress.ts, the Outbox productionGate.ts and the SQL functions
+ // of 20261029230000). Same operator approval switches for every platform.
+ const switches=commentSwitches();
+ const production=productionDmActivationAuthorized(
   scope.platform,globalSwitch.data?.enabled,
-  tenantSwitch.data?.enabled,tenantSwitch.data?.production_approved);
+  tenantSwitch.data?.enabled,tenantSwitch.data?.production_approved,
+  switches.multichannelEnabled);
  // Platform-level comment authorization (instagram: same as production;
  // facebook: only with FLOW_COMMENT_AUTOMATION_ENABLED+FLOW_MULTICHANNEL_ENABLED;
  // whatsapp: never). It still needs a stored comment graph below.
- const switches=commentSwitches();
  const commentPlatformAuthorized=productionActivationAuthorized(
   scope.platform,globalSwitch.data?.enabled,
   tenantSwitch.data?.enabled,tenantSwitch.data?.production_approved,
@@ -131,7 +138,10 @@ export async function evaluateActivationGates(input:ActivationGateInput):Promise
  // to legacy AI or never wake up from its first delay.
  // Explicit operator gates remain independent of browser publication controls.
  const rawDocument:unknown=publication.document;
- const durableGraph=supportedDurableDocument(rawDocument);
+ // The account's own platform: WhatsApp / Facebook graphs are accepted only
+ // under FLOW_MULTICHANNEL_ENABLED with their per-platform whitelist
+ // (flowDurableIngress.ts); Instagram exactly as before.
+ const durableGraph=supportedDurableDocument(rawDocument,scope.platform);
  // Flags follow the actual nodes: buttons sender for question/button
  // messages, scheduler for delays (both for mixed graphs, none for text).
  const needs=durableGraph?durableRuntimeNeeds(rawDocument):{buttons:true,scheduler:true};
@@ -150,7 +160,7 @@ export async function evaluateActivationGates(input:ActivationGateInput):Promise
  const registryProblem=registry==="unavailable"?registryFailure(registry):null;
  if(registryProblem)return {ok:false,status:registryProblem.status,body:registryProblem.body};
  const registered=registry==="registered";
- const durableBase=production&&scope.platform==="instagram"&&durableGraph&&
+ const durableBase=production&&durableGraph&&
   env("FLOW_DURABLE_ACTIVATION_READY")==="true"&&
   env("FLOW_DURABLE_INGRESS_ENABLED")==="true"&&
   workersReleased(env)&&
@@ -188,8 +198,8 @@ export async function evaluateActivationGates(input:ActivationGateInput):Promise
  }
  // A comment flow skips the DM gating below; the caller activates it.
  if(commentFlow)return {ok:true};
- // Not a comment flow: DM gating exactly as before (facebook/whatsapp DM
- // flows are never production-authorized; only the test canary remains).
+ // Not a comment flow: DM gating (facebook/whatsapp DM flows are
+ // production-authorized only under FLOW_MULTICHANNEL_ENABLED, see above).
  if(!canary&&!production&&!testMode)
   return error("Publication activation is disabled",423);
  // V2 shape (text-only / condition): text-independent check, so a keyword
@@ -203,7 +213,7 @@ export async function evaluateActivationGates(input:ActivationGateInput):Promise
   // grants trigger:keyword too.
   const caps=canary?
    withKeywordTrigger(withMediaGate(parseCapabilities(env("FLOW_ACTIVATION_CAPABILITIES")),env("FLOW_MEDIA_SEND_ENABLED")==="true")):
-   new Set<FlowCapability>(["execution-engine","instagram","trigger:message","trigger:keyword","message:text","condition"]);
+   new Set<FlowCapability>(["execution-engine",DOCUMENT_CHANNEL[scope.platform],"trigger:message","trigger:keyword","message:text","condition"]);
   if(!publicationCanActivate(publication.document,scope.platform,caps,true))
    return error("This flow uses unsupported runtime features",422);
  }

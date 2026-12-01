@@ -22,6 +22,8 @@ export const REASON_TEXT:Record<string,Text>={
  media_not_enabled:{ar:"إرسال الصور غير متاح لحسابك حاليًا.",en:"Image sending is not enabled."},
  ai_not_enabled:{ar:"الرد بالذكاء الاصطناعي داخل التدفق غير متاح لحسابك حاليًا.",en:"The AI step is not enabled."},
  comments_not_enabled:{ar:"الرد على التعليقات غير متاح لحسابك حاليًا.",en:"Comment automation is not enabled."},
+ // A real channel limit (not an account setting): no live sender for this step on WhatsApp / Messenger.
+ platform_step_not_supported:{ar:"هذه الخطوة لا تعمل على واتساب وماسنجر، وتعمل على إنستغرام فقط.",en:"This step runs on Instagram only (not on WhatsApp or Messenger)."},
  not_supported:{ar:"هذه الخطوة غير مدعومة بعد، ولن تعمل بعد النشر.",en:"Not supported yet."},
  unavailable:{ar:"تعذر التحقق من الميزات المتاحة لحسابك الآن.",en:"Availability could not be checked."},
 };

@@ -82,19 +82,86 @@ test("capabilities: exact per-flag reasons, approvals, paused account, channels"
  assert.equal(noGlobal.text,"account_not_approved");
  const paused=avail(await server({accountPatch:{[A.a]:{auto_reply:false}}}).call({action:"capabilities",accountId:A.a,flowKey:"default"},"jwt-a",ALL_ON));
  assert.equal(paused.text,"account_paused");assert.equal(paused.delay,"account_paused");
- // Facebook Page: DM flows never production-authorized; comments only with both flags.
+ // Facebook / WhatsApp: DM flows production-authorized only under FLOW_MULTICHANNEL_ENABLED (the
+ // runtime's own rule); comments (Facebook only) need both flags. Real per-platform limits stay specific.
  const fbReg=[{tenant_id:T.a,channel_account_id:A.a2,platform:"facebook"}]; // operator registry row (PK tenant+platform)
  const fb=server({accountPatch:{[A.a2]:{platform:"facebook"}},registry:fbReg});
  const fbUnregistered=server({accountPatch:{[A.a2]:{platform:"facebook"}},registry:[]});
  const f1=avail(await fbUnregistered.call({action:"capabilities",accountId:A.a2,flowKey:"default"},"jwt-a",ALL_ON));
- assert.equal(f1.text,"channel_not_supported");assert.equal(f1.delay,"channel_not_supported");
+ assert.equal(f1.text,"ok","basic V2 set on Facebook with the multichannel flag");
+ assert.equal(f1.delay,"platform_step_not_supported");
+ assert.equal(f1.buttons,"advanced_not_enabled","ADR-012: no registry row for the account");
+ assert.equal(f1.media_image,"advanced_not_enabled");
  assert.equal(f1.comment_trigger,"advanced_not_enabled","ADR-012: no registry row for the account");
  const f2=avail(await fb.call({action:"capabilities",accountId:A.a2,flowKey:"default"},"jwt-a",{...ALL_ON,FLOW_DURABLE_CANARY_ACCOUNT_ID:A.a2}));
  assert.equal(f2.comment_trigger,"ok");
+ for(const c of ["text","buttons","website_buttons","media_image","conditions","variables","randomizer","goto","multi_step","keyword_trigger","message_scope"])
+  assert.equal(f2[c],"ok","facebook "+c);
+ for(const c of ["delay","internal_actions","ai_step","typed_question"])
+  assert.equal(f2[c],"platform_step_not_supported","facebook "+c);
+ const f2media=avail(await fb.call({action:"capabilities",accountId:A.a2,flowKey:"default"},"jwt-a",{...ALL_ON,FLOW_MEDIA_SEND_ENABLED:undefined}));
+ assert.equal(f2media.media_image,"media_not_enabled");
+ const f2buttons=avail(await fb.call({action:"capabilities",accountId:A.a2,flowKey:"default"},"jwt-a",{...ALL_ON,FLOW_RICH_BUTTONS_ENABLED:undefined}));
+ assert.equal(f2buttons.buttons,"buttons_not_enabled");assert.equal(f2buttons.website_buttons,"buttons_not_enabled");
  const f3=avail(await fb.call({action:"capabilities",accountId:A.a2,flowKey:"default"},"jwt-a",{...ALL_ON,FLOW_DURABLE_CANARY_ACCOUNT_ID:A.a2,FLOW_MULTICHANNEL_ENABLED:undefined}));
  assert.equal(f3.comment_trigger,"comments_not_enabled");
- const wa=avail(await server({accountPatch:{[A.a2]:{platform:"whatsapp"}},registry:[{tenant_id:T.a,channel_account_id:A.a2,platform:"whatsapp"}]}).call({action:"capabilities",accountId:A.a2,flowKey:"default"},"jwt-a",{...ALL_ON,FLOW_DURABLE_CANARY_ACCOUNT_ID:A.a2}));
- assert.equal(wa.comment_trigger,"channel_not_supported");assert.equal(wa.text,"channel_not_supported");
+ for(const c of ["text","buttons","media_image","delay"])assert.equal(f3[c],"channel_not_supported","multichannel off: "+c);
+ const waServer=server({accountPatch:{[A.a2]:{platform:"whatsapp"}},registry:[{tenant_id:T.a,channel_account_id:A.a2,platform:"whatsapp"}]});
+ const wa=avail(await waServer.call({action:"capabilities",accountId:A.a2,flowKey:"default"},"jwt-a",{...ALL_ON,FLOW_DURABLE_CANARY_ACCOUNT_ID:A.a2}));
+ assert.equal(wa.comment_trigger,"channel_not_supported");
+ for(const c of ["text","buttons","website_buttons","media_image"])assert.equal(wa[c],"ok","whatsapp "+c);
+ assert.equal(wa.delay,"platform_step_not_supported");assert.equal(wa.typed_question,"platform_step_not_supported");
+ const waOff=avail(await waServer.call({action:"capabilities",accountId:A.a2,flowKey:"default"},"jwt-a",{...ALL_ON,FLOW_MULTICHANNEL_ENABLED:undefined}));
+ assert.equal(waOff.text,"channel_not_supported");assert.equal(waOff.buttons,"channel_not_supported");
+});
+
+test("capabilities (Facebook / WhatsApp): PARITY with the activate action under FLOW_MULTICHANNEL_ENABLED",async()=>{
+ const tr=(platform:string)=>({kind:"trigger",platform,triggerMode:"message",keywords:""});
+ const docsFor=(platform:string,image:string)=>{
+  const chain=(...datas:Array<Record<string,unknown>>)=>{
+   const nodes=[{id:"t",data:tr(platform)},...datas.map((d,i)=>({id:"n"+i,data:d})),{id:"e",data:{kind:"end"}}];
+   return {version:3,name:"x",nodes,edges:nodes.slice(0,-1).map((n,i)=>({source:n.id,target:nodes[i+1].id,sourceHandle:"next"}))};
+  };
+  return {
+   // Editor-shaped V2 document (trigger -> one text), on this channel.
+   simple:(()=>{const d:any=JSON.parse(JSON.stringify(v2Doc("HI")));d.nodes[0].data.platform=platform;return d;})(),
+   textChain:chain(msg(),msg({text:"Again"})),
+   image:chain(msg({text:"Pic",contentBlocks:[{id:"b",type:"image",url:image}]})),
+   website:chain(msg({platform,text:"Visit",options:[{id:"w",label:"Site",action:"website",buttonType:"button",url:"https://example.com/x"}]})),
+   buttons:{version:3,name:"b",nodes:[{id:"t",data:tr(platform)},{id:"m",data:msg({options:[{id:"o1",label:"A"},{id:"o2",label:"B"}]})},
+    {id:"x",data:{kind:"end"}},{id:"y",data:{kind:"end"}}],
+    edges:[{source:"t",target:"m",sourceHandle:"next"},{source:"m",target:"x",sourceHandle:"o1"},{source:"m",target:"y",sourceHandle:"o2"}]},
+   question:{version:3,name:"q",nodes:[{id:"t",data:tr(platform)},{id:"q",data:{kind:"question",text:"Pick",image:"",contentBlocks:[],inputMode:"buttons",
+    options:[{id:"o1",label:"A"},{id:"o2",label:"B"}]}},{id:"x",data:{kind:"end"}},{id:"y",data:{kind:"end"}}],
+    edges:[{source:"t",target:"q",sourceHandle:"next"},{source:"q",target:"x",sourceHandle:"o1"},{source:"q",target:"y",sourceHandle:"o2"}]},
+   variables:chain({kind:"action",actionType:"set_field",actionValue:"color=red"},msg()),
+   delay:chain({kind:"delay",delayValue:1,delayUnit:"minutes"},msg()),
+   tag:chain({kind:"action",actionType:"tag",actionValue:"vip"},msg()),
+   typed:{version:3,name:"q",nodes:[{id:"t",data:tr(platform)},{id:"q",data:{kind:"question",text:"Email?",image:"",contentBlocks:[],inputMode:"email",inputField:"mail",options:[]}},{id:"e",data:{kind:"end"}}],
+    edges:[{source:"t",target:"q",sourceHandle:"next"},{source:"q",target:"e",sourceHandle:"valid"}]},
+  };
+ };
+ const envs:Record<string,Env>={ALL_ON,noMulti:{...ALL_ON,FLOW_MULTICHANNEL_ENABLED:undefined},noMedia:{...ALL_ON,FLOW_MEDIA_SEND_ENABLED:undefined},
+  noButtons:{...ALL_ON,FLOW_RICH_BUTTONS_ENABLED:undefined},PROD_ENV:{...PROD_ENV,FLOW_MULTICHANNEL_ENABLED:"true"},off:{}};
+ let checked=0,activated=0;
+ for(const platform of ["facebook","whatsapp"] as const)
+ for(const registered of [true,false])
+ for(const [envName,env] of Object.entries(envs))
+ for(const [docName,doc] of Object.entries(docsFor(platform==="facebook"?"messenger":"whatsapp","https://localhost:54321/storage/v1/object/public/flow-media/u1/a.png"))){
+  const s=server({accountPatch:{[A.a2]:{platform}},registry:registered?[{tenant_id:T.a,channel_account_id:A.a2,platform}]:[],
+   pubs:[{...pub(T.a,A.a2,KEY,1,doc),platform}]});
+  const caps=(await s.call({action:"capabilities",accountId:A.a2,flowKey:KEY},"jwt-a",env)).body.capabilities;
+  const derived=deriveRequirements(doc,platform,caps);
+  const r=await s.call({action:"activate",accountId:A.a2,flowKey:KEY,revision:1},"jwt-a",env);
+  const tag=platform+"/"+registered+"/"+envName+"/"+docName+" "+JSON.stringify(derived.unavailable)+" -> "+r.status+" "+JSON.stringify(r.body);
+  assert.equal(r.status===200,derived.unavailable!.length===0,tag);
+  checked++;if(r.status===200)activated++;
+  // The unlock itself: every flag on and the account registered -> images and buttons go live.
+  if(registered&&envName==="ALL_ON"&&["image","buttons","question","website","simple","textChain","variables"].includes(docName))
+   assert.equal(r.status,200,"unlocked: "+tag);
+  if(["delay","tag","typed"].includes(docName))assert.notEqual(r.status,200,"real platform limit: "+tag);
+ }
+ assert.ok(activated>=20&&checked-activated>=40,checked+"/"+activated);
 });
 
 test("capabilities: scoping, fail-closed reads, no env names/values, no mutation",async()=>{
@@ -181,4 +248,43 @@ test("capabilities (ADR-011 Q1): test-mode tenant reports the BASIC set availabl
  assert.equal(capabilityAvailability(legacy).canPublish.basic,false);
  // A paused account still wins.
  assert.equal(capabilityAvailability({...base,autoReply:false}).capabilities.text.reason,"account_paused");
+});
+
+test("accounts: ai_enabled (read only, tenant scoped) and canActivate for Facebook / WhatsApp follow FLOW_MULTICHANNEL_ENABLED",async()=>{
+ const s=server({accountPatch:{[A.a]:{ai_enabled:false},[A.a2]:{platform:"facebook"}}});
+ const on=await s.call({action:"accounts"},"jwt-a",ALL_ON);
+ assert.equal(on.status,200);
+ const byId=Object.fromEntries(on.body.accounts.map((a:any)=>[a.id,a]));
+ assert.deepEqual(Object.keys(byId).sort(),[A.a,A.a2].sort(),"own tenant only");
+ assert.equal(byId[A.a].ai_enabled,false,"Flow-only account");
+ assert.equal(byId[A.a2].ai_enabled,true,"absent column value = AI on (messageRouting.ts aiAllowed)");
+ assert.equal(byId[A.a2].canActivate,true,"facebook DM activation with the multichannel flag");
+ const off=await s.call({action:"accounts"},"jwt-a",{...ALL_ON,FLOW_MULTICHANNEL_ENABLED:undefined});
+ const offById=Object.fromEntries(off.body.accounts.map((a:any)=>[a.id,a]));
+ assert.equal(offById[A.a2].canActivate,false,"flag off: exactly as before");
+ assert.equal(offById[A.a].canActivate,true);
+ const text=JSON.stringify(on.body);
+ assert.ok(!text.includes(T.a)&&!text.includes(A.b),"no tenant id, no foreign account");
+ for(const a of on.body.accounts)
+  assert.deepEqual(Object.keys(a).sort(),["ai_enabled","canActivate","canActivateComments","id","is_active","platform"]);
+ assert.equal(s.log.filter(l=>l.rpc&&l.rpc!=="flow_publication_rate_allow").length,0,"read only");
+});
+
+test("V2 engine on Facebook / WhatsApp: production-approved accounts only with FLOW_MULTICHANNEL_ENABLED (fail closed)",async()=>{
+ const {v2EngineAvailable,v2ProductionPlatform}=await import("../supabase/functions/milan-api/flowPrepareMessage.ts");
+ const {withEnv}=await import("./flowPublicationDouble.ts");
+ await withEnv({},()=>{
+  assert.equal(v2ProductionPlatform("instagram"),true);
+  for(const p of ["facebook","whatsapp","telegram",""])assert.equal(v2ProductionPlatform(p),false,p);
+  assert.equal(v2EngineAvailable("facebook"),false);
+ });
+ await withEnv({FLOW_MULTICHANNEL_ENABLED:"true"},()=>{
+  for(const p of ["instagram","facebook","whatsapp"])assert.equal(v2ProductionPlatform(p),true,p);
+  assert.equal(v2ProductionPlatform("telegram"),false);
+  assert.equal(v2EngineAvailable("whatsapp"),true);
+ });
+ await withEnv({FLOW_MULTICHANNEL_ENABLED:"true",FLOW_RUNTIME_MODE:"off"},()=>assert.equal(v2EngineAvailable("facebook"),false,"emergency OFF wins"));
+ await withEnv({FLOW_MULTICHANNEL_ENABLED:"TRUE"},()=>assert.equal(v2ProductionPlatform("facebook"),false,"exactly \"true\""));
+ const old=(globalThis as any).Deno;(globalThis as any).Deno={env:{get:()=>{throw Error("x");}}};
+ try{assert.equal(v2ProductionPlatform("facebook"),false,"reader error = off");}finally{(globalThis as any).Deno=old;}
 });

@@ -9,8 +9,21 @@ import type {ProviderPlatform} from "./serverPublicationValidation.ts";
 import {isSafeArabicMessage} from "./publishLiveResult.ts";
 
 export type ActivationAccount={id:string;platform:string;is_active:boolean|null;
- canActivate?:boolean;canActivateComments?:boolean};
+ canActivate?:boolean;canActivateComments?:boolean;
+ /** Server `accounts` reply (read only): false = Flow-only account, the AI assistant never answers. Absent = unknown (older server). */
+ ai_enabled?:boolean};
 
+/**
+ * Publish panel AI assistant note (customer view): "on" while the account's AI
+ * assistant may answer messages no flow handles; "off" for a Flow-only account
+ * (server ai_enabled === false), where flows handle every reply.
+ */
+export const AI_NOTE={
+ on:{ar:"يستمر المساعد الذكي في الرد على الرسائل التي لا يتولاها تدفق نشط.",
+  en:"The AI chatbot keeps answering messages that no active flow handles."},
+ off:{ar:"المساعد الذكي متوقف لهذا الحساب، والتدفق يتولى جميع الردود.",
+  en:"The AI assistant is off for this account; the flow handles all replies."}
+} as const;
 /** Activation allowed for this account and flow (commentPlatform: null = not a comment flow). */
 export function accountCanActivate(a:ActivationAccount|null|undefined,commentPlatform:ProviderPlatform|null):boolean{
  if(!a)return false;

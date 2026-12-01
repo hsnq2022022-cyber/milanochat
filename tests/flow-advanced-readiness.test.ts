@@ -214,7 +214,10 @@ test("activation guard requires message:image and FLOW_MEDIA_SEND_ENABLED exactl
  // Canary (non-durable) capability set: message:image only while the flag is on; default set unchanged.
  const after=api.slice(api.indexOf("if(!durable){",start));
  assert.match(after,/withMediaGate\(parseCapabilities\(env\("FLOW_ACTIVATION_CAPABILITIES"\)\),env\("FLOW_MEDIA_SEND_ENABLED"\)==="true"\)/);
- assert.match(after,/new Set<FlowCapability>\(\["execution-engine","instagram","trigger:message","trigger:keyword","message:text","condition"\]\)/);
+ // Production V2 set: the account's own document channel (instagram unchanged; messenger / whatsapp
+ // only reach this line under FLOW_MULTICHANNEL_ENABLED, productionDmActivationAuthorized).
+ assert.match(after,/new Set<FlowCapability>\(\["execution-engine",DOCUMENT_CHANNEL\[scope\.platform\],"trigger:message","trigger:keyword","message:text","condition"\]\)/);
+ assert.match(api,/const DOCUMENT_CHANNEL:Record<ProviderPlatform,FlowCapability>=\{instagram:"instagram",facebook:"messenger",whatsapp:"whatsapp"\};/);
  assert.match(after.slice(0,200),/!simpleFlowDocumentSupported\(publication\.document,scope\.platform\)/,"V2 path still refuses image documents first");
 });
 test("Instagram website-button graphs are a buttons candidate: ready only with FLOW_RICH_BUTTONS_ENABLED",async()=>{
