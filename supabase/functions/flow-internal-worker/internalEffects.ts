@@ -53,6 +53,7 @@
 import {workersReleased} from "../_shared/workerRelease.ts";
 import {compareOutbox,effectSeq,type OrderRow} from "../flow-outbox-worker/effectOrder.ts";
 import {durableRegistryStatus} from "../_shared/durableRegistry.ts";
+import {handOffConversation,AI_HANDOFF_EXPIRY_MINUTES} from "../_shared/conversationHandoff.ts";
 
 // deno-lint-ignore no-explicit-any
 type Query=any;
@@ -69,7 +70,7 @@ export const INTERNAL_STALE_MINUTES=1440;
 export const INTERNAL_SCAN_LIMIT=50;
 export const INTERNAL_SIBLING_LIMIT=1000;
 /** Same expiry the existing automatic handoff writes (reply.ts). */
-export const HANDOFF_EXPIRY_MINUTES=15;
+export const HANDOFF_EXPIRY_MINUTES=AI_HANDOFF_EXPIRY_MINUTES;
 const TAG=/^[\p{L}\p{N}_ -]{1,64}$/u;
 const CONTROL=/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
 
@@ -367,22 +368,15 @@ async function execute(sb:InternalDb,
   return r.error?fail(r.error,"notification"):"applied";
  }
  // handoff: only a conversation not yet under takeover is switched, so an
- // existing manual takeover (and its expiry) is never overwritten.
- const patch={transferred:true,auto_paused_reason:"ai_handoff",
-  human_agent_expires_at:iso(ctx.nowMs+HANDOFF_EXPIRY_MINUTES*60000)};
- const base=(b:Query)=>b.eq("tenant_id",ctx.tenantId).eq("id",ctx.conversationId)
-  .eq("account_id",ctx.accountId);
- const u=await base(sb.from("conversations").update(patch)).eq("transferred",false).select("id");
- if(u.error)return fail(u.error,"handoff");
- if(Array.isArray(u.data)&&u.data.length===1){
+ // existing manual takeover (and its expiry) is never overwritten
+ // (_shared/conversationHandoff.ts, the same patch as aiEscalation.ts).
+ const h=await handOffConversation(sb,{tenantId:ctx.tenantId,conversationId:ctx.conversationId,
+  accountId:ctx.accountId,nowMs:ctx.nowMs});
+ if(h.status==="error")return fail(h.error,"handoff");
+ if(h.status==="applied"){
   console.info("[flow-internal] conversation handed off",{tenantId:ctx.tenantId,outboxId:ctx.outboxId});
   return "applied";
  }
- const n=await base(sb.from("conversations").update(patch)).is("transferred",null).select("id");
- if(n.error)return fail(n.error,"handoff");
- if(Array.isArray(n.data)&&n.data.length===1)return "applied";
  // Already transferred (e.g. staff took over first) -> nothing to do.
- const cur=await base(sb.from("conversations").select("id,transferred")).maybeSingle();
- if(cur.error)return fail(cur.error,"handoff");
- return record(cur.data)&&cur.data.transferred===true?"noop":"permanent";
+ return h.status==="already"?"noop":"permanent";
 }

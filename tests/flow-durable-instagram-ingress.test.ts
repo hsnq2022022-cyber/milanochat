@@ -140,7 +140,9 @@ const waitingRun=(over:Record<string,unknown>={})=>({id:id.run,tenant_id:id.tena
 type Opts={awaiting?:any[];active?:any[];activations?:any[];document?:unknown;
  rpc?:Record<string,(args:any)=>any>;switches?:Record<string,unknown>|null;
  claims?:any[];inbound?:any[];priorError?:boolean;
- outbox?:any[];outboxError?:boolean;runsById?:any[]};
+ outbox?:any[];outboxError?:boolean;runsById?:any[];
+ // conversations row for the staff handoff at the re-ask bound (the only write allowed)
+ conversation?:Record<string,unknown>;conversationError?:boolean};
 function lifecycleDb(o:Opts){
  const calls:Array<{name:string;args:any}>=[];
  const reads:Array<{table:string;filters:Record<string,unknown>;gt:Record<string,string>}>=[];
@@ -150,13 +152,31 @@ function lifecycleDb(o:Opts){
    const filters:Record<string,unknown>={};
    const gt:Record<string,string>={};
    const write=(op:string)=>()=>{writes.push({table,op});throw Error("unexpected write "+op+" on "+table);};
+   // conversations: scoped to tenant/id/account like PostgREST; the transferred
+   // filter (eq false / is null) decides whether the handoff patch applies.
+   const convScoped=()=>!!o.conversation&&["tenant_id","id","account_id"].every(k=>filters[k]===o.conversation![k]);
    const q:any={
     select:()=>q,
     eq:(k:string,v:unknown)=>{filters[k]=v;return q;},
+    is:(k:string,v:unknown)=>{filters[k]=v;return q;},
     in:(k:string,v:unknown)=>{filters[k]=v;return q;},
     gt:(k:string,v:string)=>{gt[k]=v;return q;},lte:()=>q,
-    update:write("update"),insert:write("insert"),upsert:write("upsert"),delete:write("delete"),
-    maybeSingle:async()=>{reads.push({table,filters,gt});return {data:
+    update:table==="conversations"&&o.conversation?(patch:Record<string,unknown>)=>{
+     writes.push({table,op:"update"});
+     q.then=(ok:any,bad:any)=>Promise.resolve().then(()=>{
+      if(o.conversationError)return {data:null,error:{code:"XX000",message:"db down"}};
+      const row=o.conversation!;
+      const hit=convScoped()&&(filters.transferred===false?row.transferred===false:
+       filters.transferred===null?row.transferred===null||row.transferred===undefined:false);
+      if(!hit)return {data:[],error:null};
+      Object.assign(row,patch);return {data:[{id:row.id}],error:null};
+     }).then(ok,bad);
+     return q;
+    }:write("update"),insert:write("insert"),upsert:write("upsert"),delete:write("delete"),
+    maybeSingle:async()=>{reads.push({table,filters,gt});
+     if(table==="conversations")return o.conversationError?{data:null,error:{code:"XX000",message:"db down"}}:
+      {data:convScoped()?{...o.conversation}:null,error:null};
+     return {data:
      table==="automation_flow_global_switch"?{enabled:true}:
      table==="automation_flow_tenant_switches"?
       ("switches" in o?o.switches:{enabled:true,test_only:true,production_approved:true}):
@@ -203,22 +223,42 @@ async function withCanary<T>(fn:()=>Promise<T>):Promise<T>{
  try{return await fn();}finally{(globalThis as any).Deno=old;}
 }
 const names=(calls:Array<{name:string}>)=>calls.map(c=>c.name);
+import {reaskField as reaskFieldOf} from "../supabase/functions/milan-api/flowDurableIngress.ts";
+const openConversation=(over:Record<string,unknown>={})=>({id:id.conversation,tenant_id:id.tenant,
+ account_id:id.account,transferred:false,auto_paused_reason:null,human_agent_expires_at:null,...over});
+/** The shared 'ai_handoff' takeover (same fields as the handoff effect / AI escalation). */
+function assertStaffHandoff(c:Record<string,unknown>){
+ assert.equal(c.transferred,true);assert.equal(c.auto_paused_reason,"ai_handoff");
+ const ms=Date.parse(String(c.human_agent_expires_at))-Date.now();
+ assert.ok(ms>14*60000&&ms<=15*60000,"expires in 15 minutes");
+}
 
-test("free text while awaiting a button cancels the run and falls back to the reply path",async()=>{
+test("free text while awaiting a button re-asks the SAME question with its buttons; the run keeps waiting",async()=>{
  await withCanary(async()=>{
   const {db,calls}=lifecycleDb({awaiting:[waitingRun()]});
-  assert.equal(await attemptDurableInstagram(db,{...baseEvent,selectedChoiceId:null}),"fallback");
-  assert.deepEqual(names(calls),["flow_cancel_run"]);
-  assert.deepEqual(calls[0].args,{p_tenant:id.tenant,p_run:id.run,
-   p_reason:"free_text",p_expect_status:"awaiting_input"});
+  assert.equal(await attemptDurableInstagram(db,{...baseEvent,selectedChoiceId:null,text:"كم السعر؟"} as any),"handled");
+  assert.deepEqual(names(calls),["flow_claim_inbound","flow_resume_button_run"],"claimed + committed, never cancelled");
+  const r=calls[1].args;
+  assert.equal(r.p_run,id.run);assert.equal(r.p_expect_node,"choose");assert.equal(r.p_next,"choose");
+  assert.equal(r.p_expect_step,2);assert.equal(r.p_next_step,3);
+  assert.equal(r.p_status,"awaiting_input");assert.equal(r.p_wake,null);
+  assert.deepEqual(r.p_variables,{[reaskFieldOf("choose")]:"1"},"only the counter, never the text");
+  assert.equal(r.p_effects.length,1);
+  const e=r.p_effects[0];
+  assert.equal(e.kind,"question");assert.equal(e.payload.seq,0);assert.equal(e.payload.nodeId,"choose");
+  assert.equal(e.payload.text,"اختر");assert.equal(e.payload.inputMode,"buttons");
+  assert.deepEqual(e.payload.choiceIds,["prices","support"]);
+  assert.deepEqual(e.payload.choices,["الأسعار","المساعدة"]);
+  assert.equal(e.idempotencyKey,JSON.stringify(["flow",1,"meta-x",2,"choose","reask"]));
+  assert.equal(e.payload.idempotencyKey,e.idempotencyKey);
+  assert.ok(!JSON.stringify(r).includes("كم السعر"),"the free text is never stored or sent");
  });
 });
-test("missing quick-reply payload (undefined choice) is treated as free text",async()=>{
+test("missing quick-reply payload (undefined choice) is treated as free text: re-ask, no cancel",async()=>{
  await withCanary(async()=>{
   const {db,calls}=lifecycleDb({awaiting:[waitingRun()]});
-  assert.equal(await attemptDurableInstagram(db,baseEvent),"fallback");
-  assert.equal(calls.find(c=>c.name==="flow_cancel_run")?.args.p_reason,"free_text");
-  assert.equal(names(calls).includes("flow_claim_inbound"),false);
+  assert.equal(await attemptDurableInstagram(db,baseEvent),"handled");
+  assert.deepEqual(names(calls),["flow_claim_inbound","flow_resume_button_run"]);
  });
 });
 test("unknown/stale button id for the waiting question cancels as free text",async()=>{
@@ -247,12 +287,14 @@ test("inactive revision of the waiting run cancels it and falls back",async()=>{
 });
 test("cancel RPC failure fails closed; already-ended run (false) still falls back",async()=>{
  await withCanary(async()=>{
+  // A stale tap still ends the wait as free text (free text itself re-asks now).
+  const stale={...baseEvent,selectedChoiceId:"old_option"};
   const err=lifecycleDb({awaiting:[waitingRun()],
    rpc:{flow_cancel_run:()=>({data:null,error:{code:"XX000",message:"db down"}})}});
-  assert.equal(await attemptDurableInstagram(err.db,baseEvent),"retry"); // unknown state (read error / ambiguous data / unconfirmed RPC): retryable, still no flow and no AI
+  assert.equal(await attemptDurableInstagram(err.db,stale),"retry"); // unknown state (read error / ambiguous data / unconfirmed RPC): retryable, still no flow and no AI
   const gone=lifecycleDb({awaiting:[waitingRun()],
    rpc:{flow_cancel_run:()=>({data:false,error:null})}});
-  assert.equal(await attemptDurableInstagram(gone.db,baseEvent),"fallback");
+  assert.equal(await attemptDurableInstagram(gone.db,stale),"fallback");
  });
 });
 test("waiting row from another tenant/account/conversation is never cancelled",async()=>{
@@ -601,12 +643,11 @@ test("B1: a repeat delivery (second inbound row, no claim yet) leaves every run 
   assert.deepEqual(begin.calls,[],"no claim, supersede or begin");
  });
 });
-test("B1: a new event (only its own inbound row) is still processed: free text cancels, tap resumes",async()=>{
+test("B1: a new event (only its own inbound row) is still processed: free text re-asks, tap resumes",async()=>{
  await withCanary(async()=>{
   const own=lifecycleDb({inbound:[{id:id.inbound}],awaiting:[waitingRun()]});
-  assert.equal(await attemptDurableInstagram(own.db,baseEvent),"fallback");
-  assert.deepEqual(names(own.calls),["flow_cancel_run"]);
-  assert.equal(own.calls[0].args.p_reason,"free_text");
+  assert.equal(await attemptDurableInstagram(own.db,baseEvent),"handled");
+  assert.deepEqual(names(own.calls),["flow_claim_inbound","flow_resume_button_run"]);
   const tap=lifecycleDb({inbound:[{id:id.inbound}],awaiting:[waitingRun()]});
   assert.equal(await attemptDurableInstagram(tap.db,{...baseEvent,selectedChoiceId:"prices"}),"handled");
   assert.deepEqual(names(tap.calls),["flow_claim_inbound","flow_resume_button_run"]);
@@ -615,7 +656,7 @@ test("B1: a new event (only its own inbound row) is still processed: free text c
 test("B1: the duplicate check is scoped (claim key and tenant conversation), read-only, first, and fails closed",async()=>{
  await withCanary(async()=>{
   const {db,calls,reads}=lifecycleDb({awaiting:[waitingRun()]});
-  assert.equal(await attemptDurableInstagram(db,baseEvent),"fallback");
+  assert.equal(await attemptDurableInstagram(db,baseEvent),"handled");
   const claim=reads.find(r=>r.table==="automation_message_claims")!;
   assert.deepEqual(claim.filters,{tenant_id:id.tenant,channel_account_id:id.account,
    platform:"instagram",provider_event_id:"meta-x"});
@@ -625,7 +666,7 @@ test("B1: the duplicate check is scoped (claim key and tenant conversation), rea
   const order=reads.map(r=>r.table);
   assert.ok(order.indexOf("automation_message_claims")<order.indexOf("automation_flow_runs"));
   assert.ok(order.indexOf("messages")<order.indexOf("automation_flow_runs"));
-  assert.deepEqual(names(calls),["flow_cancel_run"],"the check itself makes no RPC");
+  assert.deepEqual(names(calls),["flow_claim_inbound","flow_resume_button_run"],"the check itself makes no RPC (only the re-ask commit)");
   const broken=lifecycleDb({priorError:true,awaiting:[waitingRun()]});
   assert.equal(await attemptDurableInstagram(broken.db,baseEvent),"retry"); // unknown state (read error / ambiguous data / unconfirmed RPC): retryable, still no flow and no AI
   assert.deepEqual(broken.calls,[]);
@@ -831,8 +872,8 @@ test("button resume chains answer -> delay in one commit; stale buttons still be
 test("randomizer seed comes from the event id (deterministic, not constant); no inbound text in variables",async()=>{
  const src=readFileSync("supabase/functions/milan-api/flowDurableIngress.ts","utf8");
  assert.doesNotMatch(src,/seed:0/);
- // start, button resume and typed-answer resume.
- assert.equal((src.match(/seed:seedFromEventKey\(event\.eventId\)/g)??[]).length,3);
+ // start, button resume, typed-answer resume and button re-ask.
+ assert.equal((src.match(/seed:seedFromEventKey\(event\.eventId\)/g)??[]).length,4);
  assert.doesNotMatch(src,/customerText|incomingText|variables:\{[^}]*message/);
  const worker=readFileSync("supabase/functions/flow-runtime-worker/index.ts","utf8");
  assert.doesNotMatch(worker,/seed:0/);
@@ -1000,7 +1041,7 @@ test("typed answer: the answer -> end path completes without effects",async()=>{
   assert.equal(r.p_status,"completed");assert.deepEqual(r.p_effects,[]);assert.deepEqual(r.p_variables,{note:"شكرا"});
  });
 });
-test("typed answer: invalid answer re-asks on the SAME node, keeps the run, counts attempts; bound hands over to V2 without cancel",async()=>{
+test("typed answer: invalid answer re-asks on the SAME node, keeps the run, counts attempts; bound ends the run and hands over to staff",async()=>{
  await withCanary(async()=>{
   const key=reaskField("askEmail");
   assert.ok(key.startsWith("__reask_"));
@@ -1022,11 +1063,15 @@ test("typed answer: invalid answer re-asks on the SAME node, keeps the run, coun
   const two=lifecycleDb({document:collectDoc,awaiting:[atAsk({variables:{[key]:"2"},step_count:4})]});
   assert.equal(await attemptDurableInstagram(two.db,typedEvent("bad")),"handled");
   assert.deepEqual(resumeArgs(two.calls).p_variables,{[key]:String(MAX_REASKS)});
-  // ...then no re-prompt: V2 answers, run untouched (no claim, no cancel, no commit).
+  // ...then no re-prompt and never the AI: the run ends (free_text) and the
+  // conversation goes to staff (ai_handoff takeover), "handled".
   for(const c of [String(MAX_REASKS),"9","x"]){
-   const done=lifecycleDb({document:collectDoc,awaiting:[atAsk({variables:{[key]:c},step_count:5})]});
-   assert.equal(await attemptDurableInstagram(done.db,typedEvent("still bad")),"fallback");
-   assert.deepEqual(done.calls,[],"no claim, cancel or commit at the bound");
+   const conversation=openConversation();
+   const done=lifecycleDb({document:collectDoc,conversation,awaiting:[atAsk({variables:{[key]:c},step_count:5})]});
+   assert.equal(await attemptDurableInstagram(done.db,typedEvent("still bad")),"handled");
+   assert.deepEqual(names(done.calls),["flow_cancel_run","flow_claim_inbound"],"no re-ask commit at the bound");
+   assert.deepEqual(done.calls[0].args,{p_tenant:id.tenant,p_run:id.run,p_reason:"free_text",p_expect_status:"awaiting_input"});
+   assertStaffHandoff(conversation);
   }
   // A valid answer after re-asks resumes and drops the counter.
   const later=lifecycleDb({document:collectDoc,awaiting:[atAsk({variables:{[key]:String(MAX_REASKS),keep:"x"},step_count:5})]});
@@ -1047,10 +1092,11 @@ test("typed answer: a tap (current or stale) while a typed question waits keeps 
    assert.equal(await attemptDurableInstagram(db,typedEvent("الأسعار",{selectedChoiceId:choice})),"fallback");
    assert.deepEqual(calls,[],"no cancel, claim or variable change");
   }
-  // Free text while a BUTTON question waits: unchanged (cancel free_text + V2).
+  // Free text while a BUTTON question waits: the button question is asked again.
   const btn=lifecycleDb({awaiting:[waitingRun()]});
-  assert.equal(await attemptDurableInstagram(btn.db,typedEvent("ali@x.com")),"fallback");
-  assert.deepEqual(names(btn.calls),["flow_cancel_run"]);assert.equal(btn.calls[0].args.p_reason,"free_text");
+  assert.equal(await attemptDurableInstagram(btn.db,typedEvent("ali@x.com")),"handled");
+  assert.deepEqual(names(btn.calls),["flow_claim_inbound","flow_resume_button_run"]);
+  assert.equal(resumeArgs(btn.calls).p_effects[0].kind,"question");
  });
 });
 test("typed answer: duplicates, foreign rows, inactive revision and synthetic ids never resume twice or change state",async()=>{
@@ -1653,3 +1699,122 @@ import {withRegistry} from "./durableRegistryDouble.ts";
 function attemptDurableInstagram(db:any,event:any):ReturnType<typeof attemptDurableInstagramRaw>{
  return attemptDurableInstagramRaw(withRegistry(db,event),event);
 }
+
+// ---- Button re-ask: free text while a BUTTON question waits asks it again
+// (same buttons, run keeps waiting); at MAX_REASKS the run ends and the
+// conversation is handed to staff (shared 'ai_handoff' patch), never the AI.
+test("button re-ask: counter 1..MAX_REASKS, then the run ends (free_text) and staff take over; never fallback",async()=>{
+ await withCanary(async()=>{
+  const key=reaskFieldOf("choose");
+  for(let n=0;n<MAX_REASKS;n++){
+   const vars=n===0?{}:{[key]:String(n)};
+   const {db,calls}=lifecycleDb({awaiting:[waitingRun({variables:vars,step_count:2+n})]});
+   assert.equal(await attemptDurableInstagram(db,baseEvent),"handled",String(n));
+   const r=resumeArgs(calls);
+   assert.deepEqual(r.p_variables,{[key]:String(n+1)});
+   assert.equal(r.p_expect_step,2+n);assert.equal(r.p_next_step,3+n);
+   assert.equal(r.p_effects[0].idempotencyKey,JSON.stringify(["flow",1,"meta-x",2+n,"choose","reask"]));
+  }
+  for(const c of [String(MAX_REASKS),"9","x"]){
+   const conversation=openConversation();
+   const {db,calls}=lifecycleDb({conversation,awaiting:[waitingRun({variables:{[key]:c},step_count:5})]});
+   assert.equal(await attemptDurableInstagram(db,baseEvent),"handled",c);
+   assert.deepEqual(names(calls),["flow_cancel_run","flow_claim_inbound"],"no re-ask at the bound");
+   assert.equal(calls[0].args.p_reason,"free_text");
+   assertStaffHandoff(conversation);
+  }
+  // No step budget left (150): same end + handoff instead of a re-ask.
+  const conversation=openConversation({transferred:null});
+  const full=lifecycleDb({conversation,awaiting:[waitingRun({step_count:150})]});
+  assert.equal(await attemptDurableInstagram(full.db,baseEvent),"handled");
+  assert.deepEqual(names(full.calls),["flow_cancel_run","flow_claim_inbound"]);
+  assertStaffHandoff(conversation);
+ });
+});
+test("button re-ask bound: an existing takeover is never overwritten; unconfirmed handoff or cancel is retry",async()=>{
+ await withCanary(async()=>{
+  const key=reaskFieldOf("choose");
+  const atBound=waitingRun({variables:{[key]:String(MAX_REASKS)},step_count:5});
+  const manual=openConversation({transferred:true,auto_paused_reason:"manual_takeover",
+   human_agent_expires_at:"2026-11-05T10:05:00.000Z"});
+  const kept=lifecycleDb({conversation:manual,awaiting:[atBound]});
+  assert.equal(await attemptDurableInstagram(kept.db,baseEvent),"handled");
+  assert.deepEqual(names(kept.calls),["flow_cancel_run","flow_claim_inbound"]);
+  assert.equal(manual.auto_paused_reason,"manual_takeover");
+  assert.equal(manual.human_agent_expires_at,"2026-11-05T10:05:00.000Z");
+  // Handoff write error: nothing ended or claimed, the event stays retryable.
+  const err=lifecycleDb({conversation:openConversation(),conversationError:true,awaiting:[atBound]});
+  assert.equal(await attemptDurableInstagram(err.db,baseEvent),"retry");
+  assert.deepEqual(err.calls,[]);
+  // A conversation of another account is never switched: retry, run untouched.
+  const foreign=openConversation({account_id:"22222222-2222-4222-8222-222222222222"});
+  const other=lifecycleDb({conversation:foreign,awaiting:[atBound]});
+  assert.equal(await attemptDurableInstagram(other.db,baseEvent),"retry");
+  assert.deepEqual(other.calls,[]);assert.equal(foreign.transferred,false);
+  // Cancel RPC error after the handoff: retry (the takeover then stops every redelivery upstream).
+  const conversation=openConversation();
+  const cancelErr=lifecycleDb({conversation,awaiting:[atBound],
+   rpc:{flow_cancel_run:()=>({data:null,error:{code:"XX000",message:"db down"}})}});
+  assert.equal(await attemptDurableInstagram(cancelErr.db,baseEvent),"retry");
+  assert.deepEqual(names(cancelErr.calls),["flow_cancel_run"]);assertStaffHandoff(conversation);
+  // Run already ended by a concurrent tap/expiry (cancel false): still handled.
+  const gone=lifecycleDb({conversation:openConversation(),awaiting:[atBound],
+   rpc:{flow_cancel_run:()=>({data:false,error:null})}});
+  assert.equal(await attemptDurableInstagram(gone.db,baseEvent),"handled");
+  // Production canary not eligible for the claim: still handled (the takeover owns it, never the AI).
+  const prod=lifecycleDb({switches:PROD,conversation:openConversation(),awaiting:[atBound],
+   rpc:{flow_claim_inbound_durable:()=>({data:[],error:null})}});
+  assert.equal(await attemptDurableInstagram(prod.db,baseEvent),"handled");
+  assert.deepEqual(names(prod.calls),["flow_cancel_run","flow_claim_inbound_durable"]);
+  const claimErr=lifecycleDb({conversation:openConversation(),awaiting:[atBound],
+   rpc:{flow_claim_inbound:()=>({data:null,error:{code:"XX000",message:"db down"}})}});
+  assert.equal(await attemptDurableInstagram(claimErr.db,baseEvent),"retry");
+ });
+});
+test("button re-ask: a valid tap resumes and clears the re-ask counters",async()=>{
+ await withCanary(async()=>{
+  const {db,calls}=lifecycleDb({awaiting:[waitingRun({variables:{[reaskFieldOf("choose")]:"2",keep:"x"},step_count:4})]});
+  assert.equal(await attemptDurableInstagram(db,{...baseEvent,selectedChoiceId:"prices"}),"handled");
+  const r=resumeArgs(calls);
+  assert.equal(r.p_status,"completed");assert.equal(r.p_expect_step,4);
+  assert.deepEqual(r.p_variables,{keep:"x"});
+  assert.equal(r.p_effects[0].payload.text,"هذه الأسعار");
+  // A stale tap is unchanged: it ends the wait as free text.
+  const s=lifecycleDb({awaiting:[waitingRun({variables:{[reaskFieldOf("choose")]:"2"}})]});
+  assert.equal(await attemptDurableInstagram(s.db,{...baseEvent,selectedChoiceId:"old_option"}),"fallback");
+  assert.deepEqual(names(s.calls),["flow_cancel_run"]);assert.equal(s.calls[0].args.p_reason,"free_text");
+ });
+});
+test("button re-ask: a message node with step buttons is re-sent as the same question (rendered)",async()=>{
+ await withCanary(async()=>{
+  const run=waitingRun({current_node_id:"menu",step_count:3,variables:{menu:"old"}});
+  const {db,calls}=lifecycleDb({document:chainDoc,awaiting:[run]});
+  assert.equal(await attemptDurableInstagram(db,baseEvent),"handled");
+  const r=resumeArgs(calls);
+  assert.equal(r.p_next,"menu");assert.equal(r.p_status,"awaiting_input");assert.equal(r.p_next_step,4);
+  assert.deepEqual(r.p_effects.map((e:any)=>[e.kind,e.payload.text,e.payload.choiceIds]),
+   [["question","اختر",["prices","support"]]]);
+  assert.deepEqual(r.p_variables,{menu:"old",[reaskFieldOf("menu")]:"1"});
+ });
+});
+test("button re-ask happens only AFTER the activation and document checks; duplicates stay inert",async()=>{
+ await withCanary(async()=>{
+  const off=lifecycleDb({awaiting:[waitingRun()],activations:[]});
+  assert.equal(await attemptDurableInstagram(off.db,baseEvent),"fallback");
+  assert.deepEqual(names(off.calls),["flow_cancel_run"]);assert.equal(off.calls[0].args.p_reason,"revision_inactive");
+  const gone=lifecycleDb({awaiting:[waitingRun()],document:undefined});
+  assert.equal(await attemptDurableInstagram(gone.db,baseEvent),"fallback");
+  assert.deepEqual(names(gone.calls),["flow_cancel_run"]);assert.equal(gone.calls[0].args.p_reason,"revision_inactive");
+  // Already claimed: no second re-ask; lost concurrent claim: no commit.
+  const dup=lifecycleDb({awaiting:[waitingRun()],claims:[{id:"c"}]});
+  assert.equal(await attemptDurableInstagram(dup.db,baseEvent),"handled");assert.deepEqual(dup.calls,[]);
+  const lost=lifecycleDb({awaiting:[waitingRun()],
+   rpc:{flow_claim_inbound:()=>({data:[{acquired:false,route:"flow"}],error:null})}});
+  assert.equal(await attemptDurableInstagram(lost.db,baseEvent),"handled");
+  assert.deepEqual(names(lost.calls),["flow_claim_inbound"]);
+  // Production canary re-asks through flow_claim_inbound_durable.
+  const prod=lifecycleDb({switches:PROD,awaiting:[waitingRun()]});
+  assert.equal(await attemptDurableInstagram(prod.db,baseEvent),"handled");
+  assert.deepEqual(names(prod.calls),["flow_claim_inbound_durable","flow_resume_button_run"]);
+ });
+});
