@@ -111,6 +111,10 @@ const messages={
   channelChecking:["جارٍ التحقق من القناة…","Checking channel…"],
   channelUnknown:["حالة القناة غير متاحة الآن","Channel status unavailable right now"],
   sheetExpand:["توسيع لوحة الخطوة","Expand step panel"],
+  issueGoTo:["اذهب للخطوة","Go to step"],
+  issueFix:["إصلاح","Fix"],
+  issueExplain:["اشرح لي","Explain"],
+  publishBlocked:["أصلح المشاكل قبل النشر","Fix the problems before publishing"],
   sheetShrink:["تصغير لوحة الخطوة إلى النصف","Shrink step panel to half"],
 } as const;
 const kindLabels={

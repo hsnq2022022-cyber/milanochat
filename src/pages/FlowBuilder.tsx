@@ -47,6 +47,7 @@ import { CapabilityGateContext, UNAVAILABLE_BADGE, accountNotice, blockGate, typ
 import { commentTriggerProviderPlatform } from "../flow/serverPublicationValidation";
 import type { ProviderPlatform } from "../flow/serverPublicationValidation";
 import { triggerProviderPlatform } from "../flow/activationAccount";
+import { explainPrompt, issueFix, issueText } from "../flow/issueActions";
 import { staticUnsupportedReasons, unsupportedText, validateForRuntime } from "../flow/runtimeSupport";
 
 // لا تعرض أدوات الحفظ السحابي في الإنتاج قبل تجهيز الجدول والموافقة على النشر.
@@ -80,7 +81,7 @@ function Editor(){
   const [showPublications,setShowPublications]=useState<false|"publish"|"advanced">(false);
   const [showMore,setShowMore]=useState(false),[showAdvanced,setShowAdvanced]=useState(false);
   const moreRoot=useRef<HTMLDivElement>(null),moreButton=useRef<HTMLButtonElement>(null);
-  const [showAi,setShowAi]=useState(false);
+  const [showAi,setShowAi]=useState(false),[aiPrompt,setAiPrompt]=useState<string|undefined>(undefined),[publishBlocked,setPublishBlocked]=useState(false);
   // Comment flows may target a Facebook Page account (server decides; UI hint only).
   // The local document describes the server flow only when serverKey===activeFlowId;
   // the hook applies this platform to canActivate only in that case.
@@ -398,11 +399,11 @@ function Editor(){
         <FlowSwitcher flows={flows} activeFlowId={activeFlowId} activeName={doc.name} liveDoc={doc} language={language} onSwitch={switchTo} onCreate={createNewFlow} onBlank={createBlankFlow}/>
         <button type="button" data-testid="flow-issues" className={"fs-ibtn fs-issues-btn "+issueTone} title={t("check")}
           aria-label={t("check")+" — "+(language==="en"?errors.length+" errors, "+warnings.length+" warnings":errors.length+" أخطاء، "+warnings.length+" تحذيرات")}
-          aria-expanded={showIssues} onClick={()=>setShowIssues(v=>!v)}>
+          aria-expanded={showIssues} onClick={()=>{setShowIssues(v=>!v);setPublishBlocked(false);}}>
           {errors.length?<AlertTriangle size={18}/>:<CheckCircle2 size={18}/>}
           {issueCount>0&&<span className="fs-count" aria-hidden="true">{issueCount>99?"99+":issueCount}</span>}
         </button>
-        {PUBLICATION_UI_ENABLED&&<button type="button" data-testid="flow-publications" className="fs-btn fs-btn-primary fs-publish" onClick={()=>{setShowMore(false);setShowPublications("publish");}}>
+        {PUBLICATION_UI_ENABLED&&<button type="button" data-testid="flow-publications" className="fs-btn fs-btn-primary fs-publish" onClick={()=>{setShowMore(false);if(errors.length>0){setPublishBlocked(true);setShowIssues(true);return;}setShowPublications("publish");}}>
           <Send size={16} aria-hidden="true"/><span>{t("publish")}</span></button>}
         <div className="fs-more" ref={moreRoot} onKeyDown={e=>{if(e.key==="Escape"&&showMore){e.stopPropagation();setShowMore(false);moreButton.current?.focus();}}}>
           <button ref={moreButton} type="button" data-testid="flow-more-menu" className="fs-ibtn fs-more-btn" aria-label={t("more")} title={t("more")}
@@ -566,7 +567,7 @@ function Editor(){
         </CapabilityGateContext.Provider>
         <WorkspaceTools language={language}/>
         <div className="fs-canvas-actions nodrag nopan" role="toolbar" aria-label={t("canvasActions")}>
-          <button type="button" data-testid="ai-flow-fab" className="fs-cbtn is-ai" aria-haspopup="dialog" aria-label={t("aiAssistant")} title={t("aiAssistant")} onClick={()=>setShowAi(true)}>
+          <button type="button" data-testid="ai-flow-fab" className="fs-cbtn is-ai" aria-haspopup="dialog" aria-label={t("aiAssistant")} title={t("aiAssistant")} onClick={()=>{setAiPrompt(undefined);setShowAi(true);}}>
             <Sparkles size={19} aria-hidden="true"/></button>
           <button type="button" data-testid="flow-test" className="fs-cbtn" aria-label={t("preview")} title={t("preview")} onClick={()=>setShowSimulator(true)}><Play size={18} aria-hidden="true"/></button>
           <span className="fs-cbtn-sep" aria-hidden="true"/>
@@ -575,15 +576,26 @@ function Editor(){
         </div>
 
         <button className="fs-fab nodrag" title={t("add")} aria-label={t("openAdd")} aria-expanded={paletteAnchored} onClick={e=>{if(paletteAnchored){closeAdd();return;}openAdd({x:e.clientX,y:e.clientY});}}><Plus size={28}/></button>
-        {showIssues&&<div className="fs-popover fs-issues">
+        {showIssues&&<div className="fs-popover fs-issues" data-testid="flow-issues-panel" dir={language==="ar"?"rtl":"ltr"}>
           <div className="flex items-center justify-between gap-2"><h3 className="fs-display text-lg">{t("flowIssues")}</h3><button className="fs-ibtn fs-ibtn-sm" onClick={()=>setShowIssues(false)} aria-label={language==="ar"?"إغلاق الفحص":"Close validation"}><X size={18}/></button></div>
-          {issues.length?<div className="mt-3 max-h-52 space-y-1.5 overflow-y-auto text-xs">{issues.slice(0,30).map((issue,i)=><button key={i} type="button" className={"fs-issue "+(issue.severity==="warning"?"is-warning":"is-error")} onClick={()=>{
+          {publishBlocked&&errors.length>0&&<p role="alert" data-testid="flow-publish-blocked" className="mt-2 rounded-lg border border-[#F45B69]/50 bg-[#F45B69]/10 p-2 text-sm font-bold text-[#FDA4AE]">{t("publishBlocked")}</p>}
+          {issues.length?<div className="mt-3 max-h-[60dvh] space-y-2 overflow-y-auto text-xs">{issues.slice(0,30).map((issue,i)=>{
+            const goTo=()=>{
               if(issue.nodeId){
                 const node=doc.nodes.find(n=>n.id===issue.nodeId);
                 if(node){store().setSelected(node.id);void instance.setCenter(node.position.x+140,node.position.y+90,{zoom:1,duration:350});}
               }
-              setShowIssues(false);
-            }}>{issue.severity==="warning"?"⚠ تحذير: ":"● خطأ: "}{issue.message}{issue.nodeId?" (انتقل إلى العقدة)":""}</button>)}</div>:<p className="mt-3 flex items-center gap-2 text-sm text-[#3DD189]"><CheckCircle2 size={18}/> لا توجد أخطاء بنيوية مكتشفة.</p>}
+              setShowIssues(false);setPublishBlocked(false);
+            };
+            const fix=issueFix(issue,doc);
+            return <div key={i} data-testid="flow-issue-row" data-severity={issue.severity} className="rounded-xl border border-[var(--fs-line)] p-1">
+              <button type="button" className={"fs-issue "+(issue.severity==="warning"?"is-warning":"is-error")} onClick={goTo}>{issue.severity==="warning"?"⚠ "+(language==="en"?"Warning: ":"تحذير: "):"● "+(language==="en"?"Error: ":"خطأ: ")}{issueText(issue,doc,language)}</button>
+              <div className="flex flex-wrap gap-1.5 px-1 pb-1">
+                {issue.nodeId&&<button type="button" data-testid="flow-issue-goto" className="fs-btn fs-btn-ghost min-h-11" onClick={goTo}>{t("issueGoTo")}</button>}
+                {fix&&<button type="button" data-testid="flow-issue-fix" className="fs-btn fs-btn-primary min-h-11" onClick={()=>{store().replace(fix.apply(useFlowStore.getState().doc));}}>{t("issueFix")}</button>}
+                <button type="button" data-testid="flow-issue-explain" className="fs-btn fs-btn-ghost min-h-11" onClick={()=>{setAiPrompt(explainPrompt(issue,doc,language));setShowIssues(false);setPublishBlocked(false);setShowAi(true);}}><Sparkles size={14} aria-hidden="true"/>{t("issueExplain")}</button>
+              </div>
+            </div>;})}</div>:<p className="mt-3 flex items-center gap-2 text-sm text-[#3DD189]"><CheckCircle2 size={18}/> {language==="en"?"No structural problems found.":"لا توجد أخطاء بنيوية مكتشفة."}</p>}
         </div>}
         {edgeMenu&&<div className="fs-popover fixed z-50 min-w-40 p-2" style={{left:Math.min(window.innerWidth-180,edgeMenu.x),top:Math.min(window.innerHeight-150,edgeMenu.y)}} onClick={e=>e.stopPropagation()}>
           <button className={btn+" mb-2 w-full"} onClick={()=>insertOnEdge(edgeMenu.id)}><Plus size={15}/> إدراج خطوة</button>
@@ -631,7 +643,7 @@ function Editor(){
       </section>
       {selected&&<NodeEditor node={selected} language={language} capabilityNotice={capabilityGates.get(selected.id)?.text??null} onClose={()=>store().setSelected(null)}/>}
     </div>
-    {showAi&&<AiFlowAssistant onClose={()=>setShowAi(false)} onApplied={message=>{setNotice(message);window.setTimeout(()=>void instance.fitView({padding:.2,maxZoom:1,duration:window.matchMedia?.("(prefers-reduced-motion: reduce)").matches?0:300}),80);}}/>}
+    {showAi&&<AiFlowAssistant key={aiPrompt??""} initialPrompt={aiPrompt} onClose={()=>setShowAi(false)} onApplied={message=>{setNotice(message);window.setTimeout(()=>void instance.fitView({padding:.2,maxZoom:1,duration:window.matchMedia?.("(prefers-reduced-motion: reduce)").matches?0:300}),80);}}/>}
     {notice&&<div role="status" className="fs-toast" onClick={()=>setNotice("")}>{notice} ×</div>}
     <div className="fs-local-hint pointer-events-none hidden sm:block">{t("localOnly")}</div>
     {showSimulator&&<FlowSimulator language={language} doc={publishedPreview??doc} flowId={publishedPreview?"published-preview":activeFlowId} flows={publishedPreview?[{id:"published-preview",doc:publishedPreview,enabled:false}]:snapshotLibrary(activeFlowId,doc,flows).flows} onVisited={publishedPreview?undefined:setTrail} onClose={()=>{setShowSimulator(false);setPublishedPreview(null);}}/>}
