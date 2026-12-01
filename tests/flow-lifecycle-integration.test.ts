@@ -357,7 +357,7 @@ const LIVE_COLUMNS=`
 ALTER TABLE public.tenants ADD COLUMN is_active boolean NOT NULL DEFAULT true,
  ADD COLUMN business_name text NOT NULL DEFAULT 'Test Store';
 ALTER TABLE public.channel_accounts ADD COLUMN is_active boolean NOT NULL DEFAULT true,
- ADD COLUMN agent_enabled boolean NOT NULL DEFAULT true,ADD COLUMN status text NOT NULL DEFAULT 'active',ADD COLUMN auto_reply boolean NOT NULL DEFAULT true,
+ ADD COLUMN agent_enabled boolean NOT NULL DEFAULT true,ADD COLUMN status text NOT NULL DEFAULT 'active',ADD COLUMN auto_reply boolean NOT NULL DEFAULT true,ADD COLUMN ai_enabled boolean DEFAULT true,
  ADD COLUMN external_id text,ADD COLUMN access_token_encrypted text;
 ALTER TABLE public.conversations ADD COLUMN transferred boolean NOT NULL DEFAULT false,
  ADD COLUMN auto_paused_reason text,ADD COLUMN human_agent_expires_at timestamptz;

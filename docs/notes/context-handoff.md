@@ -1,6 +1,6 @@
 # Context handoff
 
-Last updated: 2026-11-30 (ADR-011 and ADR-012 ACCEPTED; C2 code-complete and deployed; provisioning migration applied and function deployed; secret removal pending the operator)
+Last updated: 2026-12-01 (Flow-only phases 2 and 1 merged, NOT deployed; Inbound Recovery 24h monitoring complete, clean)
 
 ## Completed
 - F-1: Flow System completion and global-readiness audit — `docs/audits/F-1-flow-completion.md`
@@ -53,7 +53,8 @@ DEFERRED. If a similar auth incident recurs, the threshold would cause **loss** 
 ## Operational note
 Operator must poll `system_alerts_status` daily until proactive notification is built (ADR-008 gap).
 
-## Inbound Recovery: LIVE, 24h monitoring (started 2026-11-29 17:50:42Z)
+## Inbound Recovery: LIVE, 24h monitoring complete, clean (2026-11-29 17:50:42Z to 2026-11-30 17:57Z)
+- Final snapshot: 289/289 cron runs succeeded, 290 ticks all HTTP 200 (0% non-200), 0 `system_alerts`, 10 tenants enabled, no recovery rows. Verdict: ACTIVE, 24h clean.
 - ADR-004 ACCEPTED: all tenants, operator-approved (no customers exist). ADR preconditions (isolated SQL tests, Meta redelivery policy) were not re-verified; operator accepted the risk.
 - 10 of 10 tenants registered `enabled=true` (`enabled_at` 17:50:42Z; only later messages are recovered). `FLOW_INBOUND_RECOVERY_ENABLED=true` set by the operator.
 - Cron `milanochat-inbound-recovery-v1`, jobid 4, every 5 minutes. First manual tick: HTTP 200, `counters {}`.
@@ -68,6 +69,19 @@ Operator must poll `system_alerts_status` daily until proactive notification is 
 
 ## Deployed Edge Function versions (2026-11-30)
 milan-api 145, salla-webhook 37, flow-publication 40, flow-outbox-worker 36, flow-runtime-worker 34, flow-internal-worker 9, flow-provisioning 1. Deploys go only through the protected manual workflows (each needs its own go; every identity pin was re-pinned after the last code change, see `.github/workflows/deploy-*-manual.yml`; any later change to `supabase/functions` or `scripts/deploy-functions.js` needs a re-pin PR before the next deploy).
+
+## Flow-only (one owner per message): merged, NOT deployed
+Goal: an account can be Flow-only, so the AI autoresponder never answers there; ownership is still decided once per event in `automation_message_claims`.
+- Phase 2 (PR #254, merged first): free text on a waiting button question re-asks the same question with its buttons (after the activation and document checks), a tap clears the `__reask_` counters, and at `MAX_REASKS=3` (button and typed questions) the conversation is handed to staff (`ai_handoff`, `_shared/conversationHandoff.ts`), the run is cancelled (`free_text`) and the result is `handled`, never the AI.
+- Phase 1 (Flow-only PR, merged second): `channel_accounts.ai_enabled` (existing column, default true, no migration) is read by every milan-api account select; `ai_enabled=false` makes `legacyAnswer` skip the AI (`messageRouting.ts` `aiAllowed` / `answerUnlessAiDisabled`), record `unresolved_questions` and send nothing (`ai_disabled_for_account`). true/null = unchanged.
+- No UI switch yet: the channels PATCH allowlist excludes `ai_enabled`; setting it is an operator SQL write with its own go. A Dashboard switch is a later, separate task.
+- Remaining before `ai_enabled=false` on any account, in order:
+  1. Re-pin PR for the protected deploy workflows, then milan-api dry run and real deploy (each its own go).
+  2. Pending MANUAL operator checks (do not block code): Meta app Instagram/WhatsApp webhook URLs point only to milan-api, no second Meta app connected to the account; the old Railway server (`server/`, its own AI in `server/src/rag/reply.ts`) is stopped or receives no webhook traffic.
+  3. Database check: no outgoing messages without a matching claim since the last check.
+- Accepted as unverified (operator, 2026-12-01): deployed non-repo functions `conversation-previews`, `img-proxy`, `create-payment`, `wayl-webhook`, `channel-token-lifecycle`, `salla-test-products` (no AI paths suspected). Verified clean: `api` v110, `agent-prompt` v78, `meta-auth` v65.
+- Out of scope, still AI: the website widget (milan-api and server).
+- Known: re-asks still unsent when the cap hands over are not delivered (the outbox skips taken-over conversations); `flow-outbox-worker/aiEscalation.ts` keeps an inline copy of the hand-over patch (its test pins it import-free).
 
 ## Must NOT be reopened
 - Q3 (uncertain delivery lifecycle): CLOSED.

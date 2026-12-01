@@ -43,7 +43,7 @@ import * as cheerio from "npm:cheerio@1";
 import { flowShadowMayObserve } from "./flowShadowGate.ts";
 import { persistInboundOnce } from "./persistInboundOnce.ts";
 import { processExclusiveEvent } from "./exclusiveMessageClaim.ts";
-import { routeInbound } from "./messageRouting.ts";
+import { routeInbound, answerUnlessAiDisabled } from "./messageRouting.ts";
 import {durableRegistryStatus} from "../_shared/durableRegistry.ts";
 import {markNeedsReauth,classifyMetaTokenError} from "../_shared/channelReauth.ts";
 import { invalidSignatureDiagnostics } from "./webhookDiagnostics.ts";
@@ -2275,7 +2275,25 @@ async function handleIncomingWebhookMessage(
       }
       return data[0];
     },
-    legacyAnswer: async () => {
+    // Flow-only account (channel_accounts.ai_enabled === false): the AI is
+    // never consulted; the question is recorded as unresolved and nothing is
+    // sent ("empty"). true/null/missing = unchanged (messageRouting.ts aiAllowed).
+    legacyAnswer: () => answerUnlessAiDisabled(account, {
+      onDisabled: async () => {
+        console.info("[webhook-claim]", { code: "ai_disabled_for_account" });
+        try {
+          await sb.from("unresolved_questions").insert({
+            tenant_id: tenantId,
+            question_encrypted: await encryptField(customerText),
+            status: "open",
+            conversation_id: conv.id,
+            best_similarity: null,
+          });
+        } catch {
+          console.warn("[webhook-claim] unresolved insert failed");
+        }
+      },
+      answer: async () => {
       const history = await conversationHistory(sb, conv.id, 8);
       const result = await answerFromKnowledge(sb, tenant, customerText, history);
       const text = result.answer?.trim() ?? "";
@@ -2293,7 +2311,8 @@ async function handleIncomingWebhookMessage(
         }
       }
       return text || null;
-    },
+      },
+    }),
     send: async (text) => {
       if (channel === "whatsapp") {
         if (!phoneId) throw new Error("missing WhatsApp phone ID");
@@ -2894,7 +2913,7 @@ const milanApiHandler = (async (req: Request) => {
               const { data: chAccs, error: chAccErr } = await sb
                 .from("channel_accounts")
                 .select(
-                  "id, tenant_id, channel, external_id, status, agent_enabled, auto_reply, access_token_encrypted"
+                  "id, tenant_id, channel, external_id, status, agent_enabled, auto_reply, ai_enabled, access_token_encrypted"
                 )
                 .eq("external_id", phoneId)
                 .eq("channel", "whatsapp")
@@ -3243,7 +3262,7 @@ const milanApiHandler = (async (req: Request) => {
                 const { data: pageAccounts, error: pageLookupError } = await sb
                   .from("channel_accounts")
                   .select(
-                    "id, tenant_id, channel, external_id, status, agent_enabled, auto_reply, access_token_encrypted"
+                    "id, tenant_id, channel, external_id, status, agent_enabled, auto_reply, ai_enabled, access_token_encrypted"
                   )
                   .eq("external_id", candidate)
                   .eq("channel", "facebook")
@@ -3273,7 +3292,7 @@ const milanApiHandler = (async (req: Request) => {
               const { data: igAccounts, error: igLookupError } = await sb
                 .from("channel_accounts")
                 .select(
-                  "id, tenant_id, channel, external_id, status, agent_enabled, auto_reply, access_token_encrypted"
+                  "id, tenant_id, channel, external_id, status, agent_enabled, auto_reply, ai_enabled, access_token_encrypted"
                 )
                 .eq("external_id", candidate)
                 .in("channel", [

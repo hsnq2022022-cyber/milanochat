@@ -10,7 +10,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {routeInbound,conversationGate,ownerOfClaim,
+import {routeInbound,conversationGate,ownerOfClaim,aiAllowed,answerUnlessAiDisabled,
  type ConversationFacts,type RouteInput,type RouteDeps,type FlowStage,type ExclusiveRun}
  from "../supabase/functions/milan-api/messageRouting.ts";
 import {processExclusiveEvent,FlowRoutingUnavailableError,type Claimed,type Dependencies}
@@ -288,6 +288,55 @@ test("onClaim observes the committed route and a throwing observer cannot change
  deps.onClaim=(c)=>{seen.push([c.route,c.acquired]);throw new Error("observer bug");};
  assert.equal(await processExclusiveEvent(deps),"sent_and_billed");
  assert.deepEqual(seen,[["flow",true]]);
+});
+
+/* ───────── Flow-only accounts: channel_accounts.ai_enabled === false ───────── */
+test("aiAllowed: only an explicit false turns the AI off; true/null/undefined/missing are unchanged",()=>{
+ assert.equal(aiAllowed({ai_enabled:false}),false);
+ for(const a of [{ai_enabled:true},{ai_enabled:null},{ai_enabled:undefined},{},{ai_enabled:"false"},{ai_enabled:0},null,undefined])
+  assert.equal(aiAllowed(a),true,JSON.stringify(a));
+});
+function flowOnlyDeps(store:ReturnType<typeof atomicClaims>,key:string[],account:unknown,o:{flow?:string|null;sent:string[];ai:string[];unresolved:string[]}){
+ const d=exclusiveDeps(store,key,{flow:o.flow,sent:o.sent});
+ d.legacyAnswer=()=>answerUnlessAiDisabled(account,{
+  answer:async()=>{o.ai.push("called");return "AI";},
+  onDisabled:async()=>{o.unresolved.push("open");},
+ });
+ return d;
+}
+test("ai_enabled=false: the AI is never called, nothing is sent, the question is recorded unresolved",async()=>{
+ const o={sent:[] as string[],ai:[] as string[],unresolved:[] as string[],flow:null};
+ assert.equal(await processExclusiveEvent(flowOnlyDeps(atomicClaims(),KEY,{ai_enabled:false},o)),"empty");
+ assert.deepEqual(o,{sent:[],ai:[],unresolved:["open"],flow:null});
+});
+test("ai_enabled=false: a matching Flow still answers (the switch only affects the AI step)",async()=>{
+ const o={sent:[] as string[],ai:[] as string[],unresolved:[] as string[],flow:"FLOW"};
+ assert.equal(await processExclusiveEvent(flowOnlyDeps(atomicClaims(),KEY,{ai_enabled:false},o)),"sent_and_billed");
+ assert.deepEqual(o.sent,["FLOW"]);assert.deepEqual(o.ai,[]);assert.deepEqual(o.unresolved,[]);
+});
+test("ai_enabled=false: a failing unresolved record never turns into a reply or a throw",async()=>{
+ const sent:string[]=[];let ai=0;
+ const d=exclusiveDeps(atomicClaims(),KEY,{flow:null,sent});
+ d.legacyAnswer=()=>answerUnlessAiDisabled({ai_enabled:false},{
+  answer:async()=>{ai++;return "AI";},onDisabled:async()=>{throw new Error("db");}});
+ assert.equal(await processExclusiveEvent(d),"empty");
+ assert.equal(sent.length,0);assert.equal(ai,0);
+});
+test("ai_enabled true/null/undefined/missing: the AI answers exactly as before",async()=>{
+ for(const account of [{ai_enabled:true},{ai_enabled:null},{ai_enabled:undefined},{}]){
+  const o={sent:[] as string[],ai:[] as string[],unresolved:[] as string[],flow:null};
+  assert.equal(await processExclusiveEvent(flowOnlyDeps(atomicClaims(),KEY,account,o)),"sent_and_billed");
+  assert.deepEqual(o.sent,["AI"]);assert.deepEqual(o.ai,["called"]);assert.deepEqual(o.unresolved,[]);
+ }
+});
+test("source pin: every account read that can reach the AI selects ai_enabled; legacyAnswer is gated",()=>{
+ const src=readFileSync("supabase/functions/milan-api/index.ts","utf8");
+ assert.equal((src.match(/agent_enabled, auto_reply, access_token_encrypted"/g)||[]).length,0);
+ assert.equal((src.match(/agent_enabled, auto_reply, ai_enabled, access_token_encrypted"/g)||[]).length,3);
+ assert.ok(src.includes("legacyAnswer: () => answerUnlessAiDisabled(account, {"));
+ assert.ok(src.includes('code: "ai_disabled_for_account"'));
+ for(const f of ["waBinding.ts","inboundRecovery.ts"])
+  assert.ok(readFileSync("supabase/functions/milan-api/"+f,"utf8").includes("agent_enabled, auto_reply, ai_enabled, access_token_encrypted\""),f);
 });
 
 /* ───────── The webhook handler holds no routing logic of its own ───────── */

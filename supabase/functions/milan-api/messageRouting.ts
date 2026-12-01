@@ -19,7 +19,12 @@
  *   4. FLOW TRIGGER the best matching active Flow starts (or a simple V2 flow
  *                   answers): the Flow owns the message, the AI does not.
  *   5. AI           no Flow owns the message: the knowledge-base AI answers
- *                   (unchanged behaviour of answerFromKnowledge).
+ *                   (unchanged behaviour of answerFromKnowledge), unless the
+ *                   account turned it off (channel_accounts.ai_enabled ===
+ *                   false, "Flow-only"): then the AI is never consulted, the
+ *                   question is recorded as unresolved and nothing is sent
+ *                   (see aiAllowed / answerUnlessAiDisabled). Steps 1-4 and
+ *                   their order are unaffected by this switch.
  *
  * "Unknown" is never "no flow": when Flow eligibility cannot be READ (database
  * error, unconfirmed claim) NOBODY answers and the event is kept retryable, so
@@ -146,4 +151,29 @@ export async function routeInbound(input:RouteInput,deps:RouteDeps):Promise<Rout
  const run=await deps.exclusive();
  if(isRetryableOutcome(run.outcome))return {kind:"retry",owner:"unknown",stage:"claim"};
  return {kind:"claimed",owner:ownerOfClaim(run),outcome:run.outcome,resolve:true};
+}
+
+/**
+ * Step 5 switch (Flow-only accounts). ONLY an explicit ai_enabled === false
+ * turns the AI off; true, null, undefined or a missing column keep today's
+ * behaviour byte-identical. Pure: no IO.
+ */
+export function aiAllowed(account:unknown):boolean{
+ if(account===null||typeof account!=="object")return true;
+ return (account as {ai_enabled?:unknown}).ai_enabled!==false;
+}
+
+/**
+ * The AI step behind aiAllowed. Allowed -> answer() exactly as before.
+ * Turned off -> answer() is NEVER called, onDisabled() records the unanswered
+ * question (its errors are swallowed: they can never turn into a reply) and
+ * null is returned, so processExclusiveEvent ends "empty" (nothing sent).
+ */
+export async function answerUnlessAiDisabled(account:unknown,deps:{
+ answer():Promise<string|null>;
+ onDisabled():Promise<void>;
+}):Promise<string|null>{
+ if(aiAllowed(account))return deps.answer();
+ try{await deps.onDisabled();}catch{/* recording only; never an answer */}
+ return null;
 }
