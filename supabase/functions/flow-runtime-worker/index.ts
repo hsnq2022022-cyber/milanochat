@@ -18,6 +18,7 @@ import {durableRegistryStatus} from "../_shared/durableRegistry.ts";
 import {wakeMediaSendEnabled,wakeEffectsMediaAllowed,endWakeForDisallowedMedia,
  WAKE_MEDIA_END_REASON} from "./mediaGuard.ts";
 import {wakeMaxOverdueMinutes,wakeOverdue,endOverdueWake} from "./overdueGuard.ts";
+import {requestOutboxKick} from "../flow-outbox-worker/immediateKick.ts";
 
 const base=Deno.env.get("SUPABASE_URL")??"";
 const service=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"";
@@ -228,6 +229,11 @@ Deno.serve(async(req)=>{
    });
   }
  }
+ // FLOW_OUTBOX_IMMEDIATE_KICK (default OFF, immediateKick.ts): woken runs
+ // committed effects; ask the Outbox worker for one ordinary tick in the
+ // background so they do not wait for its next cron minute. Never awaited,
+ // never throws; this response and its counters are unchanged.
+ if(committed>0){try{requestOutboxKick();}catch{/* latency only */}}
  return new Response(JSON.stringify({leased:leases.length,committed,blocked,cancelled,held,
   expired:typeof expired==="number"?expired:0,sends:0}),
   {headers:{"content-type":"application/json"}});
