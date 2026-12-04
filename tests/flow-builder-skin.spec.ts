@@ -15,6 +15,8 @@ async function dragHandle(page:Page,dy:number){
 }
 
 test("phone step inspector is a draggable bottom sheet with half/full snap points",async({page})=>{
+  // Phone widths open the step list by default; this test exercises the graph canvas, so it picks the graph view.
+  await page.addInitScript(()=>{localStorage.setItem("flow_builder_view_v1","graph");});
   await page.setViewportSize({width:390,height:844});
   await page.goto("/milanochat/#/flows");
   await page.locator(".react-flow__node").nth(1).click();

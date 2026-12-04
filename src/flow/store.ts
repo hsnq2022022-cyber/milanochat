@@ -1,6 +1,6 @@
 import { create } from "zustand";
-import { applyNodeChanges, applyEdgeChanges, reconnectEdge } from "@xyflow/react";
 import type { NodeChange, EdgeChange, Connection } from "@xyflow/react";
+import type { applyNodeChanges, applyEdgeChanges, reconnectEdge } from "@xyflow/react";
 import { canConnect, edgeFor, outputs } from "./model";
 import { blankFlow, loadLibrary, snapshotLibrary } from "./library";
 import { stageCloudDraftCopy } from "./cloudDraft";
@@ -39,6 +39,17 @@ export type FlowState = {
   undo: ()=>void;
   redo: ()=>void;
 };
+
+/**
+ * React Flow's change helpers, registered by the (lazily loaded) graph canvas module
+ * (FlowCanvas.tsx) when it is evaluated. Only the canvas emits node/edge changes and
+ * reconnects, so they are always registered before nodesChanged/edgesChanged/reconnect
+ * run; keeping them out of this module's static imports lets the step-list view load
+ * without the @xyflow/react runtime.
+ */
+type CanvasAppliers={applyNodeChanges:typeof applyNodeChanges;applyEdgeChanges:typeof applyEdgeChanges;reconnectEdge:typeof reconnectEdge};
+let canvas:CanvasAppliers|null=null;
+export function registerCanvasAppliers(appliers:CanvasAppliers){canvas=appliers;}
 
 function savePast(state: FlowState): Pick<FlowState,"past"|"future"|"pastEnabled"|"futureEnabled"> {
   const enabled=state.flows.find(f=>f.id===state.activeFlowId)?.enabled===true;
@@ -123,15 +134,17 @@ export const useFlowStore=create<FlowState>((set,get)=>({
   }),
   changeNode:(id,data)=>set(s=>({doc:{...s.doc,nodes:s.doc.nodes.map(n=>n.id===id?{...n,data:{...n.data,...data}}:n)},...savePast(s)})),
   nodesChanged:(changes)=>set(s=>{
+    if(!canvas)return s;
     const remove=changes.some(c=>c.type==="remove");
-    const nodes=applyNodeChanges(changes,s.doc.nodes) as FlowNode[];
+    const nodes=canvas.applyNodeChanges(changes,s.doc.nodes) as FlowNode[];
     const ids=new Set(nodes.map(n=>n.id));
     const edges=remove?s.doc.edges.filter(e=>ids.has(e.source)&&ids.has(e.target)):s.doc.edges;
     return {doc:{...s.doc,nodes,edges},...(remove?savePast(s):{})};
   }),
   edgesChanged:(changes)=>set(s=>{
+    if(!canvas)return s;
     const removing=changes.some(c=>c.type==="remove");
-    return {doc:{...s.doc,edges:applyEdgeChanges(changes,s.doc.edges) as FlowEdge[]},...(removing?savePast(s):{})};
+    return {doc:{...s.doc,edges:canvas.applyEdgeChanges(changes,s.doc.edges) as FlowEdge[]},...(removing?savePast(s):{})};
   }),
   connect:(c)=>set(s=>{
     if(!canConnect(c,s.doc))return s;
@@ -141,11 +154,11 @@ export const useFlowStore=create<FlowState>((set,get)=>({
     return {doc:{...s.doc,edges:[...edges,edgeFor(c,label)]},...savePast(s)};
   }),
   reconnect:(old,c)=>set(s=>{
-    if(!canConnect(c,s.doc,old.id))return s;
+    if(!canvas||!canConnect(c,s.doc,old.id))return s;
     const from=s.doc.nodes.find(n=>n.id===c.source)!;
     const label=outputs(from).find(p=>p.id===c.sourceHandle)?.label??"";
     const unique=s.doc.edges.filter(e=>e.id===old.id||!(e.source===c.source&&e.sourceHandle===c.sourceHandle));
-    const updated=reconnectEdge(old,c,unique,{shouldReplaceId:false}) as FlowEdge[];
+    const updated=canvas.reconnectEdge(old,c,unique,{shouldReplaceId:false}) as FlowEdge[];
     return {doc:{...s.doc,edges:updated.map(e=>e.id===old.id?{...e,type:"flowEdge" as const,data:{...e.data,label}}:e)},...savePast(s)};
   }),
   deleteEdge:(id)=>set(s=>({doc:{...s.doc,edges:s.doc.edges.filter(e=>e.id!==id)},...savePast(s)})),

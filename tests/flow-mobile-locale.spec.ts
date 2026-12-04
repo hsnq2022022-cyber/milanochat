@@ -2,6 +2,8 @@ import { expect, test } from "@playwright/test";
 import { openMore } from "./flowHeader";
 
 test("phase 6 phone editor is a bounded bottom sheet; collapse does not lose edits",async({page})=>{
+ // Phone widths open the step list by default; this test exercises the graph canvas, so it picks the graph view.
+ await page.addInitScript(()=>{localStorage.setItem("flow_builder_view_v1","graph");});
  await page.setViewportSize({width:390,height:844});
  await page.goto("/milanochat/#/flows");
  await expect(page.locator('[aria-label="مساحة التدفقات"]')).toHaveAttribute("data-touch-pan","true");
