@@ -3,6 +3,9 @@
  * persist its outbox attempt before calling the provider.
  * Not an authorization boundary; incoming events need HMAC + tenant/run checks.
  */
+import {isAllowedFlowImageUrl} from "./mediaPolicy.ts";
+import {GALLERY_MIN_CARDS,GALLERY_MAX_CARDS,GALLERY_TITLE_MAX,GALLERY_SUBTITLE_MAX,
+ GALLERY_MAX_BUTTONS_PER_CARD,GALLERY_BUTTON_TITLE_MAX,GALLERY_IMAGE_URL_MAX} from "../../../src/flow/galleryQuestion.ts";
 export type QuickOption={id:string;label:string};
 export type WebOption={label:string;url:string};
 const validText=(x:unknown,max:number):x is string=>
@@ -111,6 +114,127 @@ export function questionCardProblem(text:unknown,options:unknown):QuestionCardPr
   used.add(item.id);
  }
  return null;
+}
+/**
+ * Gallery question (planner src/flow/galleryQuestion.ts; effect inputMode
+ * "gallery"): Instagram / Messenger generic template with 2..10 elements
+ * {title, image_url, subtitle?, buttons:[postback "flow-choice:<option id>"]}.
+ * ASSUMED Meta limits (named constants in galleryQuestion.ts, not verifiable
+ * offline): 2..10 elements, title <= 80, subtitle <= 80, 1..3 buttons per
+ * element, button title <= 20. Option ids are unique across ALL cards, so each
+ * tap resumes the run down that button's own edge. WhatsApp: never (no
+ * free-form carousel; multichannelSend.ts refuses "wa_gallery_unsupported").
+ */
+export type GalleryCardRequest={title:string;subtitle?:string;imageUrl:string;buttons:QuickOption[]};
+export type GalleryCardsProblem="gallery_cards_invalid"|"gallery_title_invalid"|"gallery_subtitle_invalid"|
+ "gallery_buttons_invalid"|"gallery_button_invalid"|"gallery_image_invalid"|"gallery_too_large";
+/** Bound on the JSON bytes of the built template (same cap as one outbox payload). */
+export const GALLERY_TEMPLATE_MAX_BYTES=65536;
+const buildGallery=(cards:GalleryCardRequest[])=>({attachment:{type:"template",payload:{template_type:"generic",
+ elements:cards.map(c=>({title:c.title,image_url:c.imageUrl,...(c.subtitle?{subtitle:c.subtitle}:{}),
+  buttons:c.buttons.map(o=>({type:"postback" as const,title:o.label,payload:"flow-choice:"+o.id}))}))}}});
+/**
+ * Pre-send validation (no IO). imageHost = SUPABASE_URL (required: every card
+ * image must be in the project's public flow-media bucket). null = representable.
+ */
+export function galleryCardsProblem(cards:unknown,imageHost:unknown):GalleryCardsProblem|null{
+ try{
+  if(!Array.isArray(cards)||cards.length<GALLERY_MIN_CARDS||cards.length>GALLERY_MAX_CARDS)return "gallery_cards_invalid";
+  if(typeof imageHost!=="string"||!imageHost)return "gallery_image_invalid";
+  const used=new Set<string>();
+  for(const raw of cards as unknown[]){
+   const c=raw&&typeof raw==="object"&&!Array.isArray(raw)?raw as Record<string,unknown>:null;
+   if(!c)return "gallery_cards_invalid";
+   const title=c.title;
+   if(typeof title!=="string"||!title.trim()||codePoints(title)>GALLERY_TITLE_MAX||CONTROL.test(title))
+    return "gallery_title_invalid";
+   if(c.subtitle!==undefined&&(typeof c.subtitle!=="string"||codePoints(c.subtitle)>GALLERY_SUBTITLE_MAX||
+      CONTROL.test(c.subtitle)))return "gallery_subtitle_invalid";
+   if(typeof c.imageUrl!=="string"||c.imageUrl.length>GALLERY_IMAGE_URL_MAX||
+      !isAllowedFlowImageUrl(c.imageUrl,imageHost))return "gallery_image_invalid";
+   const buttons=c.buttons;
+   if(!Array.isArray(buttons)||buttons.length<1||buttons.length>GALLERY_MAX_BUTTONS_PER_CARD)
+    return "gallery_buttons_invalid";
+   for(const o of buttons as unknown[]){
+    const item=o&&typeof o==="object"?o as Record<string,unknown>:null;
+    const label=item?.label;
+    if(!item||!validId(item.id)||used.has(item.id)||typeof label!=="string"||!label.trim()||
+       codePoints(label)>GALLERY_BUTTON_TITLE_MAX||CONTROL.test(label))return "gallery_button_invalid";
+    used.add(item.id);
+   }
+  }
+  const bytes=new TextEncoder().encode(JSON.stringify(buildGallery(cards as GalleryCardRequest[]))).byteLength;
+  return bytes>GALLERY_TEMPLATE_MAX_BYTES?"gallery_too_large":null;
+ }catch{return "gallery_cards_invalid";}
+}
+/** Throws (no request) when not representable; the worker must check the same rule BEFORE reserving. */
+export function metaGalleryTemplate(cards:unknown,imageHost:unknown){
+ const problem=galleryCardsProblem(cards,imageHost);
+ if(problem)throw Error("Invalid gallery: "+problem);
+ return buildGallery(cards as GalleryCardRequest[]);
+}
+/**
+ * Request cards of a stored gallery effect payload (planner shape: inputMode
+ * "gallery", choices/choiceIds, gallery[{title,subtitle?,imageUrl,choiceIds}],
+ * imageUrl = gallery[0].imageUrl). Every choice id must belong to exactly one
+ * card. null = not a well-formed gallery effect (never sent). Labels/titles are
+ * returned as stored; galleryCardsProblem still decides representability.
+ */
+export function galleryCardsFromEffect(payload:unknown):GalleryCardRequest[]|null{
+ try{
+  if(!payload||typeof payload!=="object"||Array.isArray(payload))return null;
+  const p=payload as Record<string,unknown>;
+  if(p.kind!=="question"||p.inputMode!=="gallery"||!Array.isArray(p.gallery)||
+     !Array.isArray(p.choices)||!Array.isArray(p.choiceIds)||p.choices.length!==p.choiceIds.length||
+     p.gallery.length<1)return null;
+  const labelOf=new Map<string,unknown>();
+  (p.choiceIds as unknown[]).forEach((id,i)=>{if(typeof id==="string"&&!labelOf.has(id))labelOf.set(id,(p.choices as unknown[])[i]);});
+  if(labelOf.size!==p.choiceIds.length)return null;
+  const seen=new Set<string>();
+  const cards:GalleryCardRequest[]=[];
+  for(const raw of p.gallery as unknown[]){
+   if(!raw||typeof raw!=="object"||Array.isArray(raw))return null;
+   const c=raw as Record<string,unknown>;
+   if(typeof c.title!=="string"||typeof c.imageUrl!=="string"||!Array.isArray(c.choiceIds)||
+      (c.subtitle!==undefined&&typeof c.subtitle!=="string"))return null;
+   const buttons:QuickOption[]=[];
+   for(const id of c.choiceIds as unknown[]){
+    if(typeof id!=="string"||seen.has(id)||!labelOf.has(id))return null;
+    seen.add(id);
+    buttons.push({id,label:labelOf.get(id) as string});
+   }
+   cards.push(typeof c.subtitle==="string"&&c.subtitle?{title:c.title,subtitle:c.subtitle,imageUrl:c.imageUrl,buttons}:
+    {title:c.title,imageUrl:c.imageUrl,buttons});
+  }
+  if(seen.size!==labelOf.size||p.imageUrl!==cards[0].imageUrl)return null;
+  return cards;
+ }catch{return null;}
+}
+/**
+ * Pre-send decision for ONE gallery question effect (payload.inputMode
+ * "gallery"), used by index.ts BEFORE any reservation (pure, no IO):
+ *  - "hold": a flag is not exactly "true" (FLOW_GALLERY_SEND_ENABLED,
+ *    FLOW_MEDIA_SEND_ENABLED, FLOW_RICH_BUTTONS_ENABLED; Messenger also
+ *    FLOW_MULTICHANNEL_ENABLED): row untouched, nothing sent, never sent as
+ *    another format;
+ *  - "fail": never representable (WhatsApp, other platforms, malformed
+ *    effect, cards galleryCardsProblem refuses incl. any image outside the
+ *    flow-media allowlist of imageHost): cancelled for good, no request;
+ *  - "send": the cards to pass as ProviderRequest.galleryCards (no quick replies).
+ */
+export type GalleryGate={action:"send";cards:GalleryCardRequest[]}|{action:"hold"}|
+ {action:"fail";code:"gallery_platform_unsupported"|"gallery_effect_invalid"|GalleryCardsProblem};
+export function galleryEffectGate(input:{galleryEnabled:boolean;mediaEnabled:boolean;
+ richButtonsEnabled:boolean;multichannelEnabled:boolean;platform:unknown;payload:unknown;imageHost:unknown}):GalleryGate{
+ try{
+  if(input.platform!=="instagram"&&input.platform!=="facebook")return {action:"fail",code:"gallery_platform_unsupported"};
+  if(input.galleryEnabled!==true||input.mediaEnabled!==true||input.richButtonsEnabled!==true||
+     (input.platform==="facebook"&&input.multichannelEnabled!==true))return {action:"hold"};
+  const cards=galleryCardsFromEffect(input.payload);
+  if(!cards)return {action:"fail",code:"gallery_effect_invalid"};
+  const problem=galleryCardsProblem(cards,input.imageHost);
+  return problem?{action:"fail",code:problem}:{action:"send",cards};
+ }catch{return {action:"fail",code:"gallery_effect_invalid"};}
 }
 /** Throws (no request) when not representable; the worker checks the same rule BEFORE reserving. */
 export function genericQuestionCard(text:string,imageUrl:string,options:unknown){

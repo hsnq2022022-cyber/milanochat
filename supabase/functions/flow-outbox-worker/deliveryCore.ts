@@ -1,5 +1,6 @@
 import {metaQuickReplies,messengerWebsiteButtons,instagramWebsiteButtons,genericQuestionCard,CARD_TITLE_MAX,
- type QuickOption,type WebOption} from "./flowRichActions.ts";
+ metaGalleryTemplate,type GalleryCardRequest,type QuickOption,type WebOption} from "./flowRichActions.ts";
+import {GALLERY_TITLE_MAX,GALLERY_SUBTITLE_MAX} from "../../../src/flow/galleryQuestion.ts";
 import {isAllowedFlowImageUrl} from "./mediaPolicy.ts";
 import {hasPlaceholder,sanitizePlaceholders,sanitizeLabel,clipChars,clipUtf8Bytes} from "../../../src/flow/placeholders.ts";
 // Server-only Meta transport. No browser import and no implicit retry.
@@ -21,6 +22,15 @@ export type ProviderRequest={
   * `imageHost`. Absent: the request is byte-identical to before.
   */
  cardImageUrl?:string;
+ /**
+  * Gallery question (flowRichActions.ts metaGalleryTemplate; effect inputMode
+  * "gallery", cards from galleryCardsFromEffect): Instagram / Messenger generic
+  * template with one element per card, every image allowlisted against
+  * `imageHost`. `text` (card titles, the stored transcript) is NOT sent; no
+  * quickReplies / websiteButtons / image / card / private reply alongside.
+  * Absent: the request is byte-identical to before.
+  */
+ galleryCards?:GalleryCardRequest[];
  /**
   * Comment automation only (FLOW_COMMENT_AUTOMATION_ENABLED): Instagram /
   * Messenger private reply to this comment id (recipient {comment_id}).
@@ -181,6 +191,14 @@ export function scrubPlaceholders(input:ProviderRequest):ProviderRequest{
   out={...out,quickReplies:input.quickReplies.map(o=>hasPlaceholder(o?.label)?{...o,label:sanitizeLabel(o.label)}:o)};
  if(Array.isArray(input.websiteButtons)&&input.websiteButtons.some(b=>hasPlaceholder(b?.label)))
   out={...out,websiteButtons:input.websiteButtons.map(b=>hasPlaceholder(b?.label)?{...b,label:sanitizeLabel(b.label)}:b)};
+ // Gallery cards: titles/subtitles clipped to 80, button titles to 20 (absent: untouched).
+ if(Array.isArray(input.galleryCards)&&input.galleryCards.some(c=>hasPlaceholder(c?.title)||hasPlaceholder(c?.subtitle)||
+    (Array.isArray(c?.buttons)&&c.buttons.some(o=>hasPlaceholder(o?.label)))))
+  out={...out,galleryCards:input.galleryCards.map(c=>!c||typeof c!=="object"?c:{...c,
+   title:hasPlaceholder(c.title)?clipChars(sanitizePlaceholders(c.title),GALLERY_TITLE_MAX):c.title,
+   ...(typeof c.subtitle==="string"?{subtitle:hasPlaceholder(c.subtitle)?
+    clipChars(sanitizePlaceholders(c.subtitle),GALLERY_SUBTITLE_MAX):c.subtitle}:{}),
+   buttons:Array.isArray(c.buttons)?c.buttons.map(o=>hasPlaceholder(o?.label)?{...o,label:sanitizeLabel(o.label)}:o):c.buttons})};
  return out;
 }
 export async function sendProviderMessage(input:ProviderRequest,perform:typeof fetch=fetch):Promise<string|null>{
@@ -200,6 +218,10 @@ export async function sendProviderMessage(input:ProviderRequest,perform:typeof f
   typeof input.imageHost!=="string"||!input.imageHost||
   !isAllowedFlowImageUrl(input.cardImageUrl,input.imageHost)))
   throw Error("Invalid provider question card");
+ const gallery=input.galleryCards!==undefined;
+ if(gallery&&(image||card||input.quickReplies||input.websiteButtons||input.recipientCommentId!==undefined||
+  (input.platform!=="instagram"&&input.platform!=="facebook")))
+  throw Error("Invalid provider gallery");
  const privateReply=input.recipientCommentId!==undefined;
  if(privateReply&&(image||input.platform==="whatsapp"||
   typeof input.recipientCommentId!=="string"||!/^[0-9]{1,32}(_[0-9]{1,32})?$/.test(input.recipientCommentId)))
@@ -216,7 +238,8 @@ export async function sendProviderMessage(input:ProviderRequest,perform:typeof f
  }else{
   let message:Record<string,unknown>=image?
    {attachment:{type:"image",payload:{url:input.imageUrl}}}:{text:input.text};
-  if(card)message=genericQuestionCard(input.text,input.cardImageUrl as string,input.quickReplies);
+  if(gallery)message=metaGalleryTemplate(input.galleryCards,input.imageHost);
+  else if(card)message=genericQuestionCard(input.text,input.cardImageUrl as string,input.quickReplies);
   else if(input.quickReplies) message={...message,quick_replies:metaQuickReplies(input.quickReplies,input.platform)};
   if(input.websiteButtons){
    // Instagram: button template (text <= 640, 1..3 web_url buttons).

@@ -8,6 +8,7 @@ import type { FlowNode as FlowNodeType } from "./model";
 import { useAddStepMenu } from "./addMenu";
 import { useLayoutDirection } from "./direction";
 import { PLATFORM_COLOR, SKIN_COLOR, SKIN_ICON, useNodeIssues } from "./skin";
+import { isGalleryQuestion, galleryCardViews } from "./galleryQuestion";
 import { UNAVAILABLE_BADGE, useCapabilityGate } from "./capabilityReasons";
 
 export default function AutomationNode({id,data,selected}:NodeProps<FlowNodeType>){
@@ -53,6 +54,10 @@ export default function AutomationNode({id,data,selected}:NodeProps<FlowNodeType
   // live is decided by validation (richQuestion.ts) and the server, not here.
   const cardBlock=data.kind==="question"&&data.inputMode==="buttons"&&!data.image&&
     data.contentBlocks?.length===1&&data.contentBlocks[0].type==="image"&&data.contentBlocks[0].url?data.contentBlocks[0]:null;
+  // Gallery: compact summary (card count + first thumbnail); every button keeps its own handle, labelled with its card number.
+  const gallery=data.kind==="question"&&data.inputMode==="buttons"&&isGalleryQuestion(data);
+  const galleryCards=gallery?galleryCardViews(data):[];
+  const cardNo=(port:{id:string})=>galleryCards.findIndex(c=>c.optionIds.includes(port.id))+1;
   const errorCount=issue?.errors||0,warningCount=issue?.warnings||0;
   return <div dir="rtl" data-kind={data.kind} style={{"--c":color} as CSSProperties}
     className={"fs-node group relative w-[280px] overflow-visible"+(selected?" is-selected":"")+(errorCount?" has-error":warningCount?" has-warning":"")}>
@@ -93,7 +98,13 @@ export default function AutomationNode({id,data,selected}:NodeProps<FlowNodeType
         <p className="fs-node-text line-clamp-3 whitespace-pre-wrap break-words px-2.5 py-2 font-semibold">{data.text||"اضغط لتعديل الرسالة"}</p>
         <p data-testid="rich-question-card-label" className="px-2.5 pb-2 text-[10px] text-[var(--fs-muted)]">بطاقة صورة مع أزرار · Image card with buttons</p>
       </div>}
-      {message&&!cardBlock&&<>
+      {gallery&&<div data-testid="gallery-node-summary" className="flex items-center gap-2.5 overflow-hidden rounded-xl border border-white/10 bg-black/20 p-2">
+        {galleryCards[0]?.imageUrl?<img alt="" src={galleryCards[0].imageUrl} loading="lazy" className="size-14 shrink-0 rounded-lg object-cover"/>
+          :<span aria-hidden="true" className="size-14 shrink-0 rounded-lg bg-white/10"/>}
+        <div className="min-w-0"><p className="fs-node-text font-semibold">معرض · <bdi>{galleryCards.length}</bdi> بطاقات</p>
+          <p className="truncate text-[11px] text-[var(--fs-muted)]">{galleryCards[0]?.title||"اضغط لتعديل البطاقات"}</p></div>
+      </div>}
+      {message&&!cardBlock&&!gallery&&<>
         <p className="fs-node-text line-clamp-4 whitespace-pre-wrap break-words">{data.text||"اضغط لتعديل الرسالة"}</p>
         {data.kind==="question"&&data.inputMode!=="buttons"&&<div data-testid="typed-question-preview" className="fs-node-typed">
           <p className="mb-2 text-[11px] font-semibold text-[var(--fs-muted)]">إجابة العميل المطلوبة: {({text:"نص",email:"بريد إلكتروني",phone:"رقم هاتف",number:"رقم"} as const)[data.inputMode]}</p>
@@ -132,7 +143,7 @@ export default function AutomationNode({id,data,selected}:NodeProps<FlowNodeType
       {...(cardBlock?{"data-testid":"rich-question-buttons"}:{})}>
       <div className="grid gap-2" style={{gridTemplateColumns:`repeat(${horizontal?1:Math.min(allPorts.length,3)},minmax(0,1fr))`}}>
         {allPorts.map(port=><div key={port.id} className="fs-node-opt relative flex min-h-10 items-center justify-center px-1.5 py-2 text-center text-[11px] font-medium">
-          <span className="w-full truncate" title={port.label}>{port.label}</span>
+          <span className="w-full truncate" title={port.label}>{gallery&&cardNo(port)>0&&<bdi className="me-1 opacity-70">{cardNo(port)}·</bdi>}{port.label}</span>
           {data.kind==="randomizer"&&<span className="fs-node-weight">{port.weight||0}%</span>}
           {ports.some(p=>p.id===port.id)&&<Handle id={port.id} type="source" position={outPos}
             className="fs-port fs-port-out"

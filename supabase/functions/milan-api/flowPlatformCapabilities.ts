@@ -9,6 +9,8 @@
  * Representable (message_image / website_buttons): text + image content
  * blocks (no buttons) and website-only buttons within PLATFORM_LIMITS. This
  * Image card questions (src/flow/richQuestion.ts) are representable on both.
+ * Gallery questions (src/flow/galleryQuestion.ts) on Messenger only
+ * ("gallery_unsupported" on WhatsApp).
  * This module is pure: the operator flags (FLOW_MEDIA_SEND_ENABLED for images,
  * FLOW_RICH_BUTTONS_ENABLED for website buttons) and the image URL allowlist
  * are enforced by the ingress whitelist, safePlan and the Outbox worker.
@@ -19,6 +21,7 @@
  * document trigger uses "messenger" (src/flow/model.ts Platform).
  */
 import {isRichQuestion,richQuestionProblem} from "../../../src/flow/richQuestion.ts";
+import {isGalleryQuestion,galleryProblem} from "../../../src/flow/galleryQuestion.ts";
 
 export type MultichannelPlatform="whatsapp"|"facebook";
 export const DOCUMENT_PLATFORM:Record<MultichannelPlatform,"whatsapp"|"messenger">=
@@ -30,7 +33,9 @@ export const PLATFORM_LIMITS={
 export type CapabilityProblem=
  "document_invalid"|"trigger_platform_mismatch"|"media_unsupported"|"mixed_buttons"|
  "too_many_buttons"|"button_title_invalid"|"website_buttons_invalid"|"text_too_long"|
- "typed_question_unsupported";
+ "typed_question_unsupported"|
+ /** Gallery question (several image cards) on WhatsApp: no free-form carousel there. */
+ "gallery_unsupported";
 
 type Rec=Record<string,unknown>;
 const rec=(v:unknown):v is Rec=>!!v&&typeof v==="object"&&!Array.isArray(v);
@@ -80,6 +85,14 @@ export function multichannelCapabilityProblem(raw:unknown,platform:MultichannelP
    if(p)return p;
   }
   if(d.kind==="question"){
+   // Gallery (galleryQuestion.ts): Messenger only here (generic template,
+   // 2..10 cards); WhatsApp refused up front. Its buttons (up to 30, 1..3 per
+   // card) follow the gallery rule, not the reply-button limits below.
+   if(isGalleryQuestion(d)){
+    if(platform==="whatsapp")return "gallery_unsupported";
+    if(galleryProblem(d)!==null)return "media_unsupported";
+    continue;
+   }
    // The worker sends plain (typed-answer) questions on Instagram only.
    if(d.inputMode!=="buttons")return "typed_question_unsupported";
    // Image card (richQuestion.ts): one image + 1..3 buttons, text <= 80, any

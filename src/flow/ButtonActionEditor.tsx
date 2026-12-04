@@ -5,6 +5,7 @@ import type { Choice, ButtonAction, FlowNode, FlowData, Kind } from "./model";
 import { useFlowStore } from "./store";
 import { cardSize, findOpenPosition } from "./layout";
 import { uuid } from "../lib/uuid.ts";
+import { isGalleryQuestion, galleryCardViews } from "./galleryQuestion";
 
 const input="w-full rounded-xl border border-[#275443] bg-[#0F2E24] px-3 py-2.5 text-sm text-white outline-none focus:border-[#3DD189]";
 const btn="inline-flex items-center gap-1.5 rounded-xl border border-[#275443] px-3 py-2 text-xs hover:bg-[#173D30]";
@@ -24,6 +25,9 @@ const LEGACY_ACTIONS: Array<{id:ButtonAction;label:string;description:string}>=[
 export default function ButtonActionEditor({node}:{node:FlowNode}){
   const store=useFlowStore();
   const d=node.data;
+  // Gallery: buttons/cards are managed by GalleryEditor; here only the target step of each button is set (cardId is always preserved by the spread).
+  const gallery=d.kind==="question"&&isGalleryQuestion(d);
+  const cardNo=(o:Choice)=>galleryCardViews(d).findIndex(c=>c.id===o.cardId)+1;
   const [active,setActive]=useState<string|null>(null);
   const [connectionError,setConnectionError]=useState("");
   const option=d.options.find(o=>o.id===active);
@@ -102,20 +106,21 @@ export default function ButtonActionEditor({node}:{node:FlowNode}){
       {d.options.map(o=><button key={o.id} type="button" data-testid={"flow-button-"+o.id}
         className={"flex w-full items-center gap-2 rounded-xl border px-3 py-3 text-right "+(active===o.id?"border-[#3DD189] bg-[#173D30]":"border-[#275443] bg-[#0F2E24]")}
         onClick={()=>setActive(o.id)}>
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold">{o.label||"زر بدون عنوان"}</span>
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold">{gallery&&cardNo(o)>0&&<bdi className="me-1 text-[#8B9E96]">{cardNo(o)}·</bdi>}{o.label||"زر بدون عنوان"}</span>
         <span className="max-w-28 truncate text-[10px] text-[#8B9E96]">{o.buttonType==="quick_reply"?"رد سريع":"زر"} · {labelFor(o)}</span>
         <ArrowRight size={15}/></button>)}
     </div>
-    <div className="mt-3 flex flex-wrap gap-2">
+    {!gallery&&<div className="mt-3 flex flex-wrap gap-2">
       <button className={btn} disabled={d.options.length>=10} onClick={()=>add("button")}><Plus size={14}/> إضافة زر</button>
       <button className={btn} disabled={d.options.length>=10} onClick={()=>addUrl()}><Link2 size={14}/> رابط موقع جديد</button>
       <button className={btn} disabled={d.options.length>=10} onClick={()=>add("quick_reply")}><Plus size={14}/> إضافة رد سريع</button>
-    </div>
+    </div>}
     {option&&<div className="mt-4 rounded-xl border border-[#3DD189]/50 bg-[#0F2E24] p-3" data-testid="button-action-editor">
       <div className="mb-3 flex items-center justify-between gap-2">
         <h4 className="text-sm font-bold text-[#3DD189]">إعداد الزر</h4>
         <button className={btn} onClick={()=>setActive(null)}>تم</button>
       </div>
+      {!gallery&&<>
       <label className="mb-1 block text-xs">عنوان الزر</label>
       <input className={input} aria-label="عنوان الزر" maxLength={option.action==="website"?URL_BUTTON_LABEL_MAX:60} placeholder={option.action==="website"?"زيارة الموقع":undefined} value={option.label}
         onChange={e=>patch(option.id,{label:e.target.value})}/>
@@ -133,6 +138,7 @@ export default function ButtonActionEditor({node}:{node:FlowNode}){
           className={"rounded-lg border p-2 text-right text-[11px] "+((option.action||"step")===a.id?"border-[#3DD189] bg-[#173D30]":"border-[#275443] bg-[#0B241C]")}
           onClick={()=>setAction(option,a.id)}>{a.label}</button>)}
       </div>
+      </>}
       {!!connectionError&&<p role="alert" className="mt-2 text-xs text-[#E5B54B]">{connectionError}</p>}
       {(option.action==="step"||!option.action)&&<>
         <label className="mb-1 mt-3 block text-xs">الخطوة التي يتوجه إليها هذا الزر</label>
@@ -142,7 +148,7 @@ export default function ButtonActionEditor({node}:{node:FlowNode}){
         </select>
         <p className="mt-1 text-[11px] text-[#8B9E96]">يمكنك كذلك توصيل الدائرة الموجودة تحت الزر على لوحة التدفقات.</p>
       </>}
-      {option.action==="flow"&&<>
+      {!gallery&&option.action==="flow"&&<>
         <label className="mb-1 mt-3 block text-xs">التدفق المستهدف</label>
         <select className={input} aria-label="اختر تدفقًا آخر" value={option.targetFlowId||""} onChange={e=>patch(option.id,{targetFlowId:e.target.value})}>
           <option value="">اختر تدفقًا آخر</option>
@@ -150,7 +156,7 @@ export default function ButtonActionEditor({node}:{node:FlowNode}){
         </select>
         <p className="mt-2 text-[11px] text-[#E5B54B]">يمكنك إنشاء تدفقات إضافية من قائمة التدفقات أعلى المحرر. الربط يعمل في المعاينة المحلية فقط.</p>
       </>}
-      {option.action==="website"&&<>
+      {!gallery&&option.action==="website"&&<>
         <label className="mb-1 mt-3 block text-xs">رابط الزر (HTTPS فقط)</label>
         <input dir="ltr" className={input} placeholder="https://example.com" aria-label="رابط الموقع" maxLength={URL_BUTTON_URL_MAX} value={option.url||""}
           onChange={e=>patch(option.id,{url:e.target.value})}/>
@@ -159,9 +165,9 @@ export default function ButtonActionEditor({node}:{node:FlowNode}){
           <p dir="ltr" className="mt-1 text-[10px] opacity-70" title="FLOW_RICH_BUTTONS_ENABLED + message:link">FLOW_RICH_BUTTONS_ENABLED · message:link</p>
         </div>
       </>}
-      <button className="mt-4 flex items-center gap-2 text-xs text-red-300" onClick={()=>{
+      {!gallery&&<button className="mt-4 flex items-center gap-2 text-xs text-red-300" onClick={()=>{
         persist(d.options.filter(o=>o.id!==option.id),[option.id]);setActive(null);
-      }}><Trash2 size={15}/> حذف الزر</button>
+      }}><Trash2 size={15}/> حذف الزر</button>}
     </div>}
     <p className="mt-3 text-[11px] text-[#8B9E96]">القيود الفعلية لعدد الأزرار والردود تختلف حسب القناة. هذا محرر تجريبي، ولا يعرض إحصاءات CTR حقيقية.</p>
   </section>;

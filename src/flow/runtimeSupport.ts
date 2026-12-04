@@ -24,6 +24,8 @@ import {deriveRequirements,nodeRequirements} from "./requirements.ts";
 import type {UnsupportedReason} from "./requirements.ts";
 import {validateDocument} from "./model.ts";
 import {isRichQuestion,richQuestionProblem,RICH_QUESTION_PROBLEM_TEXT} from "./richQuestion.ts";
+import {isGalleryQuestion,hasCardIds,galleryProblem,galleryPlatformSupported,GALLERY_PROBLEM_TEXT,
+ type GalleryProblem} from "./galleryQuestion.ts";
 import type {FlowDocument,ValidationIssue,ValidationLibraryItem} from "./model.ts";
 
 type Text={ar:string;en:string};
@@ -134,11 +136,38 @@ export function richQuestionIssues(doc:FlowDocument):ValidationIssue[]{
  const out:ValidationIssue[]=[];
  for(const n of doc.nodes){
   const d=n.data;
-  if(d?.kind!=="question"||!isRichQuestion(d))continue;
+  // Galleries (options with cardId) are judged by galleryIssues only.
+  if(d?.kind!=="question"||!isRichQuestion(d)||isGalleryQuestion(d))continue;
   const problem=richQuestionProblem(d);
   if(problem===null)continue;
   out.push({message:RICH_QUESTION_MSG+" ("+RICH_QUESTION_PROBLEM_TEXT[problem].ar+") — "+(String(d.title??"").trim()||n.id),
    nodeId:n.id,severity:"error",code:FLOW_QUESTION_RICH});
+ }
+ return out;
+}
+
+/** Prefix of every gallery error (distinct from RICH_QUESTION_MSG: the "split" fix does not apply). */
+export const GALLERY_QUESTION_MSG="لا يمكن إرسال معرض البطاقات بهذا الشكل";
+export const FLOW_QUESTION_GALLERY="FLOW_QUESTION_GALLERY";
+/**
+ * A gallery question (galleryQuestion.ts: options carrying cardId) that cannot
+ * be sent as one carousel, or any gallery on a WhatsApp flow (no free-form
+ * carousel there), or gallery buttons on a non-question step: one error each,
+ * in plain Arabic. A valid Instagram / Messenger gallery is NOT an issue here
+ * (sending stays the server's media + buttons capability and flags).
+ */
+export function galleryIssues(doc:FlowDocument):ValidationIssue[]{
+ const out:ValidationIssue[]=[];
+ const triggers=doc.nodes.filter(n=>n.data?.kind==="trigger");
+ const channel=triggers.length===1?triggers[0].data.platform:undefined;
+ for(const n of doc.nodes){
+  const d=n.data;
+  if(!d||!hasCardIds(d))continue;
+  const problem:GalleryProblem|null=d.kind!=="question"?"gallery_not_question":
+   channel!==undefined&&!galleryPlatformSupported(channel)?"gallery_platform_unsupported":galleryProblem(d);
+  if(problem===null)continue;
+  out.push({message:GALLERY_QUESTION_MSG+" ("+GALLERY_PROBLEM_TEXT[problem].ar+") — "+(String(d.title??"").trim()||n.id),
+   nodeId:n.id,severity:"error",code:FLOW_QUESTION_GALLERY});
  }
  return out;
 }
@@ -149,5 +178,5 @@ export function richQuestionIssues(doc:FlowDocument):ValidationIssue[]{
  * using plain validateDocument, so an unrunnable draft can still be saved, edited and fixed.)
  */
 export function validateForRuntime(doc:FlowDocument,library?:readonly ValidationLibraryItem[]):ValidationIssue[]{
- return [...validateDocument(doc,library),...runtimeUnsupportedIssues(doc),...richQuestionIssues(doc)];
+ return [...validateDocument(doc,library),...runtimeUnsupportedIssues(doc),...richQuestionIssues(doc),...galleryIssues(doc)];
 }

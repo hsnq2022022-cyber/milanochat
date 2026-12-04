@@ -9,6 +9,10 @@
  * FLOW_OUTBOX_SEND_ENABLED, FLOW_ATOMIC_CONSUME_READY, global and tenant test_only,
  * activated publication, account permission, no human takeover, positive credit.
  *
+ * Gallery questions ("question" effects with inputMode "gallery", planner
+ * src/flow/galleryQuestion.ts) need FLOW_GALLERY_SEND_ENABLED,
+ * FLOW_MEDIA_SEND_ENABLED and FLOW_RICH_BUTTONS_ENABLED (Messenger also
+ * FLOW_MULTICHANNEL_ENABLED; WhatsApp never): otherwise held unsent.
  * Image card questions ("question" effects carrying imageUrl) need the same
  * FLOW_MEDIA_SEND_ENABLED gate as images (plus FLOW_RICH_BUTTONS_ENABLED like
  * every button question).
@@ -43,7 +47,8 @@ import {permanentOutboxBlock,temporaryOutboxPause,humanTakeoverActive,OUTBOX_SCA
 import {compareOutbox,heldByEarlierEffect,statusAfterOutcome,ORDERED_KINDS,
  ORDER_SIBLING_LIMIT,type OrderRow} from "./effectOrder.ts";
 import {plainInputQuestion} from "./questionMode.ts";
-import {instagramButtonTemplateProblem,questionCardProblem} from "./flowRichActions.ts";
+import {instagramButtonTemplateProblem,questionCardProblem,galleryEffectGate,
+ type GalleryCardRequest} from "./flowRichActions.ts";
 import {sendMultichannelMessage,multichannelPayloadProblem,classifyMultichannelFailure,
  type MultichannelFailure} from "./multichannelSend.ts";
 import {mediaEffectGate,classifyMediaFailure,finishOutcome,type MediaFailure,type FinishOutcome}
@@ -396,8 +401,28 @@ Deno.serve(async req=>{
    if(effect.effect_kind==="question" && !plainQuestion &&
       (env("FLOW_RICH_BUTTONS_ENABLED")!=="true" ||
        (!["instagram","facebook"].includes(account.platform) && !multichannelWhatsApp) ||
-       payload.inputMode!=="buttons")){
+       (payload.inputMode!=="buttons"&&payload.inputMode!=="gallery"))){
     report("blocked");continue;
+   }
+   // Gallery question (payload.inputMode "gallery", flowRichActions.ts
+   // galleryEffectGate): decided BEFORE any reservation. A flag not exactly
+   // "true": row untouched (held), never sent as another format. WhatsApp,
+   // malformed cards or any card image outside the flow-media allowlist:
+   // cancelled for good without a request. Already sent: billing recovery only.
+   let galleryCards:GalleryCardRequest[]|undefined;
+   const galleryEffect=effect.effect_kind==="question"&&payload.inputMode==="gallery";
+   if(galleryEffect){
+    const gate=galleryEffectGate({galleryEnabled:env("FLOW_GALLERY_SEND_ENABLED")==="true",
+     mediaEnabled:env("FLOW_MEDIA_SEND_ENABLED")==="true",richButtonsEnabled:env("FLOW_RICH_BUTTONS_ENABLED")==="true",
+     multichannelEnabled:env("FLOW_MULTICHANNEL_ENABLED")==="true",platform:account.platform,payload,imageHost:base});
+    if(gate.action==="hold"||(effect.delivery_status==="charge_pending"&&gate.action!=="send")){
+     report("blocked");continue;
+    }
+    if(gate.action==="fail"){
+     console.warn("[outbox] gallery not sendable",{id:effect.id,code:gate.code});
+     report(gate.code);await skip("ineligible","invalid");continue;
+    }
+    galleryCards=gate.cards;
    }
    // Image card question (payload.imageUrl, planner src/flow/richQuestion.ts):
    // the SAME media gate as message_image (FLOW_MEDIA_SEND_ENABLED, allowlisted
@@ -405,7 +430,7 @@ Deno.serve(async req=>{
    // before any send. Flag OFF: row untouched. Not sendable: cancelled for
    // good without a request. Questions without imageUrl: unchanged.
    let cardImageUrl:string|undefined;
-   if(effect.effect_kind==="question"&&payload.imageUrl!==undefined){
+   if(effect.effect_kind==="question"&&payload.imageUrl!==undefined&&!galleryEffect){
     const card=mediaEffectGate({flagEnabled:env("FLOW_MEDIA_SEND_ENABLED")==="true",
      platform:account.platform,payload:{url:payload.imageUrl},supabaseUrl:base,
      multichannelEnabled:env("FLOW_MULTICHANNEL_ENABLED")==="true"});
@@ -566,11 +591,12 @@ Deno.serve(async req=>{
     }
    }
    if(!messageText||messageText.length>4000){await skip("ineligible","invalid");continue;}
-   const quickReplies=effect.effect_kind==="question" && !plainQuestion &&
+   // A gallery carries its buttons inside its cards: never quick replies.
+   const quickReplies=effect.effect_kind==="question" && !plainQuestion && !galleryEffect &&
      Array.isArray(payload.choices)&&Array.isArray(payload.choiceIds)&&
      payload.choiceIds.length===payload.choices.length?
      payload.choices.map((label:unknown,i:number)=>({id:payload.choiceIds[i],label})):undefined;
-   if(effect.effect_kind==="question" && !plainQuestion && !quickReplies){await skip("ineligible","invalid");continue;}
+   if(effect.effect_kind==="question" && !plainQuestion && !quickReplies && !galleryCards){await skip("ineligible","invalid");continue;}
    const websiteButtons=effect.effect_kind==="message" &&
      Array.isArray(payload.websiteButtons)?payload.websiteButtons:undefined;
    if(websiteButtons && (env("FLOW_RICH_BUTTONS_ENABLED")!=="true" ||
@@ -588,7 +614,8 @@ Deno.serve(async req=>{
     {platform:account.platform,externalId:String(account.external_id??""),
      token,recipient,text:messageText,quickReplies,websiteButtons,
      ...(commentRecipientId!==undefined?{recipientCommentId:commentRecipientId}:{}),
-     ...(cardImageUrl!==undefined?{cardImageUrl,imageHost:base}:{})};
+     ...(cardImageUrl!==undefined?{cardImageUrl,imageHost:base}:{}),
+     ...(galleryCards!==undefined?{galleryCards,imageHost:base}:{})};
    if(multichannel){
      const problem=multichannelPayloadProblem(multichannelRequest("validation-only"));
      if(problem){
@@ -788,7 +815,8 @@ Deno.serve(async req=>{
      platform:account.platform,externalId:String(account.external_id??""),
      token,recipient,text:messageText,quickReplies,websiteButtons,
      ...(commentRecipientId!==undefined?{recipientCommentId:commentRecipientId}:{}),
-     ...(cardImageUrl!==undefined?{cardImageUrl,imageHost:base}:{})
+     ...(cardImageUrl!==undefined?{cardImageUrl,imageHost:base}:{}),
+     ...(galleryCards!==undefined?{galleryCards,imageHost:base}:{})
     }).catch(e=>{textSend.failure=describeTextSendFailure(e);throw e;}):sendProviderMessage({
      platform:account.platform,externalId:String(account.external_id??""),
      token,recipient,text:"",imageUrl,imageHost:base

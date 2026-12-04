@@ -2,6 +2,8 @@ import type { FlowDocument, FlowNode } from "./model";
 import { isAllowedImageUrl } from "./model.ts";
 import { chooseWeightedPort, validCustomerInput } from "./simulation.ts";
 import { isRichQuestion, richQuestionProblem, richQuestionImageUrl } from "./richQuestion.ts";
+import { isGalleryQuestion, hasCardIds, galleryProblem, galleryEffectCards, GALLERY_INPUT_MODE, GALLERY_EFFECT_MAX_BYTES,
+  type GalleryEffectCard } from "./galleryQuestion.ts";
 
 export const MAX_RUNTIME_STEPS = 150;
 export const MAX_TRANSITIONS_PER_TICK = 24;
@@ -21,7 +23,14 @@ export type PlannedEffect =
   | { kind: "message_image"; idempotencyKey: string; nodeId: string; url: string }
   | { kind: "question"; idempotencyKey: string; nodeId: string; text: string; inputMode: string; choices: string[]; choiceIds: string[];
       /** Image card (richQuestion.ts): present ONLY for a supported rich button question. */
-      imageUrl?: string }
+      imageUrl?: string;
+      /**
+       * Gallery (galleryQuestion.ts): present ONLY for a supported gallery
+       * question, then inputMode is "gallery", imageUrl = gallery[0].imageUrl
+       * (so every existing image gate also applies) and text = the card titles
+       * joined by "\n" (stored transcript; never sent as text).
+       */
+      gallery?: GalleryEffectCard[] }
   | { kind: "delay"; idempotencyKey: string; nodeId: string; wakeAt: number }
   | { kind: "handoff"; idempotencyKey: string; nodeId: string }
   | { kind: "tag" | "untag"; idempotencyKey: string; nodeId: string; tag: string }
@@ -201,6 +210,8 @@ export function planRuntimeTransition(
       case "message": {
         // الصور والأزرار وما شابهها تتطلب مرسلاً يدعمها؛ لا نتظاهر بأنها نُفذت.
         if (data.image) return fail(state, "rich message requires a verified sender");
+        // Gallery buttons (cardId) exist only on question nodes: never degraded to plain buttons.
+        if (hasCardIds(data)) return fail(state, "gallery question is not supported: gallery_not_question");
         if (data.contentBlocks.length) {
           // Text + image blocks only: ordered message / message_image effects.
           const media = mediaMessageEffects(state, input, node, safeValue(data.text).trim());
@@ -255,6 +266,23 @@ export function planRuntimeTransition(
         return { state: proceed(state, nextNode(doc, node, "next")), effects: [effect] };
       }
       case "question": {
+        if (isGalleryQuestion(data)) {
+          // Gallery (galleryQuestion.ts): ONE question effect carrying every
+          // card; each button keeps its own option id / edge. Any invalid
+          // gallery is refused with its specific reason (never degraded).
+          const problem = galleryProblem(data);
+          if (problem) return fail(state, "gallery question is not supported: " + problem);
+          const gallery = galleryEffectCards(data)!;
+          const effect: PlannedEffect = {
+            kind: "question", idempotencyKey: key(state, input, node.id),
+            nodeId: node.id, text: gallery.map(c => c.title).join("\n"), inputMode: GALLERY_INPUT_MODE,
+            choices: data.options.map(o => o.label), choiceIds: data.options.map(o => o.id),
+            imageUrl: gallery[0].imageUrl, gallery
+          };
+          if (new TextEncoder().encode(JSON.stringify(effect)).byteLength > GALLERY_EFFECT_MAX_BYTES)
+            return fail(state, "gallery question is not supported: gallery_too_large");
+          return { state: { ...state, status: "awaiting_input" }, effects: [effect] };
+        }
         if (data.image || data.contentBlocks.length) {
           // Image card with up to 3 buttons (richQuestion.ts); every other
           // rich shape stays refused with its specific reason.

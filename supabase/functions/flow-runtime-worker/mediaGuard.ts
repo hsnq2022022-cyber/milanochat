@@ -34,14 +34,21 @@ export function wakeMediaSendEnabled(read:()=>string|undefined|null):boolean{
  * message_image always pass (flag OFF + text-only behaves exactly as before).
  */
 export function wakeEffectsMediaAllowed(
- effects:ReadonlyArray<{kind:string;nodeId?:unknown;url?:unknown;imageUrl?:unknown}>,
+ effects:ReadonlyArray<{kind:string;nodeId?:unknown;url?:unknown;imageUrl?:unknown;gallery?:unknown}>,
  flagEnabled:boolean,supabaseUrl:string|null|undefined):boolean{
  const ok=(nodeId:unknown,url:unknown)=>flagEnabled===true&&typeof supabaseUrl==="string"&&
   supabaseUrl.length>0&&safeId(nodeId)&&isAllowedFlowImageUrl(url,supabaseUrl);
  // An image card question (a "question" carrying imageUrl, src/flow/richQuestion.ts)
  // follows the same rule as message_image; every other effect is unaffected.
+ // A gallery question ("question" carrying gallery, src/flow/galleryQuestion.ts):
+ // the same rule for imageUrl AND every card image (a gallery without a valid
+ // card list is never committable).
+ const cardsOk=(nodeId:unknown,gallery:unknown)=>gallery===undefined||
+  (Array.isArray(gallery)&&gallery.length>0&&gallery.every(c=>!!c&&typeof c==="object"&&
+   ok(nodeId,(c as {imageUrl?:unknown}).imageUrl)));
  return effects.every(e=>e.kind===WAKE_IMAGE_EFFECT_KIND?ok(e.nodeId,e.url):
-  e.kind==="question"&&e.imageUrl!==undefined?ok(e.nodeId,e.imageUrl):true);
+  e.kind==="question"&&(e.imageUrl!==undefined||e.gallery!==undefined)?
+   ok(e.nodeId,e.imageUrl)&&cardsOk(e.nodeId,e.gallery):true);
 }
 
 export type WakeRpc=(fn:string,args:Record<string,unknown>)=>

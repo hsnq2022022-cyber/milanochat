@@ -346,10 +346,15 @@ test("text/email/phone questions are plain Instagram messages; buttons and unkno
  for(const bad of [null,"x",[],42])assert.equal(plainInputQuestion(bad,"instagram"),false);
  const code=readFileSync("supabase/functions/flow-outbox-worker/index.ts","utf8");
  // Only the plain question skips the buttons gate; any other question is blocked as before.
+ // Gallery (Phase 1b): inputMode "gallery" passes this gate too, then is decided by
+ // galleryEffectGate (its own flags; tests/flow-gallery-question.test.ts). Any other
+ // non-"buttons" mode is still blocked here.
  assert.match(code,/const plainQuestion=effect\.effect_kind==="question"&&\n\s+plainInputQuestion\(payload,account\.platform\);/);
- assert.match(code,/if\(effect\.effect_kind==="question" && !plainQuestion &&\n\s+\(env\("FLOW_RICH_BUTTONS_ENABLED"\)!=="true" \|\|\n\s+\(!\["instagram","facebook"\]\.includes\(account\.platform\) && !multichannelWhatsApp\) \|\|\n\s+payload\.inputMode!=="buttons"\)\)\{\n\s+report\("blocked"\);continue;\n\s+\}/);
+ assert.match(code,/if\(effect\.effect_kind==="question" && !plainQuestion &&\n\s+\(env\("FLOW_RICH_BUTTONS_ENABLED"\)!=="true" \|\|\n\s+\(!\["instagram","facebook"\]\.includes\(account\.platform\) && !multichannelWhatsApp\) \|\|\n\s+\(payload\.inputMode!=="buttons"&&payload\.inputMode!=="gallery"\)\)\)\{\n\s+report\("blocked"\);continue;\n\s+\}/);
  assert.match(code,/const quickReplies=effect\.effect_kind==="question" && !plainQuestion &&/);
- assert.match(code,/if\(effect\.effect_kind==="question" && !plainQuestion && !quickReplies\)\{await skip\("ineligible","invalid"\);continue;\}/);
+ // Gallery (Phase 1b): a gated gallery carries its buttons as galleryCards, so it
+ // is exempt here; every other non-plain question still needs quick replies.
+ assert.match(code,/if\(effect\.effect_kind==="question" && !plainQuestion && !quickReplies && !galleryCards\)\{await skip\("ineligible","invalid"\);continue;\}/);
  // Decided after the production gate and payload checks, before any send.
  const gate=code.indexOf("!canDispatchOutbox({"),plain=code.indexOf("const plainQuestion="),
   reserve=code.indexOf('sb.rpc("flow_reserve_outbox_delivery"');
