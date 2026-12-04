@@ -10,7 +10,8 @@
  * sent text. No implicit retry: any failed send is classified, never resent.
  */
 import {scrubPlaceholders,ProviderHttpError,metaErrorInfo,type ProviderRequest} from "./deliveryCore.ts";
-import {metaQuickReplies,genericQuestionCard,questionCardProblem} from "./flowRichActions.ts";
+import {metaQuickReplies,genericQuestionCard,questionCardProblem,galleryCardsProblem,metaGalleryTemplate}
+ from "./flowRichActions.ts";
 import {isAllowedFlowImageUrl} from "./mediaPolicy.ts";
 
 /**
@@ -34,6 +35,7 @@ export type MultichannelProblem=
  "wa_mixed_buttons"|"wa_too_many_buttons"|"wa_button_title_invalid"|"wa_button_id_invalid"|
  "wa_button_duplicate"|"wa_cta_url_single_only"|"wa_cta_display_text_invalid"|"wa_cta_url_invalid"|
  "wa_image_format_unsupported"|"mc_card_invalid"|"mc_card_image_invalid"|
+ "wa_gallery_unsupported"|"mc_gallery_invalid"|
  "fb_text_invalid"|"fb_text_too_long"|"fb_mixed_buttons"|"fb_quick_replies_invalid"|
  "fb_website_buttons_invalid"|"fb_button_text_too_long"|"fb_button_title_invalid"|"fb_button_url_invalid";
 export type BuiltRequest={url:string;headers:Record<string,string>;payload:Record<string,unknown>};
@@ -135,9 +137,13 @@ const webpPath=(url:string)=>{try{return /\.webp$/i.test(new URL(url).pathname);
  *            cardImageUrl; text <= 80, 1..3 buttons, .webp refused)
  *  image:    {messaging_product,recipient_type,to,type:"image",image:{link}}   (no caption)
  *            flow-media allowlist; .webp refused (WhatsApp: JPEG/PNG only)
+ *  gallery:  never (wa_gallery_unsupported): no free-form carousel on WhatsApp.
  */
 export function buildWhatsAppRequest(raw:ProviderRequest):BuildResult{
  if(!raw||raw.platform!=="whatsapp")return {ok:false,code:"mc_platform_invalid"};
+ // Gallery (several image cards): WhatsApp Cloud API has no free-form
+ // carousel outside approved templates -> refused, no request.
+ if(raw.galleryCards!==undefined)return {ok:false,code:"wa_gallery_unsupported"};
  const image=raw.imageUrl!==undefined;
  const input=image?raw:scrubPlaceholders(raw);
  if(!baseOk(input))return {ok:false,code:"mc_request_invalid"};
@@ -206,6 +212,8 @@ export function buildWhatsAppRequest(raw:ProviderRequest):BuildResult{
  *  image: message:{attachment:{type:"image",payload:{url}}} (flow-media allowlist).
  *  card (image card question, cardImageUrl): generic template {title,image_url,
  *   buttons:[{type:"postback",title,payload:"flow-choice:<id>"}]} (1..3, title <= 80).
+ *  gallery (galleryCards): the same generic template with 2..10 elements
+ *   {title,image_url,subtitle?,buttons} (flowRichActions.ts metaGalleryTemplate).
  * Token in the Authorization header (never in the URL or body).
  */
 export function buildFacebookRequest(raw:ProviderRequest):BuildResult{
@@ -231,6 +239,13 @@ export function buildFacebookRequest(raw:ProviderRequest):BuildResult{
  if(chars(text)>FB_TEXT_MAX)return {ok:false,code:"fb_text_too_long"};
  const replies=input.quickReplies,sites=input.websiteButtons;
  if(replies!==undefined&&sites!==undefined)return {ok:false,code:"fb_mixed_buttons"};
+ // Gallery question (galleryCards): generic template, one element per card,
+ // postback buttons "flow-choice:<id>", every image allowlisted (imageHost).
+ if(input.galleryCards!==undefined){
+  if(image||replies!==undefined||sites!==undefined||input.cardImageUrl!==undefined||privateReply||
+     galleryCardsProblem(input.galleryCards,input.imageHost)!==null)return {ok:false,code:"mc_gallery_invalid"};
+  return envelope(metaGalleryTemplate(input.galleryCards,input.imageHost));
+ }
  // Image card question: generic template, postback buttons "flow-choice:<id>".
  if(input.cardImageUrl!==undefined){
   const problem=cardProblem(input);

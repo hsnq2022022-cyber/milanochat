@@ -1907,3 +1907,48 @@ test("image card: free text re-sends the SAME card (one question effect, re-ask 
   assertStaffHandoff(conversation);
  });
 });
+
+// ---- Gallery question (src/flow/galleryQuestion.ts): 2..10 image cards, each
+// with its own buttons, ONE question effect (inputMode "gallery"). Same run
+// lifecycle as a button question: start waits, a tap on ANY card's button ->
+// that button's own branch, free text -> re-ask of the SAME gallery. Only while
+// FLOW_GALLERY_SEND_ENABLED and FLOW_MEDIA_SEND_ENABLED are both on.
+const GALLERY_IMG=(n:number)=>CARD_HOST+"/storage/v1/object/public/flow-media/u1/0f8c2b1e-1111-4222-8333-44445555666"+n+".jpg";
+const galleryIngressDoc={...doc,nodes:doc.nodes.map(n=>n.id==="choose"?{...n,data:{kind:"question",inputMode:"buttons",
+ text:"",image:"",contentBlocks:[{id:"c1",type:"image",url:GALLERY_IMG(1),text:"بطاقة 1"},
+  {id:"c2",type:"image",url:GALLERY_IMG(2),text:"بطاقة 2",subtitle:"وصف"}],
+ options:[{id:"prices",label:"الأسعار",cardId:"c1"},{id:"support",label:"المساعدة",cardId:"c2"}]}}:n)};
+async function withGallery<T>(gallery:string|undefined,fn:()=>Promise<T>):Promise<T>{
+ const old=(globalThis as any).Deno;
+ (globalThis as any).Deno={env:{get:(k:string)=>k==="FLOW_GALLERY_SEND_ENABLED"?gallery:cardEnv("true").env.get(k)}};
+ try{return await fn();}finally{(globalThis as any).Deno=old;}
+}
+test("gallery: start commits ONE gallery effect; tap on card 2 resumes down its own branch; free text re-asks",async()=>{
+ await withGallery("true",async()=>{
+  const {db,calls}=lifecycleDb({document:galleryIngressDoc});
+  assert.equal(await attemptDurableInstagram(db,{...baseEvent,eventId:"meta-gallery"}),"handled");
+  const begin=calls.find(c=>c.name==="flow_claim_begin_durable_run")!.args;
+  assert.equal(begin.p_status,"awaiting_input");assert.equal(begin.p_next,"choose");
+  assert.equal(begin.p_effects.length,1);
+  const e=begin.p_effects[0];
+  assert.equal(e.kind,"question");assert.equal(e.payload.inputMode,"gallery");
+  assert.equal(e.payload.imageUrl,GALLERY_IMG(1));
+  assert.deepEqual(e.payload.gallery,[{title:"بطاقة 1",imageUrl:GALLERY_IMG(1),choiceIds:["prices"]},
+   {title:"بطاقة 2",subtitle:"وصف",imageUrl:GALLERY_IMG(2),choiceIds:["support"]}]);
+  const tap=lifecycleDb({document:galleryIngressDoc,awaiting:[waitingRun()]});
+  assert.equal(await attemptDurableInstagram(tap.db,{...baseEvent,eventId:"meta-postback",selectedChoiceId:"support"}),"handled");
+  const r=resumeArgs(tap.calls);
+  assert.equal(r.p_status,"completed");assert.equal(r.p_effects[0].payload.text,"تواصل معنا");
+  const again=lifecycleDb({document:galleryIngressDoc,awaiting:[waitingRun()]});
+  assert.equal(await attemptDurableInstagram(again.db,{...baseEvent,selectedChoiceId:null,text:"؟"} as any),"handled");
+  const ask=resumeArgs(again.calls);
+  assert.equal(ask.p_status,"awaiting_input");assert.equal(ask.p_effects[0].payload.inputMode,"gallery");
+ });
+ // Gallery flag OFF (media on): never started.
+ for(const flag of [undefined,"false","TRUE"])
+  await withGallery(flag,async()=>{
+   const {db,calls}=lifecycleDb({document:galleryIngressDoc});
+   assert.equal(await attemptDurableInstagram(db,{...baseEvent,eventId:"meta-gallery"}),"fallback",String(flag));
+   assert.equal(calls.some(c=>c.name==="flow_claim_begin_durable_run"),false);
+  });
+});

@@ -25,6 +25,8 @@ import {whatsappCtaProblem,facebookButtonTemplateProblem}
 import {aiStepEnabled} from "../flow-outbox-worker/aiStep.ts";
 import {requestOutboxKick} from "../flow-outbox-worker/immediateKick.ts";
 import {richQuestionProblem,RICH_QUESTION_MAX_BUTTONS} from "../../../src/flow/richQuestion.ts";
+import {isGalleryQuestion,galleryProblem,GALLERY_INPUT_MODE} from "../../../src/flow/galleryQuestion.ts";
+import {galleryCardsFromEffect,galleryCardsProblem} from "../flow-outbox-worker/flowRichActions.ts";
 import {handOffConversation} from "../_shared/conversationHandoff.ts";
 
 type RecordValue=Record<string,unknown>;
@@ -157,6 +159,30 @@ const richQuestionCard=(d:RecordValue,triggerPlatform:string)=>{
  const block=(d.contentBlocks as RecordValue[])[0];
  return isAllowedFlowImageUrl(block.url,supabaseHost());
 };
+/**
+ * FLOW_GALLERY_SEND_ENABLED (default OFF), read fail-closed like the media
+ * flag. Gallery questions (src/flow/galleryQuestion.ts: 2..10 image cards,
+ * each with its own 1..3 step buttons) are whitelisted ONLY while this flag
+ * AND FLOW_MEDIA_SEND_ENABLED are on (the buttons sender,
+ * FLOW_RICH_BUTTONS_ENABLED, is required like any button question by
+ * durableRuntimeNeeds). DO NOT ENABLE before the Outbox worker (index.ts)
+ * sends "gallery" effects: until then it holds them unsent.
+ */
+const galleryEnabled=()=>{
+ try{return Deno.env.get("FLOW_GALLERY_SEND_ENABLED")==="true";}catch{return false;}
+};
+/**
+ * Gallery question: Instagram, or Messenger with FLOW_MULTICHANNEL_ENABLED;
+ * never WhatsApp (no free-form carousel). Every card image re-validated
+ * against the project's public flow-media bucket (mediaPolicy.ts).
+ */
+const galleryQuestionCard=(d:RecordValue,triggerPlatform:string)=>{
+ if(!galleryEnabled()||!mediaSendEnabled()||!(triggerPlatform==="instagram"||
+   (triggerPlatform==="messenger"&&multichannelEnabled())))return false;
+ if(galleryProblem(d)!==null)return false;
+ const host=supabaseHost();
+ return !!host&&(d.contentBlocks as RecordValue[]).every(b=>isAllowedFlowImageUrl(b.url,host));
+};
 /** Run variable names usable by set_field/condition. "message" (the inbound text) is never allowed. */
 const fieldOk=(f:unknown):f is string=>typeof f==="string"&&
  /^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/.test(f)&&!f.startsWith("__")&&
@@ -214,6 +240,13 @@ function durablePorts(d:RecordValue,triggerPlatform="instagram"):{ports:string[]
    return {ports:ids,required:ids};
   }
   case "question":{
+   // Gallery (flag ON only): checked BEFORE the text rule (a gallery has no
+   // text). Every button of every card is its own required port.
+   if(isGalleryQuestion(d)){
+    if(!galleryQuestionCard(d,triggerPlatform))return null;
+    const galleryIds=(d.options as RecordValue[]).map(o=>o.id as string);
+    return {ports:galleryIds,required:galleryIds};
+   }
    if(!textOk(d.text))return null;
    if(!plain(d)){
     // Image card with buttons (flag ON only); every other rich question: refused.
@@ -443,13 +476,26 @@ const imageEffectOk=(e:ChainPlan["effects"][number],platform:string)=>e.kind!=="
  * node id, 1..3 buttons and a server-side re-validated image URL. Every
  * effect without imageUrl is unaffected.
  */
-const richQuestionEffectOk=(e:ChainPlan["effects"][number],platform:string)=>!("imageUrl" in e)||
+const richQuestionEffectOk=(e:ChainPlan["effects"][number],platform:string)=>!("imageUrl" in e)||("gallery" in e)||
  (e.kind==="question"&&mediaSendEnabled()&&
   (platform==="instagram"||(isMultichannel(platform)&&multichannelEnabled()))&&
   safeId(e.nodeId)&&e.inputMode==="buttons"&&
   Array.isArray(e.choices)&&Array.isArray(e.choiceIds)&&e.choices.length>=1&&
   e.choices.length<=RICH_QUESTION_MAX_BUTTONS&&e.choiceIds.length===e.choices.length&&
   isAllowedFlowImageUrl(e.imageUrl,supabaseHost()));
+/**
+ * Gallery question effect (inputMode "gallery", planner galleryQuestion.ts):
+ * committed only while FLOW_GALLERY_SEND_ENABLED and FLOW_MEDIA_SEND_ENABLED
+ * are on, on Instagram (Facebook with FLOW_MULTICHANNEL_ENABLED; never
+ * WhatsApp), with a safe node id and cards the Outbox builder can represent
+ * (every image re-validated against SUPABASE_URL). Effects without "gallery"
+ * are unaffected; a "gallery" effect never passes as a single image card.
+ */
+const galleryEffectOk=(e:ChainPlan["effects"][number],platform:string)=>!("gallery" in e)||
+ (e.kind==="question"&&galleryEnabled()&&mediaSendEnabled()&&
+  (platform==="instagram"||(platform==="facebook"&&multichannelEnabled()))&&
+  safeId(e.nodeId)&&e.inputMode===GALLERY_INPUT_MODE&&
+  galleryCardsProblem(galleryCardsFromEffect(e),supabaseHost())===null);
 /**
  * Website buttons are committed only while FLOW_RICH_BUTTONS_ENABLED is on and
  * representable on the event platform: Instagram button template (unchanged);
@@ -483,7 +529,7 @@ export const safePlan=(plan:ChainPlan,platform:string="instagram")=>{
  plan.effects.length>=1&&plan.effects.length<=MAX_CHAIN_EFFECTS&&
  plan.effects.every((e,i)=>e.seq===i&&
   kinds.includes(e.kind)&&aiEffectOk(e,platform)&&imageEffectOk(e,platform)&&websiteEffectOk(e,platform)&&
-  richQuestionEffectOk(e,platform)&&
+  richQuestionEffectOk(e,platform)&&galleryEffectOk(e,platform)&&
   (e.kind!=="handoff"||i===plan.effects.length-1))&&
  (plan.state.status==="handoff")===(plan.effects[plan.effects.length-1].kind==="handoff");
 };

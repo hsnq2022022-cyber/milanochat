@@ -4,6 +4,7 @@ import { chooseWeightedPort } from "./simulation.ts";
 import { FIRST_NAME_FALLBACK, MISSING_VALUE_FALLBACK, clipChars, clipUtf8Bytes, hasPlaceholder,
   replacePlaceholders, sanitizeLabel } from "./placeholders.ts";
 import { RICH_QUESTION_TITLE_MAX } from "./richQuestion.ts";
+import { GALLERY_TITLE_MAX, GALLERY_SUBTITLE_MAX } from "./galleryQuestion.ts";
 
 /**
  * Pure multi-step planner for the durable engine. Never performs IO.
@@ -206,6 +207,24 @@ function rendered(effect: PlannedEffect, variables: Record<string, string>, fiel
   // Customer-facing labels: same resolver, blank -> fallback, <= 20 chars.
   const resolve = customerResolver(variables, fields);
   const label = (l: string) => sanitizeLabel(l, resolve);
+  if (effect.kind === "question" && effect.gallery !== undefined) {
+    // Gallery (galleryQuestion.ts): every card title/subtitle rendered with the
+    // customer resolver and clipped to the publish-time limits; text = the
+    // rendered titles (transcript). Image URLs and ids are never rendered.
+    const one = (s: string, max: number) => {
+      const r = renderCollectedTemplate(s, variables, fields);
+      return r === s ? s : clipChars(r, max);
+    };
+    const gallery = effect.gallery.map(c => {
+      const title = one(c.title, GALLERY_TITLE_MAX);
+      const subtitle = c.subtitle === undefined ? undefined : one(c.subtitle, GALLERY_SUBTITLE_MAX);
+      return title === c.title && subtitle === c.subtitle ? c :
+        subtitle === undefined ? { ...c, title } : { ...c, title, subtitle };
+    });
+    const choices = effect.choices.map(label);
+    const same = gallery.every((c, i) => c === effect.gallery![i]) && choices.every((c, i) => c === effect.choices[i]);
+    return same ? effect : { ...effect, text: gallery.map(c => c.title).join("\n"), choices, gallery };
+  }
   if (effect.kind === "question") {
     // Image card title (richQuestion.ts): rendering never exceeds the publish-time limit.
     if (effect.imageUrl !== undefined && text !== effect.text) text = clipChars(text, RICH_QUESTION_TITLE_MAX);

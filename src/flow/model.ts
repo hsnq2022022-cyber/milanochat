@@ -19,6 +19,11 @@ export type Choice = {
   action?: ButtonAction;
   targetFlowId?: string;
   url?: string;
+  /**
+   * Gallery questions only (galleryQuestion.ts): id of the image content block
+   * (card) this button belongs to. Absent on every other option; never defaulted.
+   */
+  cardId?: string;
 };
 export const URL_BUTTON_LABEL_MAX = 20;
 export const URL_BUTTON_URL_MAX = 2000;
@@ -48,6 +53,8 @@ export type ContentBlock = {
   seconds?: number;
   field?: string;
   inputMode?: "text" | "email" | "phone" | "number";
+  /** Gallery card (image block of a gallery question) only: optional subtitle; `text` is the card title. */
+  subtitle?: string;
 };
 export const PLATFORM_LABELS: Record<Platform,string> = {
   instagram:"Instagram", messenger:"Messenger", whatsapp:"WhatsApp"
@@ -445,6 +452,8 @@ export function validateDocument(doc: FlowDocument, library?: readonly Validatio
   return issues;
 }
 const safeString=(v:unknown,d="")=>typeof v==="string"?v:d;
+/** = galleryQuestion.ts GALLERY_MAX_OPTIONS (10 cards x 3 buttons; equality pinned by a test, no import cycle). */
+export const GALLERY_OPTIONS_IMPORT_MAX=30;
 const kindOf=(v:unknown):Kind=>KIND_LIST.includes(v as Kind)?v as Kind:"message";
 function cleanImported(raw:unknown): FlowDocument | null {
   if(!raw||typeof raw!=="object")return null;
@@ -457,18 +466,26 @@ function cleanImported(raw:unknown): FlowDocument | null {
     if(typeof n.id!=="string"||!position||!Number.isFinite(position.x)||!Number.isFinite(position.y)||Math.abs(position.x)>1e5||Math.abs(position.y)>1e5)return null;
     const d=n.data as Record<string,unknown>|undefined;if(!d||typeof d!=="object")return null;
     const kind=kindOf(d.kind);
-    const options:Array<Choice>=Array.isArray(d.options)?d.options.slice(0,12).filter((x:unknown)=>!!x&&typeof x==="object").map((x:unknown)=>{const c=x as Record<string,unknown>;
+    // Gallery questions (galleryQuestion.ts): options carrying a string cardId keep up to
+    // GALLERY_OPTIONS_IMPORT_MAX buttons (10 cards x 3) and their cardId; card blocks keep an own
+    // string subtitle. Every other document normalizes exactly as before (12 options, no new keys).
+    const gallery=Array.isArray(d.options)&&d.options.some((x:unknown)=>!!x&&typeof x==="object"&&typeof (x as Record<string,unknown>).cardId==="string");
+    const options:Array<Choice>=Array.isArray(d.options)?d.options.slice(0,gallery?GALLERY_OPTIONS_IMPORT_MAX:12).filter((x:unknown)=>!!x&&typeof x==="object").map((x:unknown)=>{const c=x as Record<string,unknown>;
       const action:ButtonAction=["step","flow","website","ai","actions","condition","randomizer"].includes(String(c.action))?c.action as ButtonAction:"step";
       const web=action==="website";
-      return {id:safeString(c.id,id()),label:web?safeString(c.label).trim().slice(0,100):safeString(c.label).slice(0,100),weight:typeof c.weight==="number"?c.weight:undefined,
+      const choice:Choice={id:safeString(c.id,id()),label:web?safeString(c.label).trim().slice(0,100):safeString(c.label).slice(0,100),weight:typeof c.weight==="number"?c.weight:undefined,
         buttonType:c.buttonType==="quick_reply"?"quick_reply":"button",action,
         targetFlowId:safeString(c.targetFlowId).slice(0,150),url:web?safeString(c.url).trim().slice(0,2000):safeString(c.url).slice(0,2000)};
+      if(gallery&&typeof c.cardId==="string")choice.cardId=c.cardId.slice(0,128);
+      return choice;
     }):[];
     const contentBlocks:ContentBlock[]=Array.isArray(d.contentBlocks)?d.contentBlocks.slice(0,24).filter((x:unknown)=>!!x&&typeof x==="object").map((x:unknown)=>{
       const b=x as Record<string,unknown>;
-      return {id:safeString(b.id,id()),type:["text","image","pdf","delay","collection"].includes(String(b.type))?b.type as ContentBlock["type"]:"text",
+      const block:ContentBlock={id:safeString(b.id,id()),type:["text","image","pdf","delay","collection"].includes(String(b.type))?b.type as ContentBlock["type"]:"text",
         text:safeString(b.text).slice(0,2000),url:safeString(b.url).slice(0,1400000),seconds:typeof b.seconds==="number"&&Number.isFinite(b.seconds)?Math.max(1,Math.min(86400,b.seconds)):3,
         field:safeString(b.field,"response").slice(0,100),inputMode:["text","email","phone","number"].includes(String(b.inputMode))?b.inputMode as ContentBlock["inputMode"]:"text"};
+      if(gallery&&typeof b.subtitle==="string")block.subtitle=b.subtitle.slice(0,200);
+      return block;
     }):[];
     const clean=makeNode(kind,position,{title:safeString(d.title,LABELS[kind]).slice(0,120),text:safeString(d.text).slice(0,2000),image:safeString(d.image).slice(0,1500000),options,keywords:safeString(d.keywords).slice(0,d.triggerMode==="keyword"?KEYWORD_TRIGGER_RAW_MAX:500),
       platform:["instagram","messenger","whatsapp"].includes(String(d.platform))?d.platform as Platform:"instagram",contentBlocks,

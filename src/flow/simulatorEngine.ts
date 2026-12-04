@@ -7,6 +7,7 @@ import type { Choice, FlowData, FlowDocument, FlowNode } from "./model.ts";
 import { chooseWeightedPort, MAX_SIMULATOR_STEPS, normalizeArabicDigits, validCustomerInput } from "./simulation.ts";
 import { FIRST_NAME_FALLBACK, replacePlaceholders } from "./placeholders.ts";
 import { unsupportedByNode, unsupportedText } from "./runtimeSupport.ts";
+import { isGalleryQuestion, galleryCardViews } from "./galleryQuestion.ts";
 
 export type SimEvent =
   | { type: "bot"; text: string; image?: string; file?: string; retry?: boolean }
@@ -154,6 +155,15 @@ function run(ctx: SimContext, base: SimCursor, start: string | undefined, events
         follow(port); continue;
       }
       case "message": case "question": {
+        if (resume === undefined && d.kind === "question" && isGalleryQuestion(d)) {
+          // Gallery (galleryQuestion.ts): one bot bubble per card (image + title
+          // [+ subtitle]), then the customer picks ANY card's button; each button
+          // follows its own edge. Shape errors are reported by validation.
+          for (const c of galleryCardViews(d))
+            events.push({ type: "bot", text: interpolate(c.subtitle.trim() ? c.title + "\n" + c.subtitle : c.title, variables), image: c.imageUrl || undefined });
+          if (!(d.options || []).length) return deadEnd("لا توجد خيارات في هذا السؤال.");
+          return done("waiting", { type: "choice", nodeId: n.id, options: d.options, textEdge: false });
+        }
         if (resume === undefined && (d.text?.trim() || d.image))
           events.push({ type: "bot", text: interpolate(d.text || "", variables), image: d.image || undefined });
         const blocks = d.contentBlocks || [];

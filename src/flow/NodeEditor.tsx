@@ -5,6 +5,8 @@ import { isRuntimeTriggerMode, unsupportedText } from "./runtimeSupport";
 import { LABELS, PUBLIC_REPLY_MAX, makeNode, outputs, canConnect, edgeFor, PLATFORM_LABELS, TRIGGER_OPTIONS, conversationStartScopeProblem, isMessageScope } from "./model";
 import ButtonActionEditor from "./ButtonActionEditor";
 import MessageBlocksEditor from "./MessageBlocksEditor";
+import GalleryEditor from "./GalleryEditor";
+import { isGalleryQuestion } from "./galleryQuestion";
 import TriggerKeywordsEditor from "./TriggerKeywordsEditor";
 import type { FlowData, FlowNode, Choice, Platform } from "./model";
 import { useFlowStore } from "./store";
@@ -155,7 +157,7 @@ export default function NodeEditor({node,onClose,language="ar",capabilityNotice=
       {["message","question"].includes(d.kind)&&<>
         {d.kind==="question"&&<>
           <label className={section}>{t("answer")}</label>
-          <select className={input} aria-label={t("answer")} value={d.inputMode} onChange={e=>{
+          <select className={input} aria-label={t("answer")} value={d.inputMode} disabled={isGalleryQuestion(d)} onChange={e=>{
             const inputMode=e.target.value as FlowData["inputMode"];
             const current=useFlowStore.getState().doc;
             const allowed=inputMode==="buttons"?new Set(d.options.map(o=>o.id)):new Set(["valid","invalid"]);
@@ -179,7 +181,8 @@ export default function NodeEditor({node,onClose,language="ar",capabilityNotice=
             <p className="mt-2 text-[11px] leading-5 text-[#8B9E96]">عند إدخال بريد أو هاتف أو رقم غير صحيح، سيُطلب من العميل تصحيحه تلقائيًا، دون الحاجة لمسار منفصل.</p>
           </section>}
         </>}
-        <MessageBlocksEditor node={node}/>
+        {d.kind==="question"&&d.inputMode==="buttons"&&<GalleryEditor node={node} language={language}/>}
+        {!(d.kind==="question"&&isGalleryQuestion(d))&&<MessageBlocksEditor node={node}/>}
         {(d.kind==="message"||d.inputMode==="buttons")&&<ButtonActionEditor node={node}/>}
       </>}
       {d.kind==="condition"&&<>
