@@ -4,6 +4,8 @@ test.use({ viewport: { width: 390, height: 844 } });
 
 type Extra = Record<string, unknown>;
 async function seed(page: Page, trigger: Extra) {
+  // Phone widths open the step list by default; this test exercises the graph canvas, so it picks the graph view.
+  await page.addInitScript(()=>{localStorage.setItem("flow_builder_view_v1","graph");});
   await page.addInitScript((extra) => {
     const n = (id: string, kind: string, y: number, data: Extra) => ({ id, type: "flowNode", position: { x: 0, y }, data: { kind, title: kind, text: "", ...data } });
     localStorage.setItem("social_flow_reactflow_v3", JSON.stringify({ version: 3, name: "comments", nodes: [

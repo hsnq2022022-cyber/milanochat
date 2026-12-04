@@ -37,7 +37,9 @@ export default function NodeEditor({node,onClose,language="ar",capabilityNotice=
   const closePanel=()=>{
     const id=node?.id,inside=!!document.activeElement?.closest("[data-testid='step-settings-panel']");
     onClose();
-    if(id&&inside)window.requestAnimationFrame(()=>document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true}));
+    // Graph node, or the step-list card (StepListView) when the list view is shown.
+    if(id&&inside)window.requestAnimationFrame(()=>(document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`)??
+      document.querySelector<HTMLElement>(`[data-step-card="${CSS.escape(id)}"]`))?.focus({preventScroll:true}));
   };
   const sheet=useBottomSheet({enabled:compact&&!collapsed,onClose:closePanel});
   useEffect(()=>{if(!node)return;const dismiss=(e:KeyboardEvent)=>{if(e.key==="Escape"){e.stopPropagation();closePanel();}};window.addEventListener("keydown",dismiss);return()=>window.removeEventListener("keydown",dismiss);},[node?.id,onClose]);

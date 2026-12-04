@@ -312,6 +312,8 @@ test("batch 3 hides a second trigger and preserves the current starting node",as
 });
 
 test("batch 3 mobile step action stays visible and preview counts execution steps",async({page})=>{
+ // Phone widths open the step list by default; this test exercises the graph canvas, so it picks the graph view.
+ await page.addInitScript(()=>{localStorage.setItem("flow_builder_view_v1","graph");});
  await page.setViewportSize({width:390,height:844});
  await page.goto("/milanochat/#/flows");
  const add=page.locator(".react-flow__node").first().locator("button[aria-label^='إضافة خطوة بعد']");

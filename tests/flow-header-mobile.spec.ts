@@ -80,6 +80,8 @@ test("390px: ⋯ menu holds language, flow actions, files and cloud drafts; no a
 });
 
 test("autosave failure shows a small warning under the header only then", async ({ page }) => {
+  // Phone widths open the step list by default; this test exercises the graph canvas, so it picks the graph view.
+  await page.addInitScript(()=>{localStorage.setItem("flow_builder_view_v1","graph");});
   await page.setViewportSize(PHONE);
   await page.addInitScript(() => {
     const original = Storage.prototype.setItem;
@@ -119,6 +121,8 @@ test.describe("channel badge (fake host)", () => {
   });
 
   test("WhatsApp flow without a WhatsApp account: «غير متصل» links to the channels page; nothing picks the Instagram account", async ({ page }) => {
+    // Phone widths open the step list by default; this test exercises the graph canvas, so it picks the graph view.
+    await page.addInitScript(()=>{localStorage.setItem("flow_builder_view_v1","graph");});
     await page.setViewportSize(PHONE);
     const s = customer();
     await mockActivation(page, s);

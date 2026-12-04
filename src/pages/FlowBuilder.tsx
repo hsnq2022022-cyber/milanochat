@@ -1,30 +1,26 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
-import {
-  ReactFlow, ReactFlowProvider, Background, BackgroundVariant, MiniMap, MarkerType,
-  useReactFlow,
-} from "@xyflow/react";
-import type { Connection, Edge, XYPosition } from "@xyflow/react";
+import type { Connection, XYPosition } from "@xyflow/react";
+// CSS only (no JS): kept here, before the skin, so the skin's overrides keep winning.
 import "@xyflow/react/dist/style.css";
 import "../flow/flowSkin.css";
 import { ArrowRight, Plus, Play, Save, Upload, Download, Undo2, Redo2, LayoutGrid, Trash2, AlertTriangle, CheckCircle2, X, Copy, Send, Sparkles, MoreHorizontal, History, Cloud, Wand2, Unplug, Instagram, Facebook, MessageCircle } from "lucide-react";
-import AutomationNode from "../flow/AutomationNode";
-import AutomationEdge from "../flow/AutomationEdge";
 import NodeEditor from "../flow/NodeEditor";
+import StepListView, { ViewToggle } from "../flow/StepListView";
+import type { FlowViewMode } from "../flow/StepListView";
+import type { CanvasApi } from "../flow/FlowCanvas";
 import FlowSimulator from "../flow/FlowSimulator";
 import CloudDraftPanel from "../flow/CloudDraftPanel";
 import FlowPublicationPanel from "../flow/FlowPublicationPanel";
 import FlowSwitcher from "../flow/FlowSwitcher";
-import WorkspaceTools from "../flow/WorkspaceTools";
 import AiFlowAssistant from "../flow/AiFlowAssistant";
-import { FlowIssuesContext, SKIN_COLOR, SKIN_ICON, skinHint } from "../flow/skin";
+import { SKIN_COLOR, SKIN_ICON, skinHint } from "../flow/skin";
 import type { NodeIssueSummary } from "../flow/skin";
-import { SHEET_HALF } from "../flow/useBottomSheet";
 import { KIND_LIST, LABELS, SAVE_KEY, canConnect, edgeFor, importFlow, makeNode, outputs } from "../flow/model";
 import { useLayoutDirection } from "../flow/direction";
 import { arrangeFlow, cardSize, findOpenPosition } from "../flow/layout";
 import { useAddStepMenu } from "../flow/addMenu";
-import type { FlowNode, FlowEdge, Kind, FlowDocument, FlowData } from "../flow/model";
+import type { FlowNode, Kind, FlowDocument, FlowData } from "../flow/model";
 
 /* The Action node covers AI / tag / notify / handoff. These palette shortcuts create an Action node
    already set to that type (no new node kind, no model change), so the logic steps are listed by name. */
@@ -43,7 +39,7 @@ import { uuid } from "../lib/uuid.ts";
 import { useFlowActivation } from "../flow/useFlowActivation";
 import { useOperatorStatus } from "../flow/useOperatorStatus";
 import { useFlowCapabilities } from "../flow/useFlowCapabilities";
-import { CapabilityGateContext, UNAVAILABLE_BADGE, accountNotice, blockGate, type Gate } from "../flow/capabilityReasons";
+import { accountNotice, blockGate, type Gate } from "../flow/capabilityReasons";
 import { commentTriggerProviderPlatform } from "../flow/serverPublicationValidation";
 import type { ProviderPlatform } from "../flow/serverPublicationValidation";
 import { triggerProviderPlatform } from "../flow/activationAccount";
@@ -55,9 +51,25 @@ const CLOUD_DRAFT_UI_ENABLED=(import.meta as ImportMeta & {env?:Record<string,st
 // Publishing revisions is safe to expose: the API never activates messaging on publish.
 // Keep the runtime activation controls independently disabled until the server is verified.
 const PUBLICATION_UI_ENABLED=(import.meta as ImportMeta & {env?:Record<string,string|undefined>}).env?.VITE_ENABLE_FLOW_PUBLICATION_PREVIEW!=="false";
-const nodeTypes={flowNode:AutomationNode};
-const edgeTypes={flowEdge:AutomationEdge};
 const btn="fs-btn fs-btn-ghost";
+/**
+ * View mode: the vertical step list (phones) or the xyflow graph (wider screens).
+ * Same document, store and editor in both; only the presentation differs. An explicit
+ * choice is remembered per browser; without one the viewport decides (list <= 767px,
+ * the same breakpoint as the step sheet).
+ */
+const VIEW_KEY="flow_builder_view_v1";
+const COMPACT_QUERY="(max-width: 767px)";
+function storedView():FlowViewMode|null{
+  try{const v=localStorage.getItem(VIEW_KEY);return v==="list"||v==="graph"?v:null;}catch{return null;}
+}
+// The graph canvas (and the whole @xyflow/react runtime) loads only when the graph is shown.
+let canvasModule:ReturnType<typeof importCanvas>|null=null;
+function importCanvas(){return import("../flow/FlowCanvas");}
+const loadCanvas=()=>(canvasModule??=importCanvas());
+const FlowCanvas=lazy(loadCanvas);
+// Start fetching the canvas at once when it will be the first view (keeps desktop open time unchanged).
+if(typeof window!=="undefined"&&(storedView()??(window.matchMedia?.(COMPACT_QUERY).matches?"list":"graph"))==="graph")void loadCanvas();
 const PLATFORM_LABEL:Record<ProviderPlatform,string>={instagram:"Instagram",facebook:"Messenger",whatsapp:"WhatsApp"};
 const PLATFORM_ICON:Record<ProviderPlatform,typeof Instagram>={instagram:Instagram,facebook:Facebook,whatsapp:MessageCircle};
 type EdgeMenu={id:string;x:number;y:number}|null;
@@ -72,7 +84,6 @@ function Editor(){
   const doc=useFlowStore(s=>s.doc),selectedId=useFlowStore(s=>s.selectedId);
   const activeFlowId=useFlowStore(s=>s.activeFlowId),flows=useFlowStore(s=>s.flows);
   const store=useFlowStore.getState;
-  const nodesChanged=useFlowStore(s=>s.nodesChanged),edgesChanged=useFlowStore(s=>s.edgesChanged);
   const selected=doc.nodes.find(n=>n.id===selectedId)||null;
   const [showSimulator,setShowSimulator]=useState(false),[trail,setTrail]=useState<string[]>([]);
   const [publishedPreview,setPublishedPreview]=useState<FlowDocument|null>(null);
@@ -110,12 +121,21 @@ function Editor(){
   const [language,setLanguage]=useState<FlowLanguage>("ar");
   const t=(key:Parameters<typeof flowText>[0])=>flowText(key,language);
   const [isCompact,setIsCompact]=useState(()=>typeof window!=="undefined"&&window.innerWidth<768);
-  useEffect(()=>{const media=window.matchMedia("(max-width: 767px)");const update=()=>setIsCompact(media.matches);update();media.addEventListener("change",update);return()=>media.removeEventListener("change",update);},[]);
+  useEffect(()=>{const media=window.matchMedia(COMPACT_QUERY);const update=()=>setIsCompact(media.matches);update();media.addEventListener("change",update);return()=>media.removeEventListener("change",update);},[]);
+  const [viewChoice,setViewChoice]=useState<FlowViewMode|null>(storedView);
+  const view:FlowViewMode=viewChoice??(isCompact?"list":"graph");
+  // Viewport calls on the graph; null while the list is shown (or the canvas is still loading).
+  const canvas=useRef<CanvasApi|null>(null);
+  const onCanvasReady=useCallback((api:CanvasApi|null)=>{canvas.current=api;},[]);
+  const fitCanvas=(options:Parameters<CanvasApi["fitView"]>[0],delay:number)=>{window.setTimeout(()=>canvas.current?.fitView(options),delay);};
   const [notice,setNotice]=useState(""),[edgeMenu,setEdgeMenu]=useState<EdgeMenu>(null),[showIssues,setShowIssues]=useState(false);
   const addRequest=useAddStepMenu(s=>s.request),openAdd=useAddStepMenu(s=>s.open),closeAdd=useAddStepMenu(s=>s.close);
   const autoLayoutPast=useRef<unknown>(null); // the automatic first-open arrangement is not a user edit
-  const input=useRef<HTMLInputElement>(null),clipboard=useRef<FlowNode|null>(null),reconnectOk=useRef(true),justReconnected=useRef(false);
-  const instance=useReactFlow<FlowNode,FlowEdge>();
+  const input=useRef<HTMLInputElement>(null),clipboard=useRef<FlowNode|null>(null);
+  const chooseView=(next:FlowViewMode)=>{
+    setViewChoice(next);setEdgeMenu(null);closeAdd();
+    try{localStorage.setItem(VIEW_KEY,next);}catch{/* storage blocked: the choice lasts for this visit */}
+  };
   const issues=useMemo(()=>validateForRuntime(doc,flows),[doc,flows]);
   const errors=useMemo(()=>issues.filter(issue=>issue.severity==="error"),[issues]);
   const warnings=useMemo(()=>issues.filter(issue=>issue.severity==="warning"),[issues]);
@@ -141,7 +161,9 @@ function Editor(){
       ? (useLayoutDirection.getState().direction==="LR"
         ?{x:source.position.x+cardSize(source).width+150,y:source.position.y}
         :{x:source.position.x,y:source.position.y+cardSize(source).height+150})
-      :instance.screenToFlowPosition({x:Math.round(window.innerWidth*.48),y:Math.round(window.innerHeight*.5)}));
+      :canvas.current?.screenToFlowPosition({x:Math.round(window.innerWidth*.48),y:Math.round(window.innerHeight*.5)})
+        // List view (no canvas): place the unconnected step under the lowest card; findOpenPosition avoids overlaps.
+        ??{x:current.nodes[0]?.position.x??0,y:current.nodes.reduce((y,n)=>Math.max(y,n.position.y+cardSize(n).height),0)+150});
     const candidateNode=makeNode(kind,pos,preset);
     const node={...candidateNode,position:findOpenPosition(current.nodes,candidateNode,pos)};
     if(source&&connectFrom){
@@ -161,7 +183,7 @@ function Editor(){
             edges.push(edgeFor({source:node.id,sourceHandle:nextPort.id,target:previous.target,targetHandle:previous.targetHandle||"in"},nextPort.label));
           }
           store().replace(arrangeFlow({...candidate,edges},useLayoutDirection.getState().direction));
-          window.setTimeout(()=>instance.fitView({padding:.20,maxZoom:1,duration:300}),80);
+          fitCanvas({padding:.20,maxZoom:1,duration:300},80);
         }
       }else{store().addNode(node);setNotice("أُضيفت الخطوة، لكن هذا الاتصال غير مسموح.");}
     }else{store().addNode(node);}
@@ -176,10 +198,10 @@ function Editor(){
         store().replace(arrangeFlow(store().doc,useLayoutDirection.getState().direction));
         autoLayoutPast.current=store().past;
         localStorage.setItem(key,"1");
-        window.setTimeout(()=>instance.fitView({padding:.20,maxZoom:.85,duration:0}),350);
+        fitCanvas({padding:.20,maxZoom:.85,duration:0},350);
       }
     }catch{/* Browser may disable localStorage; manual layout stays available. */}
-  },[activeFlowId,instance]);
+  },[activeFlowId]);
   const exportFile=()=>{
     const blob=new Blob([JSON.stringify(doc,null,2)],{type:"application/json"});
     const url=URL.createObjectURL(blob),anchor=document.createElement("a");
@@ -193,7 +215,7 @@ function Editor(){
       if(!parsed)throw Error("invalid");
       if(!window.confirm("استيراد التدفق سيستبدل التدفق المفتوح، ويمكنك التراجع. هل تريد المتابعة؟"))return;
       store().replace(parsed);setNotice("تم استيراد التدفق بنجاح.");
-      window.setTimeout(()=>instance.fitView({padding:.24,duration:350}),60);
+      fitCanvas({padding:.24,duration:350},60);
     }catch{setNotice("الملف غير صالح أو لا يتوافق مع صيغة المحرر.");}
   };
   // Previewing an immutable version never calls createFlow/replace/saveLibrary,
@@ -216,14 +238,9 @@ function Editor(){
     if(!newId){setNotice("وصلت إلى الحد الأقصى للتدفقات المحلية (30).");return false;}
     store().replace(parsed);
     setNotice("تم استيراد الإصدار المنشور كنسخة محلية جديدة دون تغيير التدفق الأصلي.");
-    window.setTimeout(()=>instance.fitView({padding:.24,duration:350}),60);
+    fitCanvas({padding:.24,duration:350},60);
     return true;
   };
-  const validConnection=useCallback((c:Connection|Edge)=>canConnect(c as Connection,useFlowStore.getState().doc),[]);
-  const reconnect=useCallback((old:FlowEdge,c:Connection)=>{
-    if(!canConnect(c,useFlowStore.getState().doc,old.id)){reconnectOk.current=false;return;}
-    useFlowStore.getState().reconnect(old,c);reconnectOk.current=true;
-  },[]);
   const onKeyboard=useCallback((e:KeyboardEvent)=>{
     const target=e.target as HTMLElement|null;
     if(target?.closest("input,textarea,select,[contenteditable='true']"))return;
@@ -246,7 +263,7 @@ function Editor(){
   useEffect(()=>{window.addEventListener("keydown",onKeyboard);return()=>window.removeEventListener("keydown",onKeyboard);},[onKeyboard]);
   const arrange=()=>{
     store().replace(arrangeFlow(useFlowStore.getState().doc,useLayoutDirection.getState().direction));
-    window.setTimeout(()=>instance.fitView({padding:.22,maxZoom:1,duration:350}),75);
+    fitCanvas({padding:.22,maxZoom:1,duration:350},75);
     setNotice("تم ترتيب التدفق هرميًا، مع الحفاظ على جميع محتوياته.");
   };
   const insertOnEdge=(id:string)=>{
@@ -264,8 +281,6 @@ function Editor(){
     ]});
     setEdgeMenu(null);
   };
-  const renderedNodes=useMemo(()=>doc.nodes.map(n=>({...n,className:trail.includes(n.id)?"flow-visited":""})),[doc.nodes,trail]);
-  const renderedEdges=useMemo(()=>doc.edges.map(e=>({...e,animated:trail.includes(e.source)&&trail.includes(e.target)})),[doc.edges,trail]);
   // Skin-only: per-node summary of the existing validation findings (badges on cards).
   const nodeIssues=useMemo(()=>{
     const map=new Map<string,NodeIssueSummary>();
@@ -313,41 +328,22 @@ function Editor(){
     window.addEventListener("beforeunload",warn);
     return()=>window.removeEventListener("beforeunload",warn);
   },[unsaved]);
-  // Phones: keep the selected card visible above the half-height step sheet (viewport pan only).
-  useEffect(()=>{
-    if(!isCompact||!selectedId)return;
-    const timer=window.setTimeout(()=>{
-      const node=instance.getInternalNode(selectedId),pane=document.querySelector(".flow-skin .react-flow")?.getBoundingClientRect();
-      if(!node||!pane)return;
-      const {x:vx,y:vy,zoom}=instance.getViewport(),abs=node.internals.positionAbsolute;
-      const w=(node.measured.width??280)*zoom,h=(node.measured.height??160)*zoom;
-      const sx=abs.x*zoom+vx,sy=abs.y*zoom+vy;
-      const top=72,bottom=Math.min(pane.height,window.innerHeight*(1-SHEET_HALF)-pane.top)-16; // 72: below the workspace tools pill
-      if(bottom-top<60)return;
-      const fitsY=sy>=top&&sy+h<=bottom,fitsX=sx>=8&&sx+w<=pane.width-8;
-      if(fitsY&&fitsX)return;
-      const ty=fitsY?sy:(h>bottom-top?top:top+(bottom-top-h)/2),tx=fitsX?sx:(pane.width-w)/2;
-      const reduce=window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-      void instance.setViewport({x:vx+(tx-sx),y:vy+(ty-sy),zoom},{duration:reduce?0:320});
-    },60);
-    return()=>window.clearTimeout(timer);
-  },[isCompact,selectedId,instance]);
   const switchTo=(id:string)=>{
     store().switchFlow(id);closeAdd();setNotice("تم فتح التدفق المحدد.");
-    window.setTimeout(()=>instance.fitView({padding:.2,duration:200}),90);
+    fitCanvas({padding:.2,duration:200},90);
   };
   const createNewFlow=()=>{
     if(flows.length>=30){setNotice("الحد الأقصى 30 تدفقًا محليًا.");return;}
     const created=store().createFlow();if(!created){setNotice("تعذّر إنشاء التدفق: وصلت إلى الحد الأقصى (30).");return;}
     closeAdd();setNotice("أُنشئ تدفق جديد. اربط الأزرار من لوحة الخطوة.");
-    window.setTimeout(()=>instance.fitView({padding:.25}),120);
+    fitCanvas({padding:.25},120);
   };
   const createBlankFlow=()=>{
     if(flows.length>=30){setNotice("الحد الأقصى 30 تدفقًا محليًا.");return;}
     const created=store().createFlow("تدفق فارغ "+(flows.length+1),true);
     if(!created){setNotice("تعذّر إنشاء التدفق: وصلت إلى الحد الأقصى (30).");return;}
     closeAdd();setNotice("تم إنشاء تدفق فارغ يحتوي على نقطة البداية فقط. التدفق القديم محفوظ.");
-    window.setTimeout(()=>instance.fitView({padding:.25}),120);
+    fitCanvas({padding:.25},120);
   };
   const saveLabel=language==="ar"
     ?{saved:"محفوظ في المتصفح",saving:"جارٍ الحفظ…",paused:"الحفظ التلقائي متوقف",failed:"تعذّر الحفظ — استخدم التصدير"}[saveState]
@@ -379,6 +375,18 @@ function Editor(){
       setProtectStoredLibrary(false);setNotice("حُفظت المسودة ومكتبة التدفقات في متصفحك.");
     }catch{setNotice("تعذر الحفظ؛ استخدم التصدير.");}
   });
+
+  // AI, preview, undo/redo: the same buttons (and store actions) in the graph's quick actions and the list toolbar.
+  const quickActions=<>
+    <button type="button" data-testid="ai-flow-fab" className="fs-cbtn is-ai" aria-haspopup="dialog" aria-label={t("aiAssistant")} title={t("aiAssistant")} onClick={()=>{setAiPrompt(undefined);setShowAi(true);}}>
+      <Sparkles size={19} aria-hidden="true"/></button>
+    <button type="button" data-testid="flow-test" className="fs-cbtn" aria-label={t("preview")} title={t("preview")} onClick={()=>setShowSimulator(true)}><Play size={18} aria-hidden="true"/></button>
+    <span className="fs-cbtn-sep" aria-hidden="true"/>
+    <button type="button" className="fs-cbtn" aria-label={t("undoShort")} title={t("undo")} onClick={()=>store().undo()}><Undo2 size={18} aria-hidden="true"/></button>
+    <button type="button" className="fs-cbtn" aria-label={t("redoShort")} title={t("redo")} onClick={()=>store().redo()}><Redo2 size={18} aria-hidden="true"/></button>
+  </>;
+  const onPaneClick=useCallback(()=>{useFlowStore.getState().setSelected(null);setEdgeMenu(null);closeAdd();setShowIssues(false);},[closeAdd]);
+  const onEdgeContextMenu=useCallback((id:string,x:number,y:number)=>setEdgeMenu({id,x,y}),[]);
 
   return <div dir={language==="ar"?"rtl":"ltr"} className="flow-skin flex h-[100dvh] flex-col">
     <header className="fs-topbar" data-testid="flow-header" data-save-state={saveState}>
@@ -512,70 +520,23 @@ function Editor(){
     </div>}
     <div className="relative flex min-h-0 flex-1 overflow-hidden">
       <section className="fs-stage relative min-w-0 flex-1" aria-label="مساحة التدفقات" data-touch-pan={isCompact} onClick={()=>{if(edgeMenu)setEdgeMenu(null);}}>
-        <CapabilityGateContext.Provider value={capabilityGates}>
-        <FlowIssuesContext.Provider value={nodeIssues}>
-        <ReactFlow<FlowNode,FlowEdge>
-          nodes={renderedNodes} edges={renderedEdges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
-          onNodesChange={nodesChanged} onEdgesChange={edgesChanged}
-          onNodeClick={(_,n)=>store().setSelected(n.id)}
-          onPaneClick={()=>{store().setSelected(null);setEdgeMenu(null);closeAdd();setShowIssues(false);}}
-          onNodeDragStart={()=>store().pushHistory()}
-          onConnect={c=>store().connect(c)}
-          isValidConnection={validConnection}
-          edgesReconnectable
-          connectionRadius={40}
-          reconnectRadius={16}
-          onReconnectStart={()=>{reconnectOk.current=false;justReconnected.current=true;}}
-          onReconnect={reconnect}
-          onReconnectEnd={(_,edge,__,connectionState)=>{
-            if(!reconnectOk.current&&connectionState.toHandle===null)store().deleteEdge(edge.id);
-            reconnectOk.current=true;
-            window.setTimeout(()=>{justReconnected.current=false;},60);
-          }}
-          onBeforeDelete={async({nodes,edges})=>{
-             if(nodes.some(n=>n.data.kind==="trigger")&&!window.confirm("حذف البداية سيجعل التدفق بلا Trigger. هل تريد المتابعة؟"))return false;
-             const deletedNodes=new Set(nodes.map(n=>n.id)),deletedEdges=new Set(edges.map(e=>e.id));
-             const state=useFlowStore.getState(),current=state.doc;
-             const nextNodes=current.nodes.filter(n=>!deletedNodes.has(n.id));
-             const nextEdges=current.edges.filter(e=>!deletedEdges.has(e.id)&&!deletedNodes.has(e.source)&&!deletedNodes.has(e.target));
-             if(nextNodes.length!==current.nodes.length||nextEdges.length!==current.edges.length)
-               state.replace({...current,nodes:nextNodes,edges:nextEdges});
-             // React Flow's separate node/edge remove events would create two undo entries.
-             // We applied the complete deletion atomically and cancel the default change events.
-             return false;
-           }}
-          onEdgeContextMenu={(e,edge)=>{e.preventDefault();setEdgeMenu({id:edge.id,x:e.clientX,y:e.clientY});}}
-          onConnectEnd={(e,state)=>{
-            if(justReconnected.current||state.isValid||!state.fromNode||!state.fromHandle||state.toHandle)return;
-            if(!("clientX" in e))return;
-            const pos=instance.screenToFlowPosition({x:e.clientX,y:e.clientY});
-            openAdd({source:state.fromNode.id,port:state.fromHandle.id||"next",position:pos,x:e.clientX,y:e.clientY});
-          }}
-          deleteKeyCode={["Delete","Backspace"]}
-          defaultEdgeOptions={{type:"flowEdge",interactionWidth:24,markerEnd:{type:MarkerType.ArrowClosed,width:17,height:17,color:"#87A39A"}}}
-          minZoom={.2} maxZoom={2} fitView fitViewOptions={{padding:.28,maxZoom:.8}}
-          onInit={api=>{window.setTimeout(()=>{void api.fitView({padding:.20,maxZoom:.85,duration:0});},470);}}
-          snapToGrid snapGrid={[20,20]}
-          selectionOnDrag={!isCompact} panOnDrag={isCompact?true:[1,2]} multiSelectionKeyCode={["Shift","Control","Meta"]}
-          colorMode="dark" connectionLineStyle={{stroke:"#3DD189",strokeWidth:2.4,strokeDasharray:"6 6"}}
-          proOptions={{hideAttribution:true}}
-        >
-          <Background variant={BackgroundVariant.Dots} gap={22} size={1.6} color="#173D30"/>
-          <MiniMap nodeColor={n=>SKIN_COLOR[(n.data as FlowNode["data"]).kind]||"#3DD189"} nodeBorderRadius={8} className="fs-minimap !hidden md:!block" maskColor="rgba(2,12,8,.7)" pannable zoomable />
-        </ReactFlow>
-        </FlowIssuesContext.Provider>
-        </CapabilityGateContext.Provider>
-        <WorkspaceTools language={language}/>
-        <div className="fs-canvas-actions nodrag nopan" role="toolbar" aria-label={t("canvasActions")}>
-          <button type="button" data-testid="ai-flow-fab" className="fs-cbtn is-ai" aria-haspopup="dialog" aria-label={t("aiAssistant")} title={t("aiAssistant")} onClick={()=>{setAiPrompt(undefined);setShowAi(true);}}>
-            <Sparkles size={19} aria-hidden="true"/></button>
-          <button type="button" data-testid="flow-test" className="fs-cbtn" aria-label={t("preview")} title={t("preview")} onClick={()=>setShowSimulator(true)}><Play size={18} aria-hidden="true"/></button>
-          <span className="fs-cbtn-sep" aria-hidden="true"/>
-          <button type="button" className="fs-cbtn" aria-label={t("undoShort")} title={t("undo")} onClick={()=>store().undo()}><Undo2 size={18} aria-hidden="true"/></button>
-          <button type="button" className="fs-cbtn" aria-label={t("redoShort")} title={t("redo")} onClick={()=>store().redo()}><Redo2 size={18} aria-hidden="true"/></button>
-        </div>
-
-        <button className="fs-fab nodrag" title={t("add")} aria-label={t("openAdd")} aria-expanded={paletteAnchored} onClick={e=>{if(paletteAnchored){closeAdd();return;}openAdd({x:e.clientX,y:e.clientY});}}><Plus size={28}/></button>
+        {view==="list"
+          ?<StepListView language={language} nodeIssues={nodeIssues} capabilityGates={capabilityGates}
+            toolbar={<div className="fs-sl-bar" role="toolbar" aria-label={t("canvasActions")}>
+              <ViewToggle view={view} onChange={chooseView} language={language}/>
+              <span className="fs-sl-bar-actions">{quickActions}</span>
+            </div>}/>
+          :<Suspense fallback={<div className="fs-canvas-loading" role="status" aria-busy="true"><span className="sr-only">{t("viewGraph")}</span></div>}>
+            <FlowCanvas trail={trail} isCompact={isCompact} language={language} nodeIssues={nodeIssues} capabilityGates={capabilityGates}
+              onReady={onCanvasReady} onPaneClick={onPaneClick} onEdgeContextMenu={onEdgeContextMenu}>
+              <div className="fs-canvas-actions nodrag nopan" role="toolbar" aria-label={t("canvasActions")}>
+                <ViewToggle view={view} onChange={chooseView} language={language} vertical/>
+                <span className="fs-cbtn-sep" aria-hidden="true"/>
+                {quickActions}
+              </div>
+              <button className="fs-fab nodrag" title={t("add")} aria-label={t("openAdd")} aria-expanded={paletteAnchored} onClick={e=>{if(paletteAnchored){closeAdd();return;}openAdd({x:e.clientX,y:e.clientY});}}><Plus size={28}/></button>
+            </FlowCanvas>
+          </Suspense>}
         {showIssues&&<div className="fs-popover fs-issues" data-testid="flow-issues-panel" dir={language==="ar"?"rtl":"ltr"}>
           <div className="flex items-center justify-between gap-2"><h3 className="fs-display text-lg">{t("flowIssues")}</h3><button className="fs-ibtn fs-ibtn-sm" onClick={()=>setShowIssues(false)} aria-label={language==="ar"?"إغلاق الفحص":"Close validation"}><X size={18}/></button></div>
           {publishBlocked&&errors.length>0&&<p role="alert" data-testid="flow-publish-blocked" className="mt-2 rounded-lg border border-[#F45B69]/50 bg-[#F45B69]/10 p-2 text-sm font-bold text-[#FDA4AE]">{t("publishBlocked")}</p>}
@@ -583,7 +544,7 @@ function Editor(){
             const goTo=()=>{
               if(issue.nodeId){
                 const node=doc.nodes.find(n=>n.id===issue.nodeId);
-                if(node){store().setSelected(node.id);void instance.setCenter(node.position.x+140,node.position.y+90,{zoom:1,duration:350});}
+                if(node){store().setSelected(node.id);canvas.current?.setCenter(node.position.x+140,node.position.y+90,{zoom:1,duration:350});}
               }
               setShowIssues(false);setPublishBlocked(false);
             };
@@ -604,7 +565,9 @@ function Editor(){
 
         {addRequest&&<div role="dialog" aria-label="إضافة خطوة" data-testid="add-step-menu"
           className={"fs-palette"+(paletteAnchored?" is-anchored":"")}
-          style={paletteAnchored?undefined:{left:Math.max(8,Math.min(window.innerWidth-300,addRequest.x-24)),top:Math.max(55,Math.min(window.innerHeight-355,addRequest.y+8))}}
+          style={paletteAnchored?undefined:{left:Math.max(8,Math.min(window.innerWidth-300,addRequest.x-24)),
+            // List view: keep the whole menu (max-height min(460px,75vh)) on screen above the phone's bottom edge.
+            top:Math.max(55,Math.min(window.innerHeight-(view==="list"?Math.min(460,window.innerHeight*.75)+8:355),addRequest.y+8))}}
           onClick={e=>e.stopPropagation()}>
           <div className="mb-3 flex items-center justify-between gap-2"><h3 className="fs-display text-lg">{addRequest.source?t("addAfter"):t("addNew")}</h3>
             <button className="fs-ibtn fs-ibtn-sm" aria-label={t("menuClose")} onClick={closeAdd}><X size={17}/></button></div>
@@ -643,12 +606,12 @@ function Editor(){
       </section>
       {selected&&<NodeEditor node={selected} language={language} capabilityNotice={capabilityGates.get(selected.id)?.text??null} onClose={()=>store().setSelected(null)}/>}
     </div>
-    {showAi&&<AiFlowAssistant key={aiPrompt??""} initialPrompt={aiPrompt} onClose={()=>setShowAi(false)} onApplied={message=>{setNotice(message);window.setTimeout(()=>void instance.fitView({padding:.2,maxZoom:1,duration:window.matchMedia?.("(prefers-reduced-motion: reduce)").matches?0:300}),80);}}/>}
+    {showAi&&<AiFlowAssistant key={aiPrompt??""} initialPrompt={aiPrompt} onClose={()=>setShowAi(false)} onApplied={message=>{setNotice(message);fitCanvas({padding:.2,maxZoom:1,duration:window.matchMedia?.("(prefers-reduced-motion: reduce)").matches?0:300},80);}}/>}
     {notice&&<div role="status" className="fs-toast" onClick={()=>setNotice("")}>{notice} ×</div>}
     <div className="fs-local-hint pointer-events-none hidden sm:block">{t("localOnly")}</div>
     {showSimulator&&<FlowSimulator language={language} doc={publishedPreview??doc} flowId={publishedPreview?"published-preview":activeFlowId} flows={publishedPreview?[{id:"published-preview",doc:publishedPreview,enabled:false}]:snapshotLibrary(activeFlowId,doc,flows).flows} onVisited={publishedPreview?undefined:setTrail} onClose={()=>{setShowSimulator(false);setPublishedPreview(null);}}/>}
   </div>;
 }
 export default function FlowBuilder(){
-  return <ReactFlowProvider><Editor/></ReactFlowProvider>;
+  return <Editor/>;
 }

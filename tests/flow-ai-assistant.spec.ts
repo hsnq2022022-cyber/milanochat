@@ -311,6 +311,8 @@ test("manual builder still works after using the assistant (add step, undo, simu
 });
 
 test("layout: FAB does not collide with other controls at 390px and 1280px", async ({ page }) => {
+  // Phone widths open the step list by default; this test exercises the graph canvas, so it picks the graph view.
+  await page.addInitScript(()=>{localStorage.setItem("flow_builder_view_v1","graph");});
   await setup(page, () => ok(goodDocument()));
   for (const size of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) {
     await page.setViewportSize(size);
