@@ -23,6 +23,7 @@ import {multichannelCapabilityProblem,DOCUMENT_PLATFORM,type MultichannelPlatfor
 import {whatsappCtaProblem,facebookButtonTemplateProblem}
  from "../flow-outbox-worker/multichannelSend.ts";
 import {aiStepEnabled} from "../flow-outbox-worker/aiStep.ts";
+import {requestOutboxKick} from "../flow-outbox-worker/immediateKick.ts";
 import {richQuestionProblem,RICH_QUESTION_MAX_BUTTONS} from "../../../src/flow/richQuestion.ts";
 import {handOffConversation} from "../_shared/conversationHandoff.ts";
 
@@ -1029,6 +1030,19 @@ export async function durableRegistered(db:Db,tenantId:string,accountId:string,p
  * or must fail closed. false/fallback allows the existing text-only engine.
  */
 export async function attemptDurableInstagram(
+ db:Db,event:DurableEvent
+):Promise<Result>{
+ const result=await durableIngressOnce(db,event);
+ // FLOW_OUTBOX_IMMEDIATE_KICK (default OFF, flow-outbox-worker/immediateKick.ts):
+ // "handled" = the durable path owns the event and its effects are committed
+ // (or it was a duplicate: then the tick simply finds nothing new). Ask the
+ // Outbox worker for ONE ordinary tick in the background instead of waiting for
+ // the cron minute. Never awaited, never throws, never changes this result;
+ // cron stays the safety net and flow_reserve_outbox_delivery prevents a resend.
+ if(result==="handled"){try{requestOutboxKick();}catch{/* latency only */}}
+ return result;
+}
+async function durableIngressOnce(
  db:Db,event:DurableEvent
 ):Promise<Result>{
  if(Deno.env.get("FLOW_DURABLE_INGRESS_ENABLED")!=="true"||
