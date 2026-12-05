@@ -5,6 +5,8 @@ import { useFlowStore } from "./store";
 import { flowText } from "./uiLocale";
 import type { FlowLanguage } from "./uiLocale";
 import { uploadFlowImage } from "./flowImageUpload";
+import FlowImagePreview from "./FlowImagePreview";
+import type { FlowImageInfo } from "./imageSizing";
 import { uuid } from "../lib/uuid.ts";
 import { isGalleryQuestion, galleryCardViews, galleryProblem, galleryPlatformSupported, GALLERY_PROBLEM_TEXT,
   GALLERY_MIN_CARDS, GALLERY_MAX_CARDS, GALLERY_TITLE_MAX, GALLERY_SUBTITLE_MAX, GALLERY_MAX_BUTTONS_PER_CARD, GALLERY_BUTTON_TITLE_MAX } from "./galleryQuestion";
@@ -27,6 +29,7 @@ export default function GalleryEditor({node,language="ar"}:{node:FlowNode;langua
   const [selected,setSelected]=useState("");
   const [uploading,setUploading]=useState(false);
   const [status,setStatus]=useState("");
+  const [infos,setInfos]=useState<Record<string,FlowImageInfo>>({});
   const index=Math.max(0,cards.findIndex(c=>c.id===selected));
   const card=cards[index];
   const apply=(next:typeof store.doc)=>{if(next!==useFlowStore.getState().doc)store.replace(next);};
@@ -41,7 +44,7 @@ export default function GalleryEditor({node,language="ar"}:{node:FlowNode;langua
   const upload=async(file?:File)=>{
     if(!file||!card)return;
     setUploading(true);
-    try{const r=await uploadFlowImage(file);if(r.url)apply(patchCard(doc(),node.id,card.id,{url:r.url}));setStatus(r.status);}finally{setUploading(false);}
+    try{const r=await uploadFlowImage(file);if(r.url){apply(patchCard(doc(),node.id,card.id,{url:r.url}));if(r.info)setInfos(m=>({...m,[card.id]:r.info!}));}setStatus(r.status);}finally{setUploading(false);}
   };
   return <section className="mt-5 rounded-2xl border border-[#275443] bg-[#061A14]/50 p-3" dir={language==="ar"?"rtl":"ltr"} data-testid="gallery-editor">
     <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-bold">
@@ -78,7 +81,7 @@ export default function GalleryEditor({node,language="ar"}:{node:FlowNode;langua
               apply(removeCard(doc(),node.id,card.id));setSelected("");
             }}><Trash2 size={16}/></button>
         </div>
-        {!!card.imageUrl&&<img alt={t("galCard")+" "+(index+1)} src={card.imageUrl} loading="lazy" className="mb-2 max-h-40 w-full rounded-lg object-cover"/>}
+        {!!card.imageUrl&&<FlowImagePreview src={card.imageUrl} info={infos[card.id]} language={language} alt={t("galCard")+" "+(index+1)}/>}
         <label className={btn+" w-full "+(uploading?"cursor-not-allowed opacity-60":"cursor-pointer")}><ImageIcon size={16}/> {uploading?t("galUploading"):t("galPickImage")}
           <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" disabled={uploading} data-testid="gallery-image-input"
             onChange={e=>{void upload(e.target.files?.[0]);e.target.value="";}}/></label>
