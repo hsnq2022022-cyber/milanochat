@@ -174,9 +174,26 @@ export async function listActiveActivations(db:Db,scope:SelectionScope):Promise<
 export async function selectActiveFlowForInbound(db:Db,scope:SelectionScope,text:unknown,
  classify:EngineClassifier,conversationStart?:boolean|null):Promise<InboundSelection>{
  try{
+  const loaded=await listActiveFlowDocuments(db,scope);
+  if(loaded===null)return {status:"error"};
+  if(loaded.length===0)return {status:"none"};
+  const winner=chooseInboundFlow(loaded,text,classify,conversationStart);
+  return winner?{status:"selected",flow:winner}:{status:"none"};
+ }catch{
+  return {status:"error"};
+ }
+}
+/**
+ * Read-only: every ACTIVE activation of the verified scope with the document
+ * of EXACTLY its activated revision (same reads as selectActiveFlowForInbound,
+ * which uses it). null = any read error (callers fail closed: "retry").
+ * Also used by the durable button re-entry (flowDurableIngress.ts), which
+ * looks for the tapped option id instead of a trigger match.
+ */
+export async function listActiveFlowDocuments(db:Db,scope:SelectionScope):Promise<ActiveFlowCandidate[]|null>{
+ try{
   const active=await listActiveActivations(db,scope);
-  if(active===null)return {status:"error"};
-  if(active.length===0)return {status:"none"};
+  if(active===null)return null;
   const loaded=await Promise.all(active.map(async a=>{
    const pub=await db.from("automation_flow_publications").select("document")
     .eq("tenant_id",scope.tenantId).eq("channel_account_id",scope.accountId)
@@ -186,10 +203,9 @@ export async function selectActiveFlowForInbound(db:Db,scope:SelectionScope,text
    // FK guarantees the row; a missing one is simply not a candidate.
    return {...a,document:pub.data?.document} as ActiveFlowCandidate;
   }));
-  if(loaded.some(c=>c==="error"))return {status:"error"};
-  const winner=chooseInboundFlow(loaded as ActiveFlowCandidate[],text,classify,conversationStart);
-  return winner?{status:"selected",flow:winner}:{status:"none"};
+  if(loaded.some(c=>c==="error"))return null;
+  return loaded as ActiveFlowCandidate[];
  }catch{
-  return {status:"error"};
+  return null;
  }
 }

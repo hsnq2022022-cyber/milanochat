@@ -11,7 +11,7 @@ import {planUntilWait,seedFromEventKey,MAX_CHAIN_EFFECTS,hash32,collectedFields,
  renderCollectedTemplate,type ChainPlan} from "../../../src/flow/runtimeChain.ts";
 import type {FlowDocument} from "../../../src/flow/model.ts";
 import {simpleFlowDocumentSupported,v2EngineAvailable} from "./flowPrepareMessage.ts";
-import {selectActiveFlowForInbound} from "./flowInboundSelection.ts";
+import {selectActiveFlowForInbound,listActiveFlowDocuments} from "./flowInboundSelection.ts";
 import {keywordTriggerProblem,dmTriggerAcceptsText,documentTriggerData} from "./triggerKeywords.ts";
 import {classifyMessageScope,messageScopeAllowsFlow} from "./flowMessageScope.ts";
 import {durableAnswerMode,normalizeDurableAnswer,reaskText,type DurableAnswerMode}
@@ -570,7 +570,8 @@ type Db=Pick<SupabaseClient,"from"|"rpc">;
  *  handled:  KNOWN TERMINAL outcome: a flow owns the event (claim acquired /
  *            run started or resumed), it was already claimed by a prior
  *            delivery (duplicate), a replay of the run's own start event, a
- *            stale button choice, a pending human handoff, a re-ask, a
+ *            button tap with no waiting run (re-entered or silently refused,
+ *            see reenterButtonChoice), a pending human handoff, a re-ask, a
  *            re-ask bound handed to staff, or a RESUME plan
  *            the engine deterministically refuses. Never re-processed.
  *            (A refused plan of a NEW run, or workers that are not ready,
@@ -1072,6 +1073,119 @@ export async function durableRegistered(db:Db,tenantId:string,accountId:string,p
  }catch{return false;}
 }
 /**
+ * BUTTON RE-ENTRY (ManyChat behaviour): every step button of a question the
+ * customer already received keeps working, repeatedly, after its run ended or
+ * moved on. Used for a tap ("flow-choice:<id>") when NO run waits, or when the
+ * waiting run's CURRENT button question does not own the id. Rule:
+ *  1. Kill switch FLOW_BUTTON_REENTRY_DISABLED exactly "true" (or an env read
+ *     error) -> "not_found": the caller keeps today's behaviour.
+ *  2. Owner flow: among the ACTIVE activations of the verified tenant/account/
+ *     platform (exact activated revision, listActiveFlowDocuments), those whose
+ *     document passes supportedDurableDocument and has exactly ONE step-button
+ *     question/message (buttonQuestionAt) with an option of this exact id
+ *     (step action). None -> "not_found" (unknown id, removed option,
+ *     deactivated flow/revision, gallery, typed question).
+ *  3. Evidence: at least one automation_flow_runs row of THIS tenant/account/
+ *     conversation and THAT flow_key (any status/revision). None ->
+ *     "not_found" (a crafted id of a flow this conversation never ran).
+ *     More than one evidenced owner flow (copied ids) -> refused (silent).
+ *  4. Abuse guard: >= REENTRY_MAX_PER_WINDOW runs of this conversation touched
+ *     (updated_at) in the last REENTRY_WINDOW_MINUTES -> silent ("handled").
+ *     Derived from run rows only; it over-counts (normal starts too), never under.
+ *  5. Pending committed handoff -> silent, as for any new run.
+ *  6. Plan from the question node: state awaiting_input at that node, step 0,
+ *     no variables, answer = the tapped id (planUntilWait, same safePlan).
+ *  7. Same worker readiness gates / stall check as a normal start.
+ *  8. Commit: claimAndStart (flow_claim_begin_durable_run, unchanged SQL):
+ *     claim-first per provider event id, then flow_begin_durable_run_superseding
+ *     ends every other active run of the conversation with reason 'superseded'
+ *     in the SAME transaction, then inserts the new run at the trigger node
+ *     (p_start: the SQL requires the trigger) and commits the planned step.
+ * Every refusal after an owner flow was found is "handled" (silent), never a
+ * fallback to the legacy AI. Read errors -> "retry". Logs: fixed codes only.
+ */
+export const REENTRY_MAX_PER_WINDOW=20;
+export const REENTRY_WINDOW_MINUTES=60;
+export const buttonReentryEnabled=()=>{
+ try{return Deno.env.get("FLOW_BUTTON_REENTRY_DISABLED")!=="true";}catch{return false;}
+};
+/** The ONE step-button node of `doc` owning option `choice`, else null. */
+export function choiceQuestionNode(doc:FlowDocument,choice:string):string|null{
+ const hits=(doc.nodes as unknown as RecordValue[]).filter(n=>{
+  if(typeof n.id!=="string"||!buttonQuestionAt(doc,n.id))return false;
+  const opts=(n.data as RecordValue).options as unknown[];
+  return opts.some(o=>record(o)&&o.id===choice&&(o.action===undefined||o.action==="step"));
+ });
+ return hits.length===1?hits[0].id as string:null;
+}
+type Reentry=Result|"not_found";
+async function reenterButtonChoice(db:Db,event:DurableEvent,canary:boolean,choice:string):Promise<Reentry>{
+ if(!buttonReentryEnabled()||!safeId(choice))return "not_found";
+ const warn=(code:string)=>console.warn("[flow-durable] button re-entry",{code});
+ const active=await listActiveFlowDocuments(db,
+  {tenantId:event.tenantId,accountId:event.accountId,platform:event.platform});
+ if(active===null)return "retry";
+ const owners:Array<{flowKey:string;revision:number;doc:FlowDocument;nodeId:string}>=[];
+ for(const c of active){
+  const d=c.document;
+  if(!supportedDurableDocument(d,event.platform))continue;
+  const nodeId=choiceQuestionNode(d,choice);
+  if(nodeId)owners.push({flowKey:c.flowKey,revision:c.revision,doc:d,nodeId});
+ }
+ if(owners.length===0)return "not_found";
+ const evidence=await Promise.all(owners.map(o=>db.from("automation_flow_runs")
+  .select("id,tenant_id,channel_account_id,conversation_id,flow_key")
+  .eq("tenant_id",event.tenantId).eq("channel_account_id",event.accountId)
+  .eq("conversation_id",event.conversationId).eq("flow_key",o.flowKey).limit(1)));
+ if(evidence.some(r=>r.error||!Array.isArray(r.data)))return "retry";
+ const seen=owners.filter((o,i)=>(evidence[i].data as unknown[]).some(r=>record(r)&&
+  r.tenant_id===event.tenantId&&r.channel_account_id===event.accountId&&
+  r.conversation_id===event.conversationId&&r.flow_key===o.flowKey));
+ if(seen.length===0)return "not_found";
+ if(seen.length>1){warn("reentry_ambiguous");return "handled";}
+ const owner=seen[0];
+ const nowMs=Date.now();
+ const cutoffMs=nowMs-REENTRY_WINDOW_MINUTES*60000;
+ const recent=await db.from("automation_flow_runs")
+  .select("id,tenant_id,channel_account_id,conversation_id,updated_at")
+  .eq("tenant_id",event.tenantId).eq("channel_account_id",event.accountId)
+  .eq("conversation_id",event.conversationId).gt("updated_at",new Date(cutoffMs).toISOString())
+  .limit(REENTRY_MAX_PER_WINDOW);
+ if(recent.error||!Array.isArray(recent.data))return "retry";
+ // Rows without a readable timestamp count (fail toward the cap).
+ const touched=(recent.data as unknown[]).filter(r=>record(r)&&r.tenant_id===event.tenantId&&
+  r.conversation_id===event.conversationId&&
+  !(typeof r.updated_at==="string"&&Date.parse(r.updated_at)<=cutoffMs)).length;
+ if(touched>=REENTRY_MAX_PER_WINDOW){warn("reentry_cap");return "handled";}
+ const handoff=await pendingHandoff(db,event);
+ if(handoff==="error")return "retry";
+ if(handoff!=="none")return "handled";
+ const doc=owner.doc;
+ const trigger=createRuntimeState(doc,owner.flowKey,owner.revision).nodeId;
+ const plan=planUntilWait(doc,{flowId:owner.flowKey,revision:owner.revision,nodeId:owner.nodeId,
+  status:"awaiting_input",stepCount:0,variables:{},wakeAt:null},{
+  eventKey:event.eventId,nowMs,seed:seedFromEventKey(event.eventId),answer:choice
+ });
+ if(!safePlan(plan,event.platform)||plan.state.stepCount<1){warn("reentry_plan_refused");return "handled";}
+ if(!durableWorkerGatesOpen({...durableRuntimeNeeds(doc),internal:durableNeedsInternalActions(doc)})){
+  warn("worker_gates_closed");return "handled";
+ }
+ const stall=await durableWorkersStalled(db,event,Date.now());
+ if(stall==="error")return "retry";
+ if(stall==="stalled"){warn("worker_stalled");return "handled";}
+ const started=await claimAndStart(db,event,canary,{
+  p_flow:owner.flowKey,p_revision:owner.revision,
+  p_start:trigger,p_next:plan.state.nodeId,
+  p_next_step:plan.state.stepCount,p_status:plan.state.status,
+  p_variables:plan.state.variables,
+  p_wake:plan.state.wakeAt?new Date(plan.state.wakeAt).toISOString():null,
+  p_effects:effectsPayload(plan.effects)
+ });
+ // "fallback" = KNOWN nothing committed (not eligible in SQL): a tap is never
+ // handed to the legacy AI, it stays silent exactly as before this feature.
+ return started==="fallback"?"handled":started;
+}
+/**
  * Returns handled only when this server-owned path has taken responsibility
  * or must fail closed. false/fallback allows the existing text-only engine.
  */
@@ -1204,9 +1318,15 @@ async function durableIngressOnce(
     record(state.variables)?state.variables as Record<string,string>:{})},{
     eventKey:event.eventId,nowMs:Date.now(),seed:seedFromEventKey(event.eventId),answer:choice as string
    });
-   // A stale/unknown button for this question behaves like free text.
-   if(plan.error==="unsupported button response")
+   // A button of an EARLIER question (any active flow this conversation ran):
+   // re-entry starts a new run at that question; the waiting run is
+   // superseded in the same transaction (reenterButtonChoice). An id no active
+   // flow owns behaves like free text, exactly as before.
+   if(plan.error==="unsupported button response"){
+    const reentry=await reenterButtonChoice(db,event,canaryMode,choice as string);
+    if(reentry!=="not_found")return reentry;
     return cancelThenFallback(db,event.tenantId,run.id,"free_text");
+   }
    if(!safePlan(plan,event.platform))return "handled";
    const tapClaim=await claimInbound(db,event,canaryMode);
    if(tapClaim!=="acquired")return tapClaim;
@@ -1223,7 +1343,15 @@ async function durableIngressOnce(
     console.warn("[flow-durable] button continuation pending manual review");
    return "handled";
   }
-  if(choice)return "handled"; // stale choice must never start a fresh run.
+  // A tap with no waiting run: a button of a question this conversation
+  // already received re-enters its flow at that question (reenterButtonChoice:
+  // active flow, exact revision, prior run evidence, cap, gates). Anything
+  // else (unknown id, removed option, inactive revision, never-run flow, kill
+  // switch) stays silent and never starts the trigger or reaches the AI.
+  if(choice){
+   const reentry=await reenterButtonChoice(db,event,canaryMode,choice);
+   return reentry==="not_found"?"handled":reentry;
+  }
   // A committed handoff whose conversation switch is still queued: the human
   // takeover is about to start, so neither a new run nor V2/AI may answer.
   const handoff=await pendingHandoff(db,event);

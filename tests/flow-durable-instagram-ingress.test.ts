@@ -872,8 +872,10 @@ test("button resume chains answer -> delay in one commit; stale buttons still be
 test("randomizer seed comes from the event id (deterministic, not constant); no inbound text in variables",async()=>{
  const src=readFileSync("supabase/functions/milan-api/flowDurableIngress.ts","utf8");
  assert.doesNotMatch(src,/seed:0/);
- // start, button resume, typed-answer resume and button re-ask.
- assert.equal((src.match(/seed:seedFromEventKey\(event\.eventId\)/g)??[]).length,4);
+ // start, button resume, typed-answer resume, button re-ask and (since the
+ // button re-entry change) the re-entry plan from an earlier question
+ // (reenterButtonChoice): a fifth planner call, seeded the same way.
+ assert.equal((src.match(/seed:seedFromEventKey\(event\.eventId\)/g)??[]).length,5);
  assert.doesNotMatch(src,/customerText|incomingText|variables:\{[^}]*message/);
  const worker=readFileSync("supabase/functions/flow-runtime-worker/index.ts","utf8");
  assert.doesNotMatch(worker,/seed:0/);
