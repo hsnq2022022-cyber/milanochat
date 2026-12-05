@@ -573,11 +573,21 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    assert.equal(meta.calls.length,2);
    assert.equal(meta.calls[1].body.message.text,"هذه الأسعار");
    assert.equal(meta.calls[1].body.message.quick_replies,undefined);
-   // A stale tap after completion never starts a new run or sends anything.
+   // Button re-entry (replaces the former "a stale tap after completion never
+   // starts a new run" pin, which the ManyChat behaviour reverses): an id
+   // that no active flow owns stays inert (no run, nothing sent) ...
    const m3=await inbound(c,"mid.in.3");
-   assert.equal(await attemptDurableInstagram(sb,ev(c,m3,"mid.in.3","support")),"handled");
+   assert.equal(await attemptDurableInstagram(sb,ev(c,m3,"mid.in.3","unknown_option")),"handled");
    assert.equal((await runsOf(c)).length,1);assert.equal((await effectsOf(c)).length,2);
    await outboxTick();assert.equal(meta.calls.length,2);
+   // ... while another button of the question this conversation already saw
+   // runs ITS branch in a NEW run (the completed run is left as it is).
+   const m4=await inbound(c,"mid.in.4");
+   assert.equal(await attemptDurableInstagram(sb,ev(c,m4,"mid.in.4","support")),"handled");
+   runs=await runsOf(c);
+   assert.equal(runs.length,2);assert.equal((await effectsOf(c)).length,3);
+   await outboxTick();
+   assert.equal(meta.calls.length,3);assert.equal(meta.calls[2].body.message.text,"تواصل معنا");
   });
 
   await t.step("image card question (FLOW_MEDIA_SEND_ENABLED): start -> ONE generic-template card with postback buttons -> free text re-sends the SAME card -> tap continues its own branch; flag OFF holds the card unsent",async()=>{
@@ -2733,17 +2743,30 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    assert.deepEqual((await effectsOf(c)).map(e=>[e.delivery_status,e.cancel_reason]),[["cancelled","input_timeout"],["cancelled","input_timeout"]]);
    await outboxTick();assert.equal(meta.calls.length,0,"a question for a timed-out run is never sent late");
    assert.equal((await runtimeTick()).body.expired,0,"expiry is idempotent");
-   // A late button tap does not revive it and never starts a fresh run or hands the customer to the AI.
+   // A late button tap never revives the timed-out run and never hands the
+   // customer to the AI. Kill switch FLOW_BUTTON_REENTRY_DISABLED=true: the
+   // old behaviour (inert, no run). Default (button re-entry): a NEW run
+   // answers the tapped branch once. (Updated with the button re-entry change.)
    const m2=await inbound(c,"mid.ex.2");
-   assert.equal(await attemptDurableInstagram(sb,ev(c,m2,"mid.ex.2","prices")),"handled");
+   Deno.env.set("FLOW_BUTTON_REENTRY_DISABLED","true");
+   try{
+    assert.equal(await attemptDurableInstagram(sb,ev(c,m2,"mid.ex.2","prices")),"handled");
+   }finally{Deno.env.delete("FLOW_BUTTON_REENTRY_DISABLED");}
    assert.equal((await runsOf(c)).length,1);await outboxTick();assert.equal(meta.calls.length,0);
+   const m2b=await inbound(c,"mid.ex.2b");
+   assert.equal(await attemptDurableInstagram(sb,ev(c,m2b,"mid.ex.2b","prices")),"handled");
+   assert.equal((await runsOf(c)).length,2);
+   assert.deepEqual(await rows(`SELECT run_status,ended_reason FROM public.automation_flow_runs WHERE id='${run.id}'`),[{run_status:"blocked",ended_reason:"input_timeout"}],"the timed-out run is not revived");
+   await outboxTick();
+   assert.deepEqual(meta.calls.map(x=>x.body.message.text),["هذه قائمة الأسعار"]);
    assert.equal(await val(`SELECT count(*)::int FROM public.automation_message_claims WHERE route='legacy_ai'`),0);
-   // A new text message is a new trigger: a fresh run answers once.
+   // A new text message is a new trigger: a fresh run answers once (the
+   // re-entered run, sleeping on its delay, is superseded).
    const m3=await inbound(c,"mid.ex.3");
    assert.equal(await attemptDurableInstagram(sb,evText(c,m3,"mid.ex.3","مرحبا")),"handled");
-   assert.equal((await runsOf(c)).length,2);
+   assert.equal((await runsOf(c)).length,3);
    await outboxTick();await outboxTick();
-   assert.deepEqual(meta.calls.map(x=>x.body.message.text),["أهلاً بك في المتجر","شنو تحتاج؟"]);
+   assert.deepEqual(meta.calls.map(x=>x.body.message.text),["هذه قائمة الأسعار","أهلاً بك في المتجر","شنو تحتاج؟"]);
   });
 
   await t.step("catalog audit of every migration-owned object (marker CREATED_BY_*): no duplicate overloads, search_path pinned, no PUBLIC/anon/authenticated privilege, RLS on, no client table grants",async()=>{
