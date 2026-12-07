@@ -645,7 +645,9 @@ export default function Dashboard() {
         apiAuthFetch<ChannelSummary>(token, "/api/channels/summary"),
       ]);
 
-      const normalized: ChannelAccount[] = (accounts ?? []).map(normalizeChannelAccount);
+      const normalized: ChannelAccount[] = (accounts ?? [])
+        .map(normalizeChannelAccount)
+        .filter((account) => account.status !== "disconnected");
 
       setChAccounts(normalized);
       setChSummary(summary ?? null);
