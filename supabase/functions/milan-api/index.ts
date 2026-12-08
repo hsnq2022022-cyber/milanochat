@@ -336,6 +336,42 @@ async function ownedTenant(
   return data;
 }
 
+/**
+ * comment_activity only. A presented user credential must verify: a bad or
+ * expired one is 401 and never falls back to the claim token. The public anon
+ * key (or no Authorization at all) is not a user credential. A verified owner
+ * gets the tenant of their user_id (body.tenantId ignored); a verified user
+ * without a tenant still needs a valid claim token.
+ */
+async function commentActivityTenant(
+  sb: SupabaseClient,
+  req: Request,
+  tenantId: string
+) {
+  const authorization = req.headers.get("authorization");
+  const anonKey = env("SUPABASE_ANON_KEY");
+
+  if (
+    authorization !== null &&
+    !(anonKey && authorization === `Bearer ${anonKey}`)
+  ) {
+    const u = await userOf(req, sb);
+
+    // Not the claim-token message: the frontend drops the stored claim on it.
+    if (!u) return err("جلسة غير صالحة", 401);
+
+    const { data } = await sb
+      .from("tenants")
+      .select("*")
+      .eq("user_id", u.id)
+      .maybeSingle();
+
+    if (data) return data;
+  }
+
+  return await tenantByClaim(sb, req, tenantId);
+}
+
 /* ═══════════════════════════════════════════════════════════════════════
    LLM / EMBEDDINGS
 ═══════════════════════════════════════════════════════════════════════ */
@@ -4197,12 +4233,18 @@ const milanApiHandler = (async (req: Request) => {
         action
       )
     ) {
+      // comment_activity also serves the signed-in owner; every other claim
+      // action accepts only the unclaimed-account claim token.
       const tenant =
-        await tenantByClaim(
-          sb,
-          req,
-          body.tenantId ?? ""
-        );
+        action === "comment_activity"
+          ? await commentActivityTenant(sb, req, body.tenantId ?? "")
+          : await tenantByClaim(
+              sb,
+              req,
+              body.tenantId ?? ""
+            );
+
+      if (tenant instanceof Response) return tenant;
 
       if (!tenant) {
         return err(

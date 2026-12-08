@@ -62,23 +62,25 @@ const once = (src: string, s: string) => {
 const JSON_ERR_SRC = between(IDX, "const json = (", "/* ═══");
 const CLAIM_FN_SRC = between(IDX, "function claimOf(req: Request) {", "async function ownedTenant(");
 const OWNED_SRC = between(IDX, "async function userOf(", "function claimOf(") + between(IDX, "async function ownedTenant(", "\n}\n") + "\n}\n";
+const ACTIVITY_SRC = between(IDX, "async function commentActivityTenant(", "\n}\n") + "\n}\n";
 const GATE_SRC = between(IDX, "    const claimActions = [", "      // S3/S4 (abuseGuards.ts)");
 const CLAIM_CASE_SRC = blockFrom(IDX, once(IDX, 'case "claim_account": {') + 'case "claim_account": '.length);
 
 function idxKit() {
-  const src = strip("const CORS={};\n" + JSON_ERR_SRC + CLAIM_FN_SRC + OWNED_SRC) +
-    "\nreturn {json,err,claimOf,tenantByClaim,ownedTenant,userOf};";
-  return new Function("tenantByClaimToken", src)(tenantByClaimToken);
+  const src = strip("const CORS={};\n" + JSON_ERR_SRC + CLAIM_FN_SRC + OWNED_SRC + ACTIVITY_SRC) +
+    "\nreturn {json,err,claimOf,tenantByClaim,ownedTenant,userOf,commentActivityTenant};";
+  // these gate tests send no Authorization header, so no anon key is needed
+  return new Function("tenantByClaimToken", "env", src)(tenantByClaimToken, () => "");
 }
 const K = idxKit();
 const dbFail = (_e: unknown, _tag: string, m = "تعذر إتمام العملية — حاول مرة أخرى") => m;
 
 /** The real claim-action gate: Response when rejected, else {tenant}. */
 async function gate(sb: unknown, action: string, token: string | null, tenantId: unknown) {
-  const run = new Function("action", "req", "body", "sb", "tenantByClaim", "err",
+  const run = new Function("action", "req", "body", "sb", "tenantByClaim", "err", "commentActivityTenant",
     strip("const __run = async () => {\n" + GATE_SRC + "\nreturn {tenant};\n}\n return null; };") + "\nreturn __run();");
   const h = new Headers(); if (token !== null) h.set("x-tenant-token", token);
-  return run(action, new Request("https://x.test", {method: "POST", headers: h}), {tenantId}, sb, K.tenantByClaim, K.err);
+  return run(action, new Request("https://x.test", {method: "POST", headers: h}), {tenantId}, sb, K.tenantByClaim, K.err, K.commentActivityTenant);
 }
 /** The real claim_account case. */
 async function claimAccount(sb: unknown, userId: string, body: Record<string, unknown>) {
@@ -179,7 +181,7 @@ test("every claim-gated action is in claimActions and goes through tenantByClaim
   assert.equal(IDX.split("claimOf(req)").length - 1, 1);
   assert.equal(IDX.split('headers.get("x-tenant-token")').length - 1, 1, "read only in claimOf (the other hit is the CORS allow-list)");
   assert.equal(IDX.split("x-tenant-token").length - 1, 2);
-  assert.equal(IDX.split("tenantByClaim(").length - 1, 2, "definition + the gate");
+  assert.equal(IDX.split("tenantByClaim(").length - 1, 3, "definition + the gate + commentActivityTenant");
   const code = IDX.split("\n").filter((l) => !/^\s*(\/\/|\*)/.test(l)).join("\n");
   assert.equal(code.split("claim_token").length - 1, 2, 'create_tenant: .select("id, claim_token") + data.claim_token');
   assert.match(CLAIM_FN_SRC, /return await tenantByClaimToken\(sb, tenantId, claimOf\(req\)\);/);

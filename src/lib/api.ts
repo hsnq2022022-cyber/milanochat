@@ -411,7 +411,9 @@ export const api = {
   getCommentActivity: (tenantId: string, token: string | null | undefined, limit = 20, cursor?: string | null) =>
     fn<CommentActivityPage | { ok: false; error?: string }>("comment_activity", {
       body: { tenantId, limit, ...(cursor ? { cursor } : {}) },
-      claim: token ?? storedClaim() ?? tenantId,
+      // JWT المالك في Authorization؛ ورأس x-tenant-token لرمز الضم فقط
+      token,
+      claim: storedClaim(),
     }).then((r) => {
       if (!r || r.ok !== true) throw new Error((r as { error?: string } | undefined)?.error ?? "unavailable");
       return r;

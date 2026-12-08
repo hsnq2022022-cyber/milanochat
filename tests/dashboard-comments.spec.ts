@@ -36,7 +36,7 @@ async function setup(page: Page, reply: Reply, calls: Array<Record<string, any>>
       if (action === "summary") return send(200, { tenant: { id: TENANT, businessName: "متجر تجريبي", isActive: true, creditsRemaining: 10, phone: "" }, wa: { status: "none" }, openUnresolved: 0 });
       if (action === "comment_activity") {
         const body = req.postDataJSON?.() ?? {};
-        calls.push({ ...body, _claim: req.headers()["x-tenant-token"] });
+        calls.push({ ...body, _claim: req.headers()["x-tenant-token"], _auth: req.headers()["authorization"] });
         const r = typeof reply === "function" ? reply(body) : reply;
         return send(r.status, r.body);
       }
@@ -73,7 +73,8 @@ test("comments sub-tab: badges, collapsed excerpt, expand shows exact reply text
   await expect(rows.nth(3)).toContainText("لم يُرسل الخاص");
   expect(calls.length).toBeGreaterThan(0); // dev StrictMode may double-mount the effect
   expect(calls[0]).toMatchObject({ tenantId: TENANT, limit: 20 });
-  expect(calls[0]._claim).toBeTruthy();
+  expect(calls[0]._auth).toBe(`Bearer ${FAKE_JWT}`); // the owner session, verified server-side
+  expect(calls[0]._claim).toBeUndefined(); // never the session in the claim-token header
   const initial = calls.length;
 
   const btn = rows.nth(0).getByRole("button");
