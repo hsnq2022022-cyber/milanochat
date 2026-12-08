@@ -31,7 +31,7 @@ jobs:
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
       SUPABASE_PROJECT_REF: nmhefwvhoholcjrbbila
-      EXPECTED_BASE: ec1e5531c79fa8b1f79e73fbae252f4af5761f0d
+      EXPECTED_BASE: e044f3b5cd6e19481b86b5795ddfb206a2613a38
     steps:
       - name: Checkout reviewed revision
         uses: actions/checkout@v4
