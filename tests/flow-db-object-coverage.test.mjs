@@ -38,7 +38,10 @@ const UNDEFINED_RPCS={
  consume_flow_reply:"billing debit used by the outbox worker and milan-api: supabase/proposals/consume_flow_reply_v2.sql is a proposal; the lifecycle test uses a constant stub.",
  consume_widget_reply:"widget credit debit (milan-api/widgetCredit.ts); production-resident, outside the Flow engine."
 };
-const UNDEFINED_TABLES={orders:"payments (create-payment, wayl-webhook); production-resident, outside the Flow engine."};
+const UNDEFINED_TABLES={
+ inbound_comments:"inbound comment inbox (milan-api/commentIngress.ts); applied to production by hand on 2026-12-13, DDL recorded in supabase/proposals/inbound_comments.sql (PR #274); proposals are never counted as definitions.",
+ orders:"payments (create-payment, wayl-webhook); production-resident, outside the Flow engine."
+};
 
 test("Edge Functions reference no SQL function without a repository definition, except the documented production-resident ones",()=>{
  const missing=[...used.rpc.keys()].filter(n=>!definedFn.has(n)).sort();

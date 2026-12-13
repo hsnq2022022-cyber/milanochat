@@ -10,7 +10,8 @@ test.skip(!URL_.startsWith("http://mock."), "needs VITE_SUPABASE_URL=http://mock
 
 type Item = Record<string, unknown>;
 const item = (id: string, over: Item = {}): Item => ({
-  id, customerName: `عميل ${id}`, commentText: `تعليق رقم ${id}`, createdAt: "2026-11-01T10:00:00Z",
+  id, platform: "instagram", accountName: "متجر تجريبي", postId: "17900000000000009", customerName: `عميل ${id}`,
+  commentText: `تعليق رقم ${id}`, createdAt: "2026-11-01T10:00:00Z", commentedAt: null, automationStatus: "matched",
   publicReplyStatus: "sent", publicReplyText: `رد ${id}`, dmStatus: "sent", ...over,
 });
 
@@ -91,6 +92,32 @@ test("comments sub-tab: badges, collapsed excerpt, expand shows exact reply text
   await expect(btn).toHaveAttribute("aria-expanded", "false");
   await page.waitForTimeout(500);
   expect(calls).toHaveLength(initial); // expanding/collapsing never refetches
+});
+
+test("unified list: platform badge, account, short post id, author, status chips (incl. comments without an automation run)", async ({ page }) => {
+  await setup(page, { status: 200, body: { ok: true, nextCursor: null, items: [
+    item("1"),
+    item("2", { platform: "facebook", automationStatus: "no_match", publicReplyStatus: null, publicReplyText: "", dmStatus: null }),
+    item("3", { automationStatus: "unprocessed", publicReplyStatus: null, publicReplyText: "", dmStatus: null, customerName: "990001" }),
+    item("4", { automationStatus: "skipped", publicReplyStatus: null, dmStatus: null }),
+    item("5", { automationStatus: "error", publicReplyStatus: null, dmStatus: null }),
+  ] } });
+  await open(page);
+  const rows = page.getByTestId("comment-item");
+  await expect(rows).toHaveCount(5);
+  await expect(rows.nth(0).getByTestId("comment-platform")).toHaveText("Instagram");
+  await expect(rows.nth(1).getByTestId("comment-platform")).toHaveText("Facebook");
+  await expect(rows.nth(0).getByTestId("comment-account")).toHaveText("متجر تجريبي");
+  await expect(rows.nth(0).getByTestId("comment-post")).toHaveText("…0000000009");
+  await expect(rows.nth(0).getByTestId("comment-status")).toHaveText("تمت الأتمتة");
+  await expect(rows.nth(1).getByTestId("comment-status")).toHaveText("بدون قاعدة");
+  await expect(rows.nth(2).getByTestId("comment-status")).toHaveText("غير معالج");
+  await expect(rows.nth(2)).toContainText("990001");
+  await expect(rows.nth(3).getByTestId("comment-status")).toHaveText("تخطي");
+  await expect(rows.nth(4).getByTestId("comment-status")).toHaveText("خطأ");
+  await expect(rows.nth(1)).not.toContainText("قيد الإرسال");
+  await rows.nth(1).getByRole("button").click();
+  await expect(rows.nth(1).getByTestId("comment-reply-text")).toHaveCount(0);
 });
 
 test("empty state", async ({ page }) => {

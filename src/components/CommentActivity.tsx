@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type CommentActivityItem } from "../lib/api";
+import { api, type CommentActivityItem, type CommentAutomationStatus } from "../lib/api";
 
 /** تبويب «التعليقات» داخل الوارد: يُجلب عند الفتح وبالتحديث اليدوي فقط (بلا polling). */
 
@@ -16,8 +16,26 @@ const TONE: Record<Tone, string> = {
   muted: "text-sage bg-sage/10 border-sage/25",
 };
 
+const STATUS: Record<CommentAutomationStatus, { tone: Tone; label: string }> = {
+  unprocessed: { tone: "muted", label: "غير معالج" },
+  matched: { tone: "green", label: "تمت الأتمتة" },
+  no_match: { tone: "gold", label: "بدون قاعدة" },
+  ambiguous: { tone: "gold", label: "بدون قاعدة" },
+  skipped: { tone: "blue", label: "تخطي" },
+  error: { tone: "red", label: "خطأ" },
+};
+
+const PLATFORM: Record<CommentActivityItem["platform"], { tone: Tone; label: string }> = {
+  instagram: { tone: "gold", label: "Instagram" },
+  facebook: { tone: "blue", label: "Facebook" },
+};
+
+/** معرّف المنشور مختصراً للعرض فقط. */
+const shortPost = (id: string) => (id.length > 12 ? `…${id.slice(-10)}` : id);
+
 function badges(it: CommentActivityItem): Array<{ key: string; tone: Tone; label: string }> {
   const out: Array<{ key: string; tone: Tone; label: string }> = [];
+  if (it.publicReplyStatus === null) return out;
   if (it.publicReplyStatus === "sent") out.push({ key: "pub", tone: "green", label: "تم الرد العام ✅" });
   else if (it.publicReplyStatus === "failed") out.push({ key: "pub", tone: "red", label: "فشل الرد العام" });
   else out.push({ key: "pub", tone: "gold", label: "قيد الإرسال" });
@@ -31,6 +49,8 @@ function badges(it: CommentActivityItem): Array<{ key: string; tone: Tone; label
 function Row({ it, formatTime }: { it: CommentActivityItem; formatTime: (iso: string) => string }) {
   const [open, setOpen] = useState(false);
   const panelId = `comment-detail-${it.id}`;
+  const st = STATUS[it.automationStatus] ?? STATUS.unprocessed;
+  const pf = PLATFORM[it.platform] ?? PLATFORM.instagram;
   return (
     <li className={card} data-testid="comment-item">
       <button
@@ -42,10 +62,16 @@ function Row({ it, formatTime }: { it: CommentActivityItem; formatTime: (iso: st
       >
         <div className="flex items-center justify-between gap-2 mb-1">
           <span className="text-[13px] font-bold text-bone truncate notranslate">{it.customerName || "—"}</span>
-          <span className="text-[10px] text-sage tabular-nums shrink-0">{formatTime(it.createdAt)}</span>
+          <span className="text-[10px] text-sage tabular-nums shrink-0">{formatTime(it.commentedAt ?? it.createdAt)}</span>
+        </div>
+        <div className="flex items-center gap-1.5 flex-wrap mb-1 text-[10.5px] text-sage">
+          <span data-testid="comment-platform" className={`font-bold border rounded-full px-2 py-0.5 ${TONE[pf.tone]}`}>{pf.label}</span>
+          {it.accountName && <span className="truncate max-w-[10rem] notranslate" data-testid="comment-account">{it.accountName}</span>}
+          {it.postId && <span className="tabular-nums notranslate" dir="ltr" data-testid="comment-post">{shortPost(it.postId)}</span>}
         </div>
         <p className={`text-[12.5px] text-sage leading-6 break-words notranslate ${open ? "hidden" : "line-clamp-2"}`}>{it.commentText}</p>
         <div className="flex gap-1.5 flex-wrap mt-2">
+          <span data-testid="comment-status" className={`text-[10.5px] font-bold border rounded-full px-2 py-0.5 ${TONE[st.tone]}`}>{st.label}</span>
           {badges(it).map((b) => (
             <span key={b.key} className={`text-[10.5px] font-bold border rounded-full px-2 py-0.5 ${TONE[b.tone]}`}>{b.label}</span>
           ))}
@@ -57,14 +83,16 @@ function Row({ it, formatTime }: { it: CommentActivityItem; formatTime: (iso: st
             <p className="text-[11px] font-bold text-sage mb-1">التعليق</p>
             <p className="text-[13px] text-bone leading-6 break-words whitespace-pre-wrap notranslate">{it.commentText}</p>
           </div>
-          <div>
-            <p className="text-[11px] font-bold text-sage mb-1">الرد العام</p>
-            {it.publicReplyText ? (
-              <p className="text-[13px] text-bone leading-6 break-words whitespace-pre-wrap bg-night/60 border border-verde/15 rounded-lg p-3 notranslate" data-testid="comment-reply-text">{it.publicReplyText}</p>
-            ) : (
-              <p className="text-[12px] text-sage/80">لا يوجد نص رد.</p>
-            )}
-          </div>
+          {it.publicReplyStatus !== null && (
+            <div>
+              <p className="text-[11px] font-bold text-sage mb-1">الرد العام</p>
+              {it.publicReplyText ? (
+                <p className="text-[13px] text-bone leading-6 break-words whitespace-pre-wrap bg-night/60 border border-verde/15 rounded-lg p-3 notranslate" data-testid="comment-reply-text">{it.publicReplyText}</p>
+              ) : (
+                <p className="text-[12px] text-sage/80">لا يوجد نص رد.</p>
+              )}
+            </div>
+          )}
         </div>
       )}
     </li>

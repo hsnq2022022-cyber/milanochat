@@ -83,14 +83,22 @@ async function topupSupabase(
 }
 
 export type CommentReplyStatus = "pending" | "sent" | "failed";
+export type CommentAutomationStatus = "unprocessed" | "matched" | "no_match" | "ambiguous" | "skipped" | "error";
 export type CommentActivityItem = {
   id: string;
+  platform: "instagram" | "facebook";
+  accountName: string | null;
+  postId: string;
+  /** from_name، وإلا from_id */
   customerName: string | null;
-  commentText: string;
+  commentText: string | null;
   createdAt: string;
-  publicReplyStatus: CommentReplyStatus;
+  commentedAt: string | null;
+  automationStatus: CommentAutomationStatus;
+  /** null عند عدم وجود تشغيل أتمتة لهذا التعليق */
+  publicReplyStatus: CommentReplyStatus | null;
   publicReplyText: string | null;
-  dmStatus: CommentReplyStatus | "skipped";
+  dmStatus: CommentReplyStatus | "skipped" | null;
 };
 export type CommentActivityPage = { ok: true; items: CommentActivityItem[]; nextCursor: string | null };
 

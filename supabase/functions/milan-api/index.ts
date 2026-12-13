@@ -3579,16 +3579,17 @@ const milanApiHandler = (async (req: Request) => {
 
           // FLOW_COMMENT_AUTOMATION_ENABLED (default OFF; commentIngress.ts):
           // signed Instagram "comments" / Page "feed" comment changes start a
-          // comment run (public reply first, then the DM). OFF: never parsed.
+          // comment run (public reply first, then the DM) only while it is on.
           // A comment-ingest exception no longer aborts the remaining entries
           // (it used to answer 500); it is a transient outcome (503) instead.
-          if (commentAutomationEnabled()) {
-            igOutcomes.push(await runBatchEvent(async () => {
-              await ingestSignedComments(sb, body.object, entry, {
-                env, encrypt: encryptField,
-              });
-            }));
-          }
+          // inbound_comments persistence runs inside ingestSignedComments
+          // regardless of the flags (best-effort, never throws); the flow
+          // automation inside it is still gated by the FLOW_* flags.
+          igOutcomes.push(await runBatchEvent(async () => {
+            await ingestSignedComments(sb, body.object, entry, {
+              env, encrypt: encryptField,
+            });
+          }));
         }
 
         // R1: every durable ingress / routing decision above has been AWAITED.

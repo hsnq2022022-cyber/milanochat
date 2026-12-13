@@ -17,9 +17,11 @@ const tenants = [
   { id: B, user_id: "user-b", claim_token: "b".repeat(32) },
   { id: U, user_id: null, claim_token: CLAIM_U },
 ];
+// INTENTIONAL CHANGE (inbound_comments): the activity list is read from public.inbound_comments.
 const row = (n: string, tenant_id: string, text: string) => ({
-  id: `00000000-0000-4000-8000-00000000000${n}`, tenant_id, from_name: "x", comment_text_encrypted: text,
-  created_at: "2026-11-01T10:00:00Z", reply_status: "sent", public_reply_text: "ok", dm_status: "sent",
+  id: `00000000-0000-4000-8000-00000000000${n}`, tenant_id, channel_account_id: `10000000-0000-4000-8000-00000000000${n}`,
+  platform: "instagram", comment_id: `${n}`, post_id: "1790", from_id: "99", from_name: "x", comment_text_encrypted: text,
+  commented_at: null, automation_status: "unprocessed", created_at: "2026-11-01T10:00:00Z",
 });
 const replies = [row("1", A, "comment-of-A"), row("2", B, "comment-of-B"), row("3", U, "comment-of-U")];
 let reads: string[] = [];
@@ -35,8 +37,8 @@ globalThis.fetch = (async (input: Request | URL | string, init?: RequestInit) =>
     return id ? send({ id }) : send({ code: 403, error_code: "bad_jwt", msg: "invalid or expired" }, 403);
   }
   const table = url.pathname.split("/").pop()!;
-  const source: Record<string, unknown>[] = table === "tenants" ? tenants : table === "automation_comment_replies" ? replies : [];
-  if (table === "automation_comment_replies") reads.push(url.search);
+  const source: Record<string, unknown>[] = table === "tenants" ? tenants : table === "inbound_comments" ? replies : [];
+  if (table === "inbound_comments") reads.push(url.search);
   const data = source.filter((r) => [...url.searchParams].every(([k, v]) => !v.startsWith("eq.") || String(r[k]) === v.slice(3)));
   return send(req.headers.get("accept")?.includes("vnd.pgrst.object") ? data[0] ?? null : data);
 }) as typeof fetch;

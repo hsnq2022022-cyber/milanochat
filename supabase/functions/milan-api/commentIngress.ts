@@ -1,7 +1,9 @@
 /**
  * SERVER ONLY. Signed Meta comment events -> comment automation run.
  * FLOW_COMMENT_AUTOMATION_ENABLED (default OFF, read fail-closed). OFF: the
- * webhook never calls into this module, so nothing is parsed or stored.
+ * webhook still calls ingestSignedComments, but ONLY the best-effort
+ * inbound_comments persistence runs (persistSignedComments); no flow, claim,
+ * conversation or message is touched and nothing is sent.
  *
  * Call ONLY after X-Hub-Signature-256 verification (milan-api/index.ts).
  * Never sends: flow_begin_comment_run (20261029300000) commits, in ONE
@@ -92,6 +94,94 @@ async function accountFor(db:Db,object:string,entryId:string):Promise<Account|nu
   String(a.external_id??"")===entryId?
   {id:a.id,tenant_id:a.tenant_id,platform,external_id:String(a.external_id??"")}:null;
 }
+
+/** Final automation_status of an outcome (inbound_comments); null = leave the row unchanged. */
+export type InboundCommentStatus="matched"|"no_match"|"ambiguous"|"skipped"|"error";
+export function commentStatusFor(o:CommentOutcome):InboundCommentStatus|null{
+ switch(o){
+  case "started":return "matched";
+  case "no_match":return "no_match";
+  case "ambiguous":return "ambiguous";
+  case "error":return "error";
+  case "refused":case "ineligible":case "too_old":case "self":return "skipped";
+  default:return null; // duplicate
+ }
+}
+const ID_RE=/^[0-9]{1,32}(_[0-9]{1,32})?$/;
+const TEXT_MAX=65536;
+/**
+ * Best-effort: stores one inbound comment (text encrypted) BEFORE any flow
+ * decision. INSERT .. ON CONFLICT DO NOTHING on (tenant, account, comment id):
+ * a duplicate delivery neither duplicates nor overwrites. Tenant and account
+ * come ONLY from accountFor (the verified external-id resolution). Never
+ * throws; logs codes only (no text, names or tokens).
+ */
+async function storeInbound(db:Db,a:Account,c:NormalizedComment,deps:CommentIngressDeps):Promise<void>{
+ try{
+  const enc=await deps.encrypt(c.text);
+  if(typeof enc!=="string"||!enc.startsWith("enc:v1:")||enc.length>TEXT_MAX){
+   console.warn("[comment-ingress] inbound store skipped",{reason:"text_not_storable"});
+   return;
+  }
+  const name=typeof c.fromName==="string"?c.fromName.trim().slice(0,256):"";
+  const at=typeof c.createdTimeMs==="number"&&Number.isFinite(c.createdTimeMs)?new Date(c.createdTimeMs):null;
+  const r=await db.from("inbound_comments").upsert({
+   tenant_id:a.tenant_id,channel_account_id:a.id,platform:a.platform,comment_id:c.commentId,
+   post_id:c.postId,parent_id:c.parentId&&ID_RE.test(c.parentId)?c.parentId:null,
+   from_id:c.fromId,from_name:name?name:null,comment_text_encrypted:enc,
+   commented_at:at&&!Number.isNaN(at.getTime())?at.toISOString():null
+  },{onConflict:"tenant_id,channel_account_id,comment_id",ignoreDuplicates:true});
+  if(r&&r.error)console.warn("[comment-ingress] inbound store failed",{code:r.error.code??"db"});
+ }catch(e){
+  console.warn("[comment-ingress] inbound store failed",{type:e instanceof Error?e.name:"unknown"});
+ }
+}
+/**
+ * Best-effort status update after the flow decision. Tenant + account scoped,
+ * updated_at always set, a 'matched' row is final (a late redelivery cannot
+ * downgrade it). Never throws.
+ */
+async function markInbound(db:Db,a:Account,commentId:string,o:CommentOutcome):Promise<void>{
+ const status=commentStatusFor(o);
+ if(!status)return;
+ try{
+  const r=await db.from("inbound_comments").update({automation_status:status,updated_at:new Date().toISOString()})
+   .eq("tenant_id",a.tenant_id).eq("channel_account_id",a.id).eq("comment_id",commentId)
+   .neq("automation_status","matched");
+  if(r&&r.error)console.warn("[comment-ingress] inbound status failed",{code:r.error.code??"db"});
+ }catch(e){
+  console.warn("[comment-ingress] inbound status failed",{type:e instanceof Error?e.name:"unknown"});
+ }
+}
+/** Pure parse of one signed entry; empty when it carries no customer comment. */
+function parseEntry(object:unknown,entry:unknown):{entryId:string;platform:"instagram"|"facebook";parsed:NormalizedComment[]}|null{
+ if(object!=="instagram"&&object!=="page")return null;
+ if(!rec(entry)||!Array.isArray(entry.changes)||
+    !entry.changes.some(ch=>rec(ch)&&(ch.field==="comments"||ch.field==="feed")))return null;
+ const entryId=typeof entry.id==="string"||typeof entry.id==="number"?String(entry.id):"";
+ if(!/^[0-9]{1,32}$/.test(entryId))return null;
+ // Page "feed" also carries posts/reactions/edits; those (and the account's own comments) are dropped.
+ const parsed=normalizeMetaComments({object,entry:[entry]},[entryId]);
+ return parsed.length?{entryId,platform:object==="page"?"facebook":"instagram",parsed}:null;
+}
+/**
+ * Persists every parsed comment of a signed entry into inbound_comments,
+ * independent of the FLOW_* flags. Returns the verified account (or null).
+ * Never throws, never blocks automation.
+ */
+export async function persistSignedComments(db:Db,object:unknown,entry:unknown,deps:CommentIngressDeps):Promise<Account|null>{
+ try{
+  const p=parseEntry(object,entry);
+  if(!p)return null;
+  const account=await accountFor(db,object as string,p.entryId);
+  if(!account)return null;
+  for(const c of p.parsed)await storeInbound(db,account,c,deps);
+  return account;
+ }catch(e){
+  console.warn("[comment-ingress] inbound persist failed",{type:e instanceof Error?e.name:"unknown"});
+  return null;
+ }
+}
 type Candidate={flowKey:string;revision:number;plan:CommentFlowPlan};
 async function activeCommentFlows(db:Db,a:Account):Promise<Candidate[]|null>{
  const act=await db.from("automation_flow_activations").select("flow_key,revision,is_active")
@@ -173,45 +263,53 @@ export async function ingestSignedComments(db:Db,object:unknown,entry:unknown,de
  const out:Partial<Record<CommentOutcome,number>>={};
  const count=(k:CommentOutcome)=>{out[k]=(out[k]??0)+1;};
  try{
+  // 1. Persist first, outside every flag (best-effort, never throws).
+  const persisted=await persistSignedComments(db,object,entry,deps);
+  // 2. Automation (unchanged gates).
   if(deps.env("FLOW_COMMENT_AUTOMATION_ENABLED")!=="true"||
      deps.env("FLOW_DURABLE_INGRESS_ENABLED")!=="true")return out;
   if(object!=="instagram"&&object!=="page")return out;
   if(object==="page"&&deps.env("FLOW_MULTICHANNEL_ENABLED")!=="true")return out;
-  if(!rec(entry)||!Array.isArray(entry.changes)||
-     !entry.changes.some(ch=>rec(ch)&&(ch.field==="comments"||ch.field==="feed")))return out;
-  const entryId=typeof entry.id==="string"||typeof entry.id==="number"?String(entry.id):"";
-  if(!/^[0-9]{1,32}$/.test(entryId))return out;
-  // Pure parse first: a Page "feed" also carries posts/reactions/edits; those
-  // (and the account's own comments, entry.id) never reach the database.
-  const parsed=normalizeMetaComments({object,entry:[entry]},[entryId]);
-  if(parsed.length===0)return out;
+  const p=parseEntry(object,entry);
+  if(!p)return out;
+  const {entryId,parsed}=p;
   const now=(deps.nowMs??Date.now)();
   const fresh=parsed.filter(c=>commentStartAgeOk(c.createdTimeMs,now));
   if(fresh.length<parsed.length){
    for(let i=fresh.length;i<parsed.length;i++)count("too_old");
    console.warn("[comment-ingress] comment older than the private reply window — not started");
   }
+  // Status updates reuse the account verified for persistence; same resolution rule.
+  const mark=async(list:NormalizedComment[],o:CommentOutcome)=>{
+   if(persisted)for(const c of list)await markInbound(db,persisted,c.commentId,o);
+  };
+  await mark(parsed.filter(c=>!commentStartAgeOk(c.createdTimeMs,now)),"too_old");
   if(fresh.length===0)return out;
   const account=await accountFor(db,object,entryId);
   if(!account){count("ineligible");return out;}
   // Same operator registry as the durable DM path (ADR-012: exactly this tenant, account and platform).
   // An unreadable registry is an error, not "ineligible": the comment is not silently dropped as unserved.
   const registry=await durableRegistryStatus(db,{tenantId:account.tenant_id,accountId:account.id,platform:account.platform});
-  if(registry==="unavailable"){count("error");return out;}
-  if(registry!=="registered"){count("ineligible");return out;}
+  if(registry==="unavailable"){count("error");await mark(fresh,"error");return out;}
+  if(registry!=="registered"){count("ineligible");await mark(fresh,"ineligible");return out;}
   const own=new Set([entryId,account.external_id].filter(Boolean));
   const comments=fresh.filter(c=>!own.has(c.fromId));
   if(comments.length===0)return out;
   const flows=await activeCommentFlows(db,account);
-  if(!flows){count("error");return out;}
+  if(!flows){count("error");await mark(comments,"error");return out;}
   // Loop breaker (defense in depth): our own public reply echoed back.
   const replyTexts=new Set(flows.map(f=>normalizeCommentText(f.plan.config.public_reply_text)));
   for(const c of comments){
-   if(replyTexts.has(normalizeCommentText(c.text))){count("self");continue;}
-   try{count(await startOne(db,account,c,flows,deps));}
+   if(replyTexts.has(normalizeCommentText(c.text))){count("self");await markInbound(db,account,c.commentId,"self");continue;}
+   try{
+    const o=await startOne(db,account,c,flows,deps);
+    count(o);
+    await markInbound(db,account,c.commentId,o);
+   }
    catch(e){
     count("error");
     console.error("[comment-ingress] comment failed",{type:e instanceof Error?e.name:"unknown"});
+    await markInbound(db,account,c.commentId,"error");
    }
   }
  }catch(e){

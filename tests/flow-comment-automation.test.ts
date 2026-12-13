@@ -343,11 +343,14 @@ const happy = (over: Record<string, Res> = {}) => fakeDb({
   ...over,
 });
 
-test("ingress: flag OFF (or ingress OFF / not the canary) -> no database access", async () => {
+test("ingress: flag OFF (or ingress OFF / not the canary) -> no automation database access (only inbound_comments persistence)", async () => {
+  // INTENTIONAL CHANGE (inbound_comments): with the flags off the account lookup + inbound_comments
+  // write still happen; no flow table, conversation, message or RPC is touched.
   for (const env of [{}, {...ENV, FLOW_COMMENT_AUTOMATION_ENABLED: "false"}, {...ENV, FLOW_DURABLE_INGRESS_ENABLED: ""}]) {
     const f = happy();
     assert.deepEqual(await ingestSignedComments(f.db, "instagram", entry([igComment("1801")]), deps(env as Record<string, string>)), {});
-    assert.equal(f.calls.length + f.rpcs.length, 0);
+    assert.deepEqual(f.calls.filter(c => !["channel_accounts", "inbound_comments"].includes(c.table)), []);
+    assert.equal(f.rpcs.length, 0);
   }
   // Facebook Page comments additionally need FLOW_MULTICHANNEL_ENABLED.
   const fb = happy();
@@ -484,37 +487,51 @@ test("deliveryCore: private reply uses recipient.comment_id; without it the body
   await assert.rejects(sendProviderMessage({...base, platform: "whatsapp", recipientCommentId: "1"}, perform));
 });
 
-test("comment_activity: tenant-scoped, bounded, strict cursor, status mapping, server-side decrypt", async () => {
+test("comment_activity: inbound_comments list, tenant-scoped, bounded, strict cursor, status + run join, server-side decrypt", async () => {
+  const ACC2 = "22222222-2222-4222-8222-222222222222";
+  const base = {tenant_id: TENANT, channel_account_id: ACCOUNT, platform: "instagram", post_id: "1790", commented_at: null};
   const rows = [
-    {id: "r3", tenant_id: TENANT, from_name: "Sara", comment_text_encrypted: "enc:A", created_at: "2026-11-08T10:00:03.000000+00:00",
-      reply_status: "sent", public_reply_text: "راسلناك", dm_status: "sent"},
-    {id: "r2", tenant_id: TENANT, from_name: null, comment_text_encrypted: "enc:B", created_at: "2026-11-08T10:00:02.000000+00:00",
-      reply_status: "uncertain", public_reply_text: "x", dm_status: "pending"},
-    {id: "77777777-7777-4777-8777-777777777777", tenant_id: TENANT, from_name: "Ali", comment_text_encrypted: "enc:C", created_at: "2026-11-08T10:00:01.000000+00:00",
-      reply_status: "failed", public_reply_text: "y", dm_status: "skipped"},
-    {id: "foreign", tenant_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", comment_text_encrypted: "enc:Z", created_at: "2026-11-08T10:00:00Z",
-      reply_status: "sent", public_reply_text: "z", dm_status: "sent"},
+    {...base, id: "r3", comment_id: "c3", from_id: "991", from_name: "Sara", comment_text_encrypted: "enc:A", created_at: "2026-11-08T10:00:03.000000+00:00", automation_status: "matched"},
+    {...base, id: "r2", comment_id: "c2", from_id: "992", from_name: null, comment_text_encrypted: "enc:B", created_at: "2026-11-08T10:00:02.000000+00:00", automation_status: "no_match", commented_at: "2026-11-08T09:59:00+00:00"},
+    {...base, id: "77777777-7777-4777-8777-777777777777", channel_account_id: ACC2, platform: "facebook", comment_id: "c1", from_id: "993", from_name: "Ali",
+      comment_text_encrypted: "enc:C", created_at: "2026-11-08T10:00:01.000000+00:00", automation_status: "weird"},
+    {...base, id: "foreign", tenant_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", comment_id: "cz", from_id: "9", comment_text_encrypted: "enc:Z",
+      created_at: "2026-11-08T10:00:00Z", automation_status: "matched"},
   ];
-  const f = fakeDb({automation_comment_replies: (_op, q) => ({data: rows.slice(0, Number(q["limit:" + q["limit:undefined"]]) || 99), error: null})});
+  const run = {tenant_id: TENANT, channel_account_id: ACCOUNT, comment_id: "c3", reply_status: "uncertain", public_reply_text: "راسلناك", dm_status: "sent"};
+  const otherTenantRun = {tenant_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", channel_account_id: ACCOUNT, comment_id: "c2", reply_status: "sent", public_reply_text: "LEAK", dm_status: "sent"};
+  const f = fakeDb({
+    inbound_comments: (_op, q) => ({data: rows.slice(0, Number(q["limit:" + q["limit:undefined"]]) || 99), error: null}),
+    automation_comment_replies: {data: [run, otherTenantRun], error: null},
+    channel_accounts: {data: [{id: ACCOUNT, tenant_id: TENANT, display_name: "متجر IG"}, {id: ACC2, tenant_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", display_name: "LEAK"}], error: null},
+  });
   const decrypted: string[] = [];
   const dec = async (e: string) => { decrypted.push(e); if (e === "enc:B") throw new Error("bad key"); return "plain:" + e; };
   const r = await readCommentActivity(f.db, TENANT, {limit: 100}, dec);
   assert.ok(r.ok);
   if (!r.ok) return;
-  assert.deepEqual(r.items.map(i => [i.id, i.customerName, i.commentText, i.publicReplyStatus, i.publicReplyText, i.dmStatus]), [
-    ["r3", "Sara", "plain:enc:A", "sent", "راسلناك", "sent"],
-    ["r2", null, null, "pending", "x", "pending"],
-    ["77777777-7777-4777-8777-777777777777", "Ali", "plain:enc:C", "failed", "y", "skipped"],
+  assert.deepEqual(r.items.map(i => [i.id, i.platform, i.accountName, i.postId, i.customerName, i.commentText, i.automationStatus, i.publicReplyStatus, i.publicReplyText, i.dmStatus]), [
+    ["r3", "instagram", "متجر IG", "1790", "Sara", "plain:enc:A", "matched", "pending", "راسلناك", "sent"],
+    ["r2", "instagram", "متجر IG", "1790", "992", null, "no_match", null, "", null],
+    ["77777777-7777-4777-8777-777777777777", "facebook", null, "1790", "Ali", "plain:enc:C", "unprocessed", null, "", null],
   ]);
+  assert.equal(r.items[1].commentedAt, "2026-11-08T09:59:00+00:00");
   assert.ok(!decrypted.includes("enc:Z"), "another tenant's row is never decrypted");
+  assert.ok(!JSON.stringify(r).includes("LEAK"), "another tenant's run / account data is never returned");
   assert.equal(r.nextCursor, null);
-  const q = f.calls[0].q;
-  assert.equal(q["eq:tenant_id"], TENANT);
-  assert.equal(q["limit:101"], 101);
+  // Every query is keyed by the verified tenant.
+  assert.equal(f.calls.length, 3);
+  for (const c of f.calls) assert.equal(c.q["eq:tenant_id"], TENANT, c.table + " is tenant-scoped");
+  assert.equal(f.calls[0].table, "inbound_comments");
+  assert.equal(f.calls[0].q["limit:101"], 101);
+  // A failing enrichment degrades (no run info / account name), the list itself still works.
+  const deg = fakeDb({inbound_comments: {data: rows.slice(0, 1), error: null}, automation_comment_replies: {data: null, error: {code: "42501"}}, channel_accounts: {data: null, error: {code: "42501"}}});
+  const dr = await readCommentActivity(deg.db, TENANT, {}, async e => e);
+  assert.ok(dr.ok && dr.items[0].publicReplyStatus === null && dr.items[0].accountName === null && dr.items[0].automationStatus === "matched");
   // Pagination: limit 2 -> nextCursor from the 2nd row (fake returns 3 rows).
-  const p = fakeDb({automation_comment_replies: {data: rows.slice(0, 3), error: null}});
+  const p = fakeDb({inbound_comments: {data: rows.slice(0, 3), error: null}});
   const r2 = await readCommentActivity(p.db, TENANT, {limit: 2}, async e => e);
-  assert.ok(r2.ok && r2.items.length === 2);
+  assert.ok(r2.ok && r2.items.length === 2 && r2.nextCursor !== null);
   // Invalid input / failures leak nothing.
   for (const limit of [0, 101, 1.5, "10", -1])
     assert.deepEqual(await readCommentActivity(p.db, TENANT, {limit}, async e => e), {ok: false, error: "invalid_limit", status: 400});
@@ -522,10 +539,10 @@ test("comment_activity: tenant-scoped, bounded, strict cursor, status mapping, s
     assert.deepEqual(await readCommentActivity(p.db, TENANT, {cursor}, async e => e), {ok: false, error: "invalid_cursor", status: 400});
   const good = encodeCursor("2026-11-08T10:00:02.000000+00:00", "77777777-7777-4777-8777-777777777777");
   assert.deepEqual(decodeCursor(good), {createdAt: "2026-11-08T10:00:02.000000+00:00", id: "77777777-7777-4777-8777-777777777777"});
-  const c = fakeDb({automation_comment_replies: {data: [], error: null}});
+  const c = fakeDb({inbound_comments: {data: [], error: null}});
   await readCommentActivity(c.db, TENANT, {cursor: good}, async e => e);
   assert.equal(c.calls[0].q["or:created_at.lt.2026-11-08T10:00:02.000000+00:00,and(created_at.eq.2026-11-08T10:00:02.000000+00:00,id.lt.77777777-7777-4777-8777-777777777777)"] !== undefined, true);
-  const e = fakeDb({automation_comment_replies: {data: null, error: {code: "42501"}}});
+  const e = fakeDb({inbound_comments: {data: null, error: {code: "42501"}}});
   assert.deepEqual(await readCommentActivity(e.db, TENANT, {}, async x => x), {ok: false, error: "unavailable", status: 503});
   assert.equal(COMMENT_ACTIVITY_MAX, 100);
 });
@@ -541,9 +558,11 @@ test("worker source: comment wiring only behind FLOW_COMMENT_AUTOMATION_ENABLED;
   assert.match(w, /if\(cr\.reply_status!=="sent"\)\{report\("held_comment_reply"\);continue;\}/);
   assert.ok(w.includes('...(commentRecipientId!==undefined?{recipientCommentId:commentRecipientId}:{})'));
   const idx = readFileSync("supabase/functions/milan-api/index.ts", "utf8");
-  // Comment ingest now runs inside runBatchEvent (one throwing event never aborts the
-  // Meta batch); it must still be gated by commentAutomationEnabled().
-  assert.match(idx, /if \(commentAutomationEnabled\(\)\) \{\n\s+igOutcomes\.push\(await runBatchEvent\(async \(\) => \{\n\s+await ingestSignedComments\(sb, body\.object, entry, \{/);
+  // INTENTIONAL CHANGE (inbound_comments): the webhook now always calls ingestSignedComments inside
+  // runBatchEvent (one throwing event never aborts the Meta batch). The FLOW_* gates live INSIDE it,
+  // after the best-effort inbound_comments persistence (tests/meta-comments-end-to-end.test.ts).
+  assert.match(idx, /igOutcomes\.push\(await runBatchEvent\(async \(\) => \{\n\s+await ingestSignedComments\(sb, body\.object, entry, \{/);
+  assert.ok(!/if \(commentAutomationEnabled\(\)\)/.test(idx));
   const sig = idx.indexOf("const sigOk = await verifyMetaSignature(");
   assert.ok(sig > 0 && idx.indexOf("await ingestSignedComments(") > sig, "comments only after signature verification");
 });
