@@ -15,7 +15,7 @@ import {createHmac} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {inspect} from "node:util";
 import {verifyMetaWebhookSignature} from "../supabase/functions/milan-api/metaSignature.ts";
-import {ingestSignedComments} from "../supabase/functions/milan-api/commentIngress.ts";
+import {ingestSignedComments, commentStatusFor} from "../supabase/functions/milan-api/commentIngress.ts";
 import {
   COMMENT_START_MAX_AGE_MS, PRIVATE_REPLY_WINDOW_MS, PRIVATE_REPLY_SEND_MARGIN_MS,
   commentCreatedTimeMs, commentStartAgeOk, normalizeMetaComments,
@@ -54,7 +54,10 @@ class FakeDb {
     channel_accounts: [], automation_flow_activations: [], automation_flow_publications: [],
     automation_comment_replies: [], conversations: [], messages: [], automation_flow_runs: [],
     automation_flow_outbox: [], automation_flow_canary_accounts: [], automation_flow_tenant_switches: [],
+    inbound_comments: [],
   };
+  /** inbound_comments failure injection: 'error' = {error}, 'throw' = the call throws. */
+  inboundFail: "error" | "throw" | null = null;
   calls: Array<{table: string; op: string; filters: string[]}> = [];
   rpcs: Array<{name: string; args: Row}> = [];
   messagesUnique = true;
@@ -116,10 +119,24 @@ class Q {
   order() { return this; }
   insert(row: Row) { this.op = "insert"; this.row = row; return this; }
   update(row: Row) { this.op = "update"; this.row = row; return this; }
+  upsert(row: Row, o: {onConflict?: string; ignoreDuplicates?: boolean}) { this.op = "upsert"; this.row = row; this.upsertOpts = o; return this; }
+  neq(c: string, v: unknown) { this.desc.push(`neq:${c}`); this.filters.push((r) => r[c] !== v); return this; }
+  upsertOpts: {onConflict?: string; ignoreDuplicates?: boolean} = {};
   async exec(): Promise<{data: any; error: any}> {
     this.db.calls.push({table: this.table, op: this.op, filters: this.desc});
     await tick();
     const rows = this.db.t[this.table];
+    if (this.table === "inbound_comments" && this.db.inboundFail === "throw") throw new Error("inbound_comments exploded");
+    if (this.table === "inbound_comments" && this.db.inboundFail === "error") return {data: null, error: {code: "42501"}};
+    if (this.op === "upsert") {
+      // INSERT .. ON CONFLICT (tenant_id, channel_account_id, comment_id) DO NOTHING (only shape the code may use).
+      assert.equal(this.table, "inbound_comments");
+      assert.deepEqual(this.upsertOpts, {onConflict: "tenant_id,channel_account_id,comment_id", ignoreDuplicates: true});
+      const r = this.row!;
+      if (!rows.some((x) => x.tenant_id === r.tenant_id && x.channel_account_id === r.channel_account_id && x.comment_id === r.comment_id))
+        rows.push({id: this.db.id(), automation_status: "unprocessed", created_at: "now", updated_at: "now", ...r});
+      return {data: null, error: null};
+    }
     if (this.op === "insert") {
       const r = {id: this.db.id(), ...this.row};
       if (this.table === "conversations" && rows.some((x) => x.tenant_id === r.tenant_id && x.wa_chat_id === r.wa_chat_id))
@@ -197,6 +214,9 @@ async function deliver(db: FakeDb, body: unknown, env: Record<string, string>, s
     }));
   return {verified: true, outcomes};
 }
+/** DB calls other than the account lookup + inbound_comments persistence (which run regardless of the flags), plus RPCs. */
+const automationAccess = (db: FakeDb) =>
+  db.calls.filter((c) => !["channel_accounts", "inbound_comments"].includes(c.table)).length + db.rpcs.length;
 const IG = (status?: string | null): Acc => ({id: IG_ACC, tenant: TA, platform: "instagram", ext: IG_ID, status});
 const FB = (status?: string | null): Acc => ({id: FB_ACC, tenant: TA, platform: "facebook", ext: PAGE_ID, status});
 const quiet = async <T>(fn: () => Promise<T>) => {
@@ -349,11 +369,11 @@ test("eligibility: every flag fail-closed (no DB access); FB needs FLOW_MULTICHA
     const db = world([IG(), FB()]);
     assert.deepEqual((await deliver(db, igBody([igChange("1801")]), ENV(IG_ACC, over))).outcomes, [{}]);
     assert.deepEqual((await deliver(db, fbBody([fbChange("1")]), ENV(FB_ACC, over))).outcomes, [{}]);
-    assert.equal(db.calls.length + db.rpcs.length, 0);
+    assert.equal(automationAccess(db), 0, "flags off: only inbound_comments persistence may touch the database");
   }
   let db = world([FB()]);
   assert.deepEqual((await deliver(db, fbBody([fbChange("1")]), ENV(FB_ACC, {FLOW_MULTICHANNEL_ENABLED: ""}))).outcomes, [{}]);
-  assert.equal(db.calls.length, 0);
+  assert.equal(automationAccess(db), 0);
   // Not registered (ADR-012: the secret is ignored, even when it names this account): no run.
   db = world([IG()]);
   db.t.automation_flow_canary_accounts = [];
@@ -495,4 +515,150 @@ test("milan-api wiring: comment ingest only after the signature check; meta-auth
   assert.ok(meta.includes("await subscribeInstagramWebhooks(IG_GRAPH_V, token, { fetch, errCode: metaErrCode });"));
   const ingress = readFileSync("supabase/functions/milan-api/commentIngress.ts", "utf8");
   assert.ok(ingress.includes('.or("status.is.null,status.neq.disconnected")\n  .limit(2);'));
+});
+
+// ------------------------------------------------------------------ inbound_comments persistence
+const dump = (db: FakeDb) => JSON.stringify(db.t.inbound_comments);
+const statusOf = (db: FakeDb, id: string) => db.t.inbound_comments.find((r) => r.comment_id === id)?.automation_status;
+
+test("inbound_comments: an unmatched comment is persisted even with every FLOW_* flag OFF (IG + FB), text encrypted, tenant from the verified account", async () => {
+  const off = {FLOW_COMMENT_AUTOMATION_ENABLED: "", FLOW_DURABLE_INGRESS_ENABLED: "", FLOW_MULTICHANNEL_ENABLED: ""};
+  const db = world([IG(), FB()]);
+  const {value: a, logs} = await quiet(() => deliver(db, igBody([igChange("1801", "مرحبا بكم، سر خاص 123")]), ENV(IG_ACC, off)));
+  assert.deepEqual(a.outcomes, [{}]);
+  await quiet(() => deliver(db, fbBody([fbChange("9001")]), ENV(FB_ACC, off)));
+  assert.equal(db.t.inbound_comments.length, 2);
+  const [ig, fb] = db.t.inbound_comments;
+  assert.deepEqual([ig.tenant_id, ig.channel_account_id, ig.platform, ig.comment_id, ig.from_id, ig.from_name, ig.automation_status],
+    [TA, IG_ACC, "instagram", "1801", "990001", "sara", "unprocessed"]);
+  assert.deepEqual([fb.tenant_id, fb.channel_account_id, fb.platform, fb.post_id, fb.parent_id, fb.from_name],
+    [TA, FB_ACC, "facebook", `${PAGE_ID}_77`, `${PAGE_ID}_77`, "Ali"]);
+  assert.ok(fb.commented_at && !Number.isNaN(Date.parse(fb.commented_at)));
+  for (const r of db.t.inbound_comments) assert.ok(/^enc:v1:/.test(r.comment_text_encrypted) && r.comment_text_encrypted.length <= 65536);
+  assert.ok(!dump(db).includes("مرحبا") && !dump(db).includes("PRICE"), "plaintext comment text is never stored");
+  assert.ok(!inspect(logs, {depth: null}).includes("مرحبا"), "comment text never logged");
+  assert.equal(automationAccess(db), 0, "no flow, claim, conversation or message with the flags off");
+});
+
+test("inbound_comments: unknown / ambiguous / non-active accounts persist nothing (tenant never taken from the webhook)", async () => {
+  const unknown = world([]);
+  await quiet(() => deliver(unknown, igBody([igChange("1801")]), ENV(IG_ACC)));
+  assert.equal(unknown.t.inbound_comments.length, 0);
+  // Same external id on two tenants: ambiguous -> dropped, nothing stored for either.
+  const shared = world([IG(), {...IG(), id: IG_ACC_B, tenant: TB}]);
+  await quiet(() => deliver(shared, igBody([igChange("1801")]), ENV(IG_ACC)));
+  assert.equal(shared.t.inbound_comments.length, 0);
+  const reauth = world([IG("needs_reauth")]);
+  await quiet(() => deliver(reauth, igBody([igChange("1801")]), ENV(IG_ACC)));
+  assert.equal(reauth.t.inbound_comments.length, 0);
+  // The account's own comment is never stored.
+  const own = world([IG()]);
+  await quiet(() => deliver(own, igBody([igChange("1801", "x", IG_ID)]), ENV(IG_ACC)));
+  assert.equal(own.t.inbound_comments.length, 0);
+});
+
+test("inbound_comments: duplicate delivery -> one row, nothing overwritten, automation unchanged", async () => {
+  const db = world([IG()]);
+  const first = (await quiet(() => deliver(db, igBody([igChange("1801")]), ENV(IG_ACC)))).value.outcomes;
+  assert.deepEqual(first, [{started: 1}]);
+  const snapshot = JSON.stringify(db.t.inbound_comments);
+  assert.equal(statusOf(db, "1801"), "matched");
+  const second = (await quiet(() => deliver(db, igBody([igChange("1801", "نص مختلف تماما")]), ENV(IG_ACC)))).value.outcomes;
+  assert.deepEqual(second, [{duplicate: 1}]);
+  assert.equal(db.t.inbound_comments.length, 1);
+  assert.equal(JSON.stringify(db.t.inbound_comments), snapshot, "no overwrite, no status change on duplicate");
+  // Duplicate delivery with the flags off: still one row.
+  const off = world([IG()]);
+  const env = ENV(IG_ACC, {FLOW_COMMENT_AUTOMATION_ENABLED: ""});
+  await quiet(() => deliver(off, igBody([igChange("1801")]), env));
+  await quiet(() => deliver(off, igBody([igChange("1801")]), env));
+  assert.equal(off.t.inbound_comments.length, 1);
+});
+
+test("inbound_comments: status after the Flow decision (started/no_match/skipped/error) with updated_at set, tenant-scoped", async () => {
+  let db = world([IG()]);
+  await quiet(() => deliver(db, igBody([igChange("1801")]), ENV(IG_ACC)));
+  assert.equal(statusOf(db, "1801"), "matched");
+  assert.notEqual(db.t.inbound_comments[0].updated_at, "now", "updated_at is set explicitly");
+  const upd = db.calls.filter((c) => c.table === "inbound_comments" && c.op === "update");
+  assert.ok(upd.length >= 1);
+  for (const c of upd) assert.ok(["eq:tenant_id", "eq:channel_account_id", "eq:comment_id"].every((f) => c.filters.includes(f)), "update is tenant/account/comment scoped");
+  db = world([IG()]);
+  await quiet(() => deliver(db, igBody([igChange("1802", "مرحبا")]), ENV(IG_ACC)));
+  assert.equal(statusOf(db, "1802"), "no_match");
+  // Not in the operator registry -> ineligible -> skipped.
+  db = world([IG()]);
+  db.t.automation_flow_canary_accounts = [];
+  await quiet(() => deliver(db, igBody([igChange("1803")]), ENV(IG_ACC)));
+  assert.equal(statusOf(db, "1803"), "skipped");
+  // Older than the private reply window -> too_old -> skipped.
+  db = world([FB()]);
+  await quiet(() => deliver(db, fbBody([fbChange("9002", {created_time: NOW / 1000 - 90 * 86400})]), ENV(FB_ACC)));
+  assert.equal(statusOf(db, `${PAGE_ID}77_9002`), "skipped");
+  // Our own public reply echoed back -> self -> skipped.
+  db = world([IG()], {trig: {commentMatchType: "any", keywords: ""}});
+  await quiet(() => deliver(db, igBody([igChange("1804", REPLY, "5550001")]), ENV(IG_ACC)));
+  assert.equal(statusOf(db, "1804"), "skipped");
+  // Refused by the SQL side -> skipped.
+  db = world([IG()]);
+  db.t.automation_flow_tenant_switches[0].production_approved = false;
+  await quiet(() => deliver(db, igBody([igChange("1805")]), ENV(IG_ACC)));
+  assert.equal(statusOf(db, "1805"), "skipped");
+  // Unreadable activations -> error.
+  db = world([IG()]);
+  const realFrom = db.from.bind(db);
+  db.from = (t: string) => { if (t === "automation_flow_activations") { const q = realFrom(t); q.exec = async () => ({data: null, error: {code: "XX000"}}); return q; } return realFrom(t); };
+  await quiet(() => deliver(db, igBody([igChange("1806")]), ENV(IG_ACC)));
+  assert.equal(statusOf(db, "1806"), "error");
+  // A 'matched' row is final: a later failing delivery cannot downgrade it.
+  db = world([IG()]);
+  await quiet(() => deliver(db, igBody([igChange("1807")]), ENV(IG_ACC)));
+  db.t.automation_flow_canary_accounts = [];
+  await quiet(() => deliver(db, igBody([igChange("1807")]), ENV(IG_ACC)));
+  assert.equal(statusOf(db, "1807"), "matched");
+});
+
+test("commentStatusFor: the exact outcome -> automation_status mapping", () => {
+  assert.deepEqual(Object.fromEntries((["started", "no_match", "ambiguous", "error", "refused", "ineligible", "too_old", "self", "duplicate"] as const)
+    .map((o) => [o, commentStatusFor(o)])), {
+    started: "matched", no_match: "no_match", ambiguous: "ambiguous", error: "error",
+    refused: "skipped", ineligible: "skipped", too_old: "skipped", self: "skipped", duplicate: null,
+  });
+});
+
+test("inbound_comments: a persistence failure (error result, thrown, encrypt failure) never blocks or alters automation or the outcome", async () => {
+  for (const mode of ["error", "throw"] as const) {
+    const db = world([IG()]);
+    db.inboundFail = mode;
+    const {value, logs} = await quiet(() => deliver(db, igBody([igChange("1801", "كم الأسعار؟")]), ENV(IG_ACC)));
+    assert.deepEqual(value.outcomes, [{started: 1}], mode);
+    assert.equal(db.rpcs.length, 1, mode);
+    assert.deepEqual(db.t.automation_flow_outbox.map((o) => o.effect_kind), ["reply_comment", "message"], mode);
+    assert.ok(!inspect(logs, {depth: null}).includes("الأسعار"), "failure log carries no comment text");
+  }
+  // Encryption failure: nothing stored, automation (which encrypts on its own) is not affected by the persist step.
+  const db = world([IG()]);
+  let n = 0;
+  const raw = JSON.stringify(igBody([igChange("1801")]));
+  const out = await quiet(() => ingestSignedComments(db as never, "instagram", JSON.parse(raw).entry[0], {
+    env: (k) => ENV(IG_ACC)[k] ?? "", nowMs: () => NOW,
+    encrypt: async (x) => { if (n++ === 0) throw new Error("kms down"); return "enc:v1:" + Buffer.from(x).toString("hex"); },
+  }));
+  assert.deepEqual(out.value, {started: 1});
+  assert.equal(db.t.inbound_comments.length, 0);
+  // An encrypt result that would violate the table CHECK is not written.
+  const bad = world([IG()]);
+  await quiet(() => ingestSignedComments(bad as never, "instagram", JSON.parse(raw).entry[0], {
+    env: (k) => ({} as Record<string, string>)[k] ?? "", encrypt: async (x) => x,
+  }));
+  assert.equal(bad.t.inbound_comments.length, 0, "plaintext can never reach comment_text_encrypted");
+});
+
+test("webhook wiring: inbound persistence is reached for IG comments + FB feed regardless of the flag gate, after the signature check", () => {
+  const idx = readFileSync("supabase/functions/milan-api/index.ts", "utf8");
+  assert.ok(!/if \(commentAutomationEnabled\(\)\)/.test(idx), "the webhook no longer gates the ingest call on the flag");
+  const ingress = readFileSync("supabase/functions/milan-api/commentIngress.ts", "utf8");
+  assert.ok(ingress.indexOf("persistSignedComments(db,object,entry,deps)") < ingress.indexOf('deps.env("FLOW_COMMENT_AUTOMATION_ENABLED")!=="true"'),
+    "persistence runs before the flag gates");
+  assert.ok(ingress.includes('ch.field==="comments"||ch.field==="feed"'));
 });

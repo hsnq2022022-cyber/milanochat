@@ -2,18 +2,26 @@
  * SERVER ONLY. Read contract of the Inbox comment-activity view
  * (milan-api claim action "comment_activity").
  *
+ * Source: public.inbound_comments (every stored inbound comment, matched or
+ * not), joined logically with automation_comment_replies (same tenant,
+ * account and comment id) for the public reply / DM status when a run exists.
+ *
  * Request body: { tenantId, limit?: 1..100 (default 50), cursor?: string|null }
  * Response 200: {
  *   ok: true,
- *   items: [{ id, customerName, commentText, createdAt,
- *             publicReplyStatus: 'pending'|'sent'|'failed',
- *             publicReplyText,
- *             dmStatus: 'pending'|'sent'|'failed'|'skipped' }],
+ *   items: [{ id, platform: 'instagram'|'facebook', accountName: string|null,
+ *             postId, customerName,   // from_name, else from_id
+ *             commentText, createdAt, commentedAt,
+ *             automationStatus: 'unprocessed'|'matched'|'no_match'|'ambiguous'|'skipped'|'error',
+ *             publicReplyStatus: 'pending'|'sent'|'failed'|null,
+ *             publicReplyText: string,
+ *             dmStatus: 'pending'|'sent'|'failed'|'skipped'|null }],
  *   nextCursor: string|null      // opaque; pass back as `cursor`
  * }
+ * publicReplyStatus / dmStatus are null when no automation run exists.
  * Errors: { ok:false, error:<code> } with 400 (invalid_cursor / invalid_limit)
  * or 503 (unavailable). Never includes comment text, SQL messages or ids of
- * other tenants. Every query is keyed by the claim-verified tenant id; the
+ * other tenants. Every query is keyed by the claim/JWT-verified tenant id; the
  * comment text is decrypted server-side only for that tenant's rows.
  */
 import type {SupabaseClient} from "npm:@supabase/supabase-js@2";
@@ -22,10 +30,13 @@ type Db=Pick<SupabaseClient,"from">;
 type Rec=Record<string,unknown>;
 export const COMMENT_ACTIVITY_MAX=100;
 export const COMMENT_ACTIVITY_DEFAULT=50;
+export type AutomationStatus="unprocessed"|"matched"|"no_match"|"ambiguous"|"skipped"|"error";
 export type CommentActivityItem={
- id:string;customerName:string|null;commentText:string|null;createdAt:string;
- publicReplyStatus:"pending"|"sent"|"failed";publicReplyText:string;
- dmStatus:"pending"|"sent"|"failed"|"skipped";
+ id:string;platform:"instagram"|"facebook";accountName:string|null;postId:string;
+ customerName:string|null;commentText:string|null;createdAt:string;commentedAt:string|null;
+ automationStatus:AutomationStatus;
+ publicReplyStatus:"pending"|"sent"|"failed"|null;publicReplyText:string;
+ dmStatus:"pending"|"sent"|"failed"|"skipped"|null;
 };
 export type CommentActivityResult=
  {ok:true;items:CommentActivityItem[];nextCursor:string|null}|
@@ -35,8 +46,11 @@ const ISO=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/
 /** Internal states 'attempting'/'uncertain' are still pending for the Inbox. */
 export const publicReplyStatusOf=(s:unknown):"pending"|"sent"|"failed"=>
  s==="sent"?"sent":s==="failed"?"failed":"pending";
-const dmStatusOf=(s:unknown):CommentActivityItem["dmStatus"]=>
+const dmStatusOf=(s:unknown):"pending"|"sent"|"failed"|"skipped"=>
  s==="sent"||s==="failed"||s==="skipped"?s:"pending";
+const STATUSES:readonly string[]=["unprocessed","matched","no_match","ambiguous","skipped","error"];
+export const automationStatusOf=(s:unknown):AutomationStatus=>
+ typeof s==="string"&&STATUSES.includes(s)?s as AutomationStatus:"unprocessed";
 export const encodeCursor=(createdAt:string,id:string)=>
  btoa(JSON.stringify([createdAt,id])).replace(/=+$/,"");
 /** Strict cursor decode: only [ISO timestamp, uuid]; anything else is refused. */
@@ -58,8 +72,8 @@ export async function readCommentActivity(db:Db,tenantId:string,
   return {ok:false,error:"invalid_limit",status:400};
  const cursor=decodeCursor(input.cursor);
  if(cursor==="invalid")return {ok:false,error:"invalid_cursor",status:400};
- let q=db.from("automation_comment_replies")
-  .select("id,tenant_id,from_name,comment_text_encrypted,created_at,reply_status,public_reply_text,dm_status")
+ let q=db.from("inbound_comments")
+  .select("id,tenant_id,channel_account_id,platform,comment_id,post_id,from_id,from_name,comment_text_encrypted,commented_at,automation_status,created_at")
   .eq("tenant_id",tenantId);
  // Validated values only (ISO timestamp + uuid): no filter injection.
  if(cursor)q=q.or(`created_at.lt.${cursor.createdAt},and(created_at.eq.${cursor.createdAt},id.lt.${cursor.id})`);
@@ -70,16 +84,44 @@ export async function readCommentActivity(db:Db,tenantId:string,
  }
  const rows=(data as Rec[]).filter(r=>r&&r.tenant_id===tenantId);
  const page=rows.slice(0,limit);
+ // Optional enrichment (tenant-scoped); a failure degrades to "no run info", never to an error.
+ const replies=new Map<string,Rec>();
+ const accounts=new Map<string,string|null>();
+ const commentIds=[...new Set(page.map(r=>String(r.comment_id)))];
+ const accountIds=[...new Set(page.map(r=>String(r.channel_account_id)))];
+ if(page.length){
+  try{
+   const rr=await db.from("automation_comment_replies")
+    .select("tenant_id,channel_account_id,comment_id,reply_status,public_reply_text,dm_status")
+    .eq("tenant_id",tenantId).in("comment_id",commentIds);
+   if(rr.error)console.error("[comment_activity] replies read failed",{code:rr.error.code??"db"});
+   else for(const x of (Array.isArray(rr.data)?rr.data:[]) as Rec[])
+    if(x&&x.tenant_id===tenantId)replies.set(`${x.channel_account_id}:${x.comment_id}`,x);
+  }catch{console.error("[comment_activity] replies read failed",{code:"throw"});}
+  try{
+   const ar=await db.from("channel_accounts").select("id,tenant_id,display_name")
+    .eq("tenant_id",tenantId).in("id",accountIds);
+   if(ar.error)console.error("[comment_activity] accounts read failed",{code:ar.error.code??"db"});
+   else for(const x of (Array.isArray(ar.data)?ar.data:[]) as Rec[])
+    if(x&&x.tenant_id===tenantId&&typeof x.id==="string")
+     accounts.set(x.id,typeof x.display_name==="string"&&x.display_name?x.display_name:null);
+  }catch{console.error("[comment_activity] accounts read failed",{code:"throw"});}
+ }
  const items:CommentActivityItem[]=[];
  for(const r of page){
   let commentText:string|null=null;
   try{
    commentText=typeof r.comment_text_encrypted==="string"?await decrypt(r.comment_text_encrypted):null;
   }catch{commentText=null;}
-  items.push({id:String(r.id),customerName:typeof r.from_name==="string"?r.from_name:null,commentText,
-   createdAt:String(r.created_at),publicReplyStatus:publicReplyStatusOf(r.reply_status),
-   publicReplyText:typeof r.public_reply_text==="string"?r.public_reply_text:"",
-   dmStatus:dmStatusOf(r.dm_status)});
+  const run=replies.get(`${r.channel_account_id}:${r.comment_id}`);
+  items.push({id:String(r.id),platform:r.platform==="facebook"?"facebook":"instagram",
+   accountName:accounts.get(String(r.channel_account_id))??null,postId:String(r.post_id??""),
+   customerName:typeof r.from_name==="string"&&r.from_name?r.from_name:typeof r.from_id==="string"?r.from_id:null,
+   commentText,createdAt:String(r.created_at),commentedAt:typeof r.commented_at==="string"?r.commented_at:null,
+   automationStatus:automationStatusOf(r.automation_status),
+   publicReplyStatus:run?publicReplyStatusOf(run.reply_status):null,
+   publicReplyText:run&&typeof run.public_reply_text==="string"?run.public_reply_text:"",
+   dmStatus:run?dmStatusOf(run.dm_status):null});
  }
  const last=page[page.length-1];
  return {ok:true,items,nextCursor:rows.length>limit&&last?encodeCursor(String(last.created_at),String(last.id)):null};
