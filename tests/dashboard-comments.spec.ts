@@ -52,72 +52,31 @@ const open = async (page: Page) => {
   await page.goto("/milanochat/#/dashboard?tab=comments");
 };
 
-test("comments sub-tab: badges, collapsed excerpt, expand shows exact reply text", async ({ page }) => {
+test("comments sub-tab: simplified card shows only platform logo, name and full comment text", async ({ page }) => {
   const calls: Array<Record<string, any>> = [];
-  const exact = "شكراً لك!\nراسلناك على الخاص 🌿";
   await setup(page, { status: 200, body: { ok: true, nextCursor: null, items: [
-    item("1", { publicReplyText: exact }),
-    item("2", { publicReplyStatus: "failed", dmStatus: "failed" }),
-    item("3", { publicReplyStatus: "pending", publicReplyText: null, dmStatus: "pending" }),
-    item("4", { dmStatus: "skipped" }),
+    item("1"),
+    item("2", { platform: "facebook", commentText: "سطر أول\nسطر ثاني طويل ".repeat(10) }),
+    item("3", { customerName: "990001234567890" }),
   ] } }, calls);
   await open(page);
   const rows = page.getByTestId("comment-item");
-  await expect(rows).toHaveCount(4);
+  await expect(rows).toHaveCount(3);
   await expect(page.getByTestId("inbox-subtab-comments")).toHaveAttribute("aria-selected", "true");
-  await expect(rows.nth(0)).toContainText("تم الرد العام ✅");
-  await expect(rows.nth(0)).toContainText("تم إرسال الخاص ✅");
-  await expect(rows.nth(1)).toContainText("فشل الرد العام");
-  await expect(rows.nth(1)).toContainText("فشل الإرسال");
-  await expect(rows.nth(2)).toContainText("قيد الإرسال");
-  await expect(rows.nth(3)).toContainText("تم الرد العام ✅");
-  await expect(rows.nth(3)).toContainText("لم يُرسل الخاص");
+  await expect(rows.nth(0).getByTestId("comment-platform")).toHaveAttribute("aria-label", "Instagram");
+  await expect(rows.nth(1).getByTestId("comment-platform")).toHaveAttribute("aria-label", "Facebook");
+  await expect(rows.nth(0).getByTestId("comment-author")).toHaveText("عميل 1");
+  await expect(rows.nth(0).getByTestId("comment-text")).toHaveText("تعليق رقم 1");
+  await expect(rows.nth(2).getByTestId("comment-author")).toHaveText("…567890");
+  for (const gone of ["متجر تجريبي", "17900000000000009", "تمت الأتمتة", "غير معالج", "تم الرد العام", "تم إرسال الخاص", "قيد الإرسال"]) {
+    await expect(rows.nth(0)).not.toContainText(gone);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(calls.length).toBeGreaterThan(0); // dev StrictMode may double-mount the effect
   expect(calls[0]).toMatchObject({ tenantId: TENANT, limit: 20 });
   expect(calls[0]._auth).toBe(`Bearer ${FAKE_JWT}`); // the owner session, verified server-side
   expect(calls[0]._claim).toBeUndefined(); // never the session in the claim-token header
-  const initial = calls.length;
-
-  const btn = rows.nth(0).getByRole("button");
-  await expect(btn).toHaveAttribute("aria-expanded", "false");
-  expect((await btn.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await page.screenshot({ path: process.env.COMMENTS_SHOT_DIR ? `${process.env.COMMENTS_SHOT_DIR}/collapsed.png` : undefined });
-  await btn.click();
-  await expect(btn).toHaveAttribute("aria-expanded", "true");
-  await expect(rows.nth(0).getByTestId("comment-reply-text")).toHaveText(exact);
-  await expect(btn).toHaveAttribute("aria-controls", (await rows.nth(0).getByTestId("comment-detail").getAttribute("id"))!);
-  await page.screenshot({ path: process.env.COMMENTS_SHOT_DIR ? `${process.env.COMMENTS_SHOT_DIR}/expanded.png` : undefined });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await btn.click();
-  await expect(btn).toHaveAttribute("aria-expanded", "false");
-  await page.waitForTimeout(500);
-  expect(calls).toHaveLength(initial); // expanding/collapsing never refetches
-});
-
-test("unified list: platform badge, account, short post id, author, status chips (incl. comments without an automation run)", async ({ page }) => {
-  await setup(page, { status: 200, body: { ok: true, nextCursor: null, items: [
-    item("1"),
-    item("2", { platform: "facebook", automationStatus: "no_match", publicReplyStatus: null, publicReplyText: "", dmStatus: null }),
-    item("3", { automationStatus: "unprocessed", publicReplyStatus: null, publicReplyText: "", dmStatus: null, customerName: "990001" }),
-    item("4", { automationStatus: "skipped", publicReplyStatus: null, dmStatus: null }),
-    item("5", { automationStatus: "error", publicReplyStatus: null, dmStatus: null }),
-  ] } });
-  await open(page);
-  const rows = page.getByTestId("comment-item");
-  await expect(rows).toHaveCount(5);
-  await expect(rows.nth(0).getByTestId("comment-platform")).toHaveText("Instagram");
-  await expect(rows.nth(1).getByTestId("comment-platform")).toHaveText("Facebook");
-  await expect(rows.nth(0).getByTestId("comment-account")).toHaveText("متجر تجريبي");
-  await expect(rows.nth(0).getByTestId("comment-post")).toHaveText("…0000000009");
-  await expect(rows.nth(0).getByTestId("comment-status")).toHaveText("تمت الأتمتة");
-  await expect(rows.nth(1).getByTestId("comment-status")).toHaveText("بدون قاعدة");
-  await expect(rows.nth(2).getByTestId("comment-status")).toHaveText("غير معالج");
-  await expect(rows.nth(2)).toContainText("990001");
-  await expect(rows.nth(3).getByTestId("comment-status")).toHaveText("تخطي");
-  await expect(rows.nth(4).getByTestId("comment-status")).toHaveText("خطأ");
-  await expect(rows.nth(1)).not.toContainText("قيد الإرسال");
-  await rows.nth(1).getByRole("button").click();
-  await expect(rows.nth(1).getByTestId("comment-reply-text")).toHaveCount(0);
 });
 
 test("empty state", async ({ page }) => {
