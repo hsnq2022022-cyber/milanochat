@@ -373,6 +373,36 @@ test("ingress: flag OFF (or ingress OFF / not the canary) -> no automation datab
     deps({FLOW_COMMENT_AUTOMATION_ENABLED: "true", FLOW_DURABLE_INGRESS_ENABLED: "true"})), {started: 1});
 });
 
+test("ingress overlap: the most specific flow starts the run (post+keyword > post+any > all+keyword > all+any); a tie stays ambiguous", async () => {
+  const POST = "17900000000000009";
+  const docs: Record<string, unknown> = {
+    pk: commentDoc({commentScope: "specific", commentPostId: POST, commentMatchType: "keyword", keywords: "سعر", publicReplyText: "R-pk"}),
+    pa: commentDoc({commentScope: "specific", commentPostId: POST, commentMatchType: "any", keywords: "", publicReplyText: "R-pa"}),
+    ak: commentDoc({commentScope: "all", commentMatchType: "keyword", keywords: "سعر", publicReplyText: "R-ak"}),
+    aa: commentDoc({commentScope: "all", commentMatchType: "any", keywords: "", publicReplyText: "R-aa"}),
+    pk2: commentDoc({commentScope: "specific", commentPostId: POST, commentMatchType: "keyword", keywords: "السعر", publicReplyText: "R-pk2"}),
+  };
+  const run = async (keys: string[], text = "كم السعر؟", media = POST) => {
+    const f = happy({
+      automation_flow_activations: {data: keys.map(k => ({flow_key: k, revision: 1, is_active: true})), error: null},
+      automation_flow_publications: (_op, q) => ({data: {document: docs[String(q["eq:flow_key"])]}, error: null}),
+    });
+    const r = await ingestSignedComments(f.db, "instagram", entry([igComment("1801", "990001", text, media)]), deps());
+    const fx = (f.rpcs[0]?.args.p_effects ?? []) as Array<{payload: {text: string}}>;
+    return {r, flow: f.rpcs[0]?.args.p_flow, reply: fx[0]?.payload.text, rpcs: f.rpcs.length};
+  };
+  assert.deepEqual(await run(["aa", "ak", "pa", "pk"]), {r: {started: 1}, flow: "pk", reply: "R-pk", rpcs: 1});
+  assert.equal((await run(["aa", "ak", "pa"])).flow, "pa");
+  assert.equal((await run(["aa", "ak"])).flow, "ak");
+  assert.equal((await run(["aa", "ak"], "hello")).flow, "aa");
+  // Other post: the specific flows do not match, the all-posts ones do.
+  assert.equal((await run(["pk", "pa", "ak"], "كم السعر؟", "17900000000000010")).flow, "ak");
+  // Tie at the top rank: nothing is sent.
+  assert.deepEqual(await run(["pk", "pk2"]), {r: {ambiguous: 1}, flow: undefined, reply: undefined, rpcs: 0});
+  // One flow: exactly as before.
+  assert.deepEqual(await run(["ak"]), {r: {started: 1}, flow: "ak", reply: "R-ak", rpcs: 1});
+});
+
 test("ingress: matched comment -> persisted inbound + ONE begin RPC with reply-first effects", async () => {
   const f = happy();
   const r = await ingestSignedComments(f.db, "instagram", entry([igComment("1801", "990001", "كم السعر؟")]), deps());

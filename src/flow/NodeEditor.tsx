@@ -8,6 +8,8 @@ import MessageBlocksEditor from "./MessageBlocksEditor";
 import GalleryEditor from "./GalleryEditor";
 import { isGalleryQuestion } from "./galleryQuestion";
 import TriggerKeywordsEditor from "./TriggerKeywordsEditor";
+import PostPicker from "./PostPicker";
+import {KEYWORD_RULES_AR} from "./postPickerHelpers";
 import type { FlowData, FlowNode, Choice, Platform } from "./model";
 import { useFlowStore } from "./store";
 import { cardSize, findOpenPosition } from "./layout";
@@ -275,6 +277,8 @@ function CommentTriggerForm({d,edit,t,nodeId}:{d:FlowData;edit:(part:Partial<Flo
   return <div data-testid="comment-trigger-form">
     <RadioGroup legend={t("commentScopeLabel")} name={"scope-"+nodeId} value={d.commentScope} onChange={commentScope=>edit({commentScope})}
       options={[{id:"all",label:t("commentScopeAll")},{id:"specific",label:t("commentScopeSpecific")}]}/>
+    <p data-testid="comment-rules-help" className="mt-2 text-[11px] leading-5 text-[#8B9E96]">{t("commentRulesHelp")}</p>
+    {specific&&<PostPicker selectedId={String(d.commentPostId||"")} onPick={commentPostId=>edit({commentPostId})}/>}
     {specific&&<div className="mt-3">
       <label htmlFor={"post-"+nodeId} className="mb-2 block text-xs font-semibold text-[#B8D0C3]">{t("commentPostId")}</label>
       <input id={"post-"+nodeId} dir="ltr" inputMode="numeric" required aria-required="true" aria-invalid={postMissing} className={input+" min-h-11 text-left"} value={String(d.commentPostId||"")} maxLength={100}
@@ -284,6 +288,7 @@ function CommentTriggerForm({d,edit,t,nodeId}:{d:FlowData;edit:(part:Partial<Flo
     <RadioGroup legend={t("commentMatchLabel")} name={"match-"+nodeId} value={d.commentMatchType} onChange={commentMatchType=>edit(commentMatchType==="any"?{commentMatchType,keywords:""}:{commentMatchType})}
       options={[{id:"any",label:t("commentMatchAny")},{id:"keyword",label:t("commentMatchKeyword")}]}/>
     {keyword&&<TriggerKeywordsEditor key={nodeId+":comment-keywords"} mode="keyword" value={d.keywords} onChange={keywords=>edit({keywords})}/>}
+    {keyword&&<ul data-testid="comment-keyword-rules" className="mt-2 list-disc space-y-1 pe-0 ps-0 text-[11px] leading-5 text-[#8B9E96] [&>li]:ms-4">{KEYWORD_RULES_AR.map(x=><li key={x}>{x}</li>)}</ul>}
     <div className="mt-4">
       <label htmlFor={"reply-"+nodeId} className="mb-2 block text-xs font-semibold text-[#B8D0C3]">{t("publicReplyLabel")} <span className="text-[#E5B54B]" aria-hidden="true">*</span></label>
       <textarea id={"reply-"+nodeId} data-testid="public-reply-text" required aria-required="true" aria-invalid={!reply.trim()} aria-describedby={"reply-meta-"+nodeId}

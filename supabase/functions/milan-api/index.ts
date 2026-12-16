@@ -64,7 +64,8 @@ import { chargeWidgetReply } from "./widgetCredit.ts";
 // Comment automation (FLOW_COMMENT_AUTOMATION_ENABLED, default OFF) and its Inbox read contract.
 import { ingestSignedComments, commentAutomationEnabled } from "./commentIngress.ts";
 import { readCommentActivity } from "./commentActivity.ts";
-import { commentActivityRules } from "./abuseGuards.ts";
+import { commentActivityRules, instagramMediaRules } from "./abuseGuards.ts";
+import { listInstagramMedia } from "./instagramMedia.ts";
 import { verifyMetaWebhookSignature } from "./metaSignature.ts";
 import { verifyTokenMatches } from "./verifyToken.ts";
 // T5-S4: request body size limits and input boundaries (bodyLimits.ts).
@@ -4227,6 +4228,7 @@ const milanApiHandler = (async (req: Request) => {
       "ingest_text",
       "qa_test",
       "comment_activity",
+      "instagram_media",
     ];
 
     if (
@@ -4237,7 +4239,7 @@ const milanApiHandler = (async (req: Request) => {
       // comment_activity also serves the signed-in owner; every other claim
       // action accepts only the unclaimed-account claim token.
       const tenant =
-        action === "comment_activity"
+        action === "comment_activity" || action === "instagram_media"
           ? await commentActivityTenant(sb, req, body.tenantId ?? "")
           : await tenantByClaim(
               sb,
@@ -4283,6 +4285,23 @@ const milanApiHandler = (async (req: Request) => {
             return json({ ok: false, error: activity.error }, activity.status);
           }
           return json(activity);
+        }
+
+        // Post picker (instagramMedia.ts): the caller tenant Instagram account
+        // only (tenant derived from the JWT), token never returned or logged.
+        case "instagram_media": {
+          const imLimited = await rateGate({
+            rpc: sb, headers: req.headers, salt: env("RATE_LIMIT_IP_SALT"), cors: CORS,
+            rules: (ipHash) => instagramMediaRules(ipHash, String(tenant.id)),
+          });
+          if (imLimited) return imLimited;
+          const media = await listInstagramMedia(
+            { db: sb, decryptToken: decryptAccessTokenStrict, fetch: (u, i) => fetch(u, i) },
+            String(tenant.id), { limit: body.limit, accountId: body.accountId });
+          if (!media.ok) {
+            return json({ ok: false, error: media.error, message: media.message }, media.status);
+          }
+          return json(media);
         }
 
         case "bind_number": {

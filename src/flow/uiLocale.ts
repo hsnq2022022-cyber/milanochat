@@ -44,6 +44,7 @@ const messages={
   commentScopeSpecific:["منشور محدد","Specific post"],
   commentPostId:["معرّف المنشور (Post ID)","Post ID"],
   commentPostIdRequired:["معرّف المنشور مطلوب عند اختيار منشور محدد","Post ID is required for a specific post"],
+  commentRulesHelp:["أنشئ تدفقًا واحدًا لكل منشور أو كلمة مفتاحية. عند تطابق أكثر من تدفق مع التعليق يُنفَّذ الأكثر تحديدًا: منشور محدد + كلمة، ثم منشور محدد + أي تعليق، ثم كل المنشورات + كلمة، ثم كل المنشورات + أي تعليق. إذا تساوى تدفقان في الدرجة نفسها لا يُرسل شيء.","Create one flow per post or keyword. When several flows match a comment, the most specific runs: specific post + keyword, then specific post + any comment, then all posts + keyword, then all posts + any comment. If two flows tie at the same level, nothing is sent."],
   commentMatchLabel:["التعليقات التي تشغّل الأتمتة","Comments that trigger"],
   commentMatchAny:["أي تعليق","Any comment"],
   commentMatchKeyword:["كلمة مفتاحية","Keyword"],

@@ -34,7 +34,7 @@ const INVALID_SESSION = "رمز الجلسة غير صالح";
 const INVALID_OR_USED = "رمز غير صالح أو مستخدم";
 const T1 = "0123456789abcdef0123456789abcdef";
 const T2 = "fedcba9876543210fedcba9876543210";
-const CLAIM_ACTIONS = ["bind_number", "wa_status", "qa_extract", "qa_save", "ingest_text", "qa_test", "comment_activity"];
+const CLAIM_ACTIONS = ["bind_number", "wa_status", "qa_extract", "qa_save", "ingest_text", "qa_test", "comment_activity", "instagram_media"];
 
 // ------------------------------------------------------------ slicing
 function between(src: string, a: string, b: string, from = 0) {

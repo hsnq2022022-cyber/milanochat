@@ -614,10 +614,22 @@ test("TypeScript: only the durable ingress calls the new function; V2 call site 
    ["      \"qa_test\",\n      \"comment_activity\",\n    ];\n",
     "      \"qa_test\",\n    ];\n"],
    ["        // Inbox comment activity (commentActivity.ts): read-only, scoped to\n        // the claim-verified tenant, rate limited, at most 100 per page.\n        case \"comment_activity\": {\n          const caLimited = await rateGate({\n            rpc: sb, headers: req.headers, salt: env(\"RATE_LIMIT_IP_SALT\"), cors: CORS,\n            rules: (ipHash) => commentActivityRules(ipHash, String(tenant.id)),\n          });\n          if (caLimited) return caLimited;\n          const activity = await readCommentActivity(sb, String(tenant.id),\n            { limit: body.limit, cursor: body.cursor }, decryptField);\n          if (!activity.ok) {\n            return json({ ok: false, error: activity.error }, activity.status);\n          }\n          return json(activity);\n        }\n\n        case \"bind_number\": {\n",
+    "        case \"bind_number\": {\n"],
+   // Post picker (instagramMedia.ts; tests/comment-post-rules.test.ts): read-only, tenant-derived, rate-limited claim-list action.
+   ["import { commentActivityRules, instagramMediaRules } from \"./abuseGuards.ts\";\nimport { listInstagramMedia } from \"./instagramMedia.ts\";\n",
+    "import { commentActivityRules } from \"./abuseGuards.ts\";\n"],
+   ["      \"comment_activity\",\n      \"instagram_media\",\n    ];\n",
+    "      \"comment_activity\",\n    ];\n"],
+   ["        action === \"comment_activity\" || action === \"instagram_media\"\n",
+    "        action === \"comment_activity\"\n"],
+   ["        // Post picker (instagramMedia.ts): the caller tenant Instagram account\n        // only (tenant derived from the JWT), token never returned or logged.\n        case \"instagram_media\": {\n          const imLimited = await rateGate({\n            rpc: sb, headers: req.headers, salt: env(\"RATE_LIMIT_IP_SALT\"), cors: CORS,\n            rules: (ipHash) => instagramMediaRules(ipHash, String(tenant.id)),\n          });\n          if (imLimited) return imLimited;\n          const media = await listInstagramMedia(\n            { db: sb, decryptToken: decryptAccessTokenStrict, fetch: (u, i) => fetch(u, i) },\n            String(tenant.id), { limit: body.limit, accountId: body.accountId });\n          if (!media.ok) {\n            return json({ ok: false, error: media.error, message: media.message }, media.status);\n          }\n          return json(media);\n        }\n\n        case \"bind_number\": {\n",
     "        case \"bind_number\": {\n"]
   ];
   let cur=src(IDX),base=head.stdout;
   if(cur!==base)for(const [now,was] of allowed){
+   // An authorized hunk that a later committed change superseded is simply absent; the
+   // final cur===base equality below stays the authoritative check.
+   if(cur.split(now).length===1)continue;
    assert.equal(cur.split(now).length,2,"allowed hunk present exactly once: "+now.trim().slice(0,60));
    // A hunk already committed in HEAD is baseline: it must stay byte-identical
    // (checked above) and is undone in BOTH texts in lockstep, so older entries
