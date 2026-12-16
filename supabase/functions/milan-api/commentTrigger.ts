@@ -277,6 +277,35 @@ export function commentMatches(config:CommentTriggerConfig,comment:{postId:strin
  return config.keywords.some(k=>typeof k==="string"&&k.length>0&&text.includes(normalizeCommentText(k)));
 }
 
+/**
+ * Specificity rank of a comment trigger (higher = more specific):
+ * 3 specific post + keyword, 2 specific post + any comment,
+ * 1 all posts + keyword, 0 all posts + any comment.
+ */
+export function commentSpecificity(config:CommentTriggerConfig):0|1|2|3{
+ const post=config.target_scope==="specific"?2:0;
+ const kw=config.match_type==="keyword"?1:0;
+ return (post+kw) as 0|1|2|3;
+}
+export type CommentPick<T>={status:"none"}|{status:"ambiguous"}|{status:"match";flow:T};
+/**
+ * PURE overlap rule. Among the flows whose trigger matches the comment
+ * (commentMatches), the MOST SPECIFIC rank wins (commentSpecificity). More than
+ * one DISTINCT flow (flowKey) at the top rank stays "ambiguous" (nothing is
+ * sent). A single matching flow behaves exactly as before.
+ */
+export function pickCommentFlow<T extends {flowKey:string;plan:{config:CommentTriggerConfig}}>(
+ flows:readonly T[],comment:{postId:string;text:string}):CommentPick<T>{
+ const matches=flows.filter(f=>commentMatches(f.plan.config,comment));
+ if(matches.length===0)return {status:"none"};
+ let best=-1;
+ for(const f of matches)best=Math.max(best,commentSpecificity(f.plan.config));
+ const top=matches.filter(f=>commentSpecificity(f.plan.config)===best);
+ const keys=new Set(top.map(f=>f.flowKey));
+ if(keys.size>1)return {status:"ambiguous"};
+ return {status:"match",flow:top[0]};
+}
+
 export type CommentFlowPlan={
  config:CommentTriggerConfig;
  triggerId:string;

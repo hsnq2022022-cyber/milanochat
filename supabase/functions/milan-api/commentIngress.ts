@@ -27,6 +27,9 @@
  *    (normalizeMetaComments); defense in depth, a comment whose normalized
  *    text equals an active comment flow's public reply text is ignored too
  *    (our own reply echoed back under an id we do not recognize).
+ *  - overlap: several matching flows -> the most specific wins (specific post +
+ *    keyword > specific post + any > all posts + keyword > all posts + any); a tie
+ *    at the top rank stays 'ambiguous' (nothing sent).
  *  - edits/removals never start (Facebook verb must be "add"); replies to
  *    comments (parent_id) are treated like top-level comments (unchanged).
  *  - private reply window: a comment whose created_time is older than
@@ -38,7 +41,7 @@
  */
 import type {SupabaseClient} from "npm:@supabase/supabase-js@2";
 import {durableRegistryStatus} from "../_shared/durableRegistry.ts";
-import {normalizeMetaComments,commentFlowPlan,commentMatches,commentStartAgeOk,normalizeCommentText,
+import {normalizeMetaComments,commentFlowPlan,pickCommentFlow,commentStartAgeOk,normalizeCommentText,
  type NormalizedComment,type CommentFlowPlan} from "./commentTrigger.ts";
 import {persistInboundOnce} from "./persistInboundOnce.ts";
 
@@ -207,10 +210,11 @@ async function startOne(db:Db,a:Account,c:NormalizedComment,flows:Candidate[],de
   .eq("tenant_id",a.tenant_id).eq("channel_account_id",a.id).eq("comment_id",c.commentId).limit(1);
  if(seen.error||!Array.isArray(seen.data))return "error";
  if(seen.data.length>0)return "duplicate";
- const matches=flows.filter(f=>commentMatches(f.plan.config,c));
- if(matches.length===0)return "no_match";
- if(matches.length>1)return "ambiguous";
- const f=matches[0];
+ // Most specific matching flow wins (commentTrigger.ts pickCommentFlow); a tie at the top rank is ambiguous.
+ const pick=pickCommentFlow(flows,c);
+ if(pick.status==="none")return "no_match";
+ if(pick.status==="ambiguous")return "ambiguous";
+ const f=pick.flow;
  // Commenter conversation (same chat id shape as the DM path).
  const chatId=`${a.platform}:${c.fromId}`;
  const found=await db.from("conversations").select("id,tenant_id,account_id")

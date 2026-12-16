@@ -100,6 +100,9 @@ export type CommentActivityItem = {
   publicReplyText: string | null;
   dmStatus: CommentReplyStatus | "skipped" | null;
 };
+/** عنصر من منشورات إنستغرام الأخيرة (milan-api: instagram_media) — منتقي المنشور. */
+export type InstagramMediaItem = { id: string; caption: string; mediaType: string; permalink: string | null; thumbnailUrl: string | null; timestamp: string | null };
+export type InstagramMediaResult = { ok: true; items: InstagramMediaItem[] };
 export type CommentActivityPage = { ok: true; items: CommentActivityItem[]; nextCursor: string | null };
 
 /** نداء Edge Function في نمط Supabase */
@@ -426,6 +429,23 @@ export const api = {
       if (!r || r.ok !== true) throw new Error((r as { error?: string } | undefined)?.error ?? "unavailable");
       return r;
     }),
+
+  /**
+   * أحدث منشورات حساب إنستغرام المربوط (milan-api: instagram_media). المستأجر يُشتق من جلسة المالك
+   * في الخادم؛ لا يُرسل معرّف مستأجر. الخطأ = رسالة عربية آمنة من الخادم (message) أو رمز قصير.
+   */
+  getInstagramMedia: async (token: string | null | undefined, limit = 12): Promise<InstagramMediaResult> => {
+    try {
+      const r = await fn<InstagramMediaResult | { ok: false; error?: string; message?: string }>("instagram_media", {
+        body: { limit },
+        token,
+      });
+      if (!r || r.ok !== true) throw new Error("unavailable");
+      return r;
+    } catch (e) {
+      throw new Error(e instanceof Error && e.message ? e.message : "unavailable");
+    }
+  },
 
   wa: {
     createSession: (tenantId: string, token?: string | null) =>

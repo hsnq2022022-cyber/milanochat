@@ -138,6 +138,13 @@ export const commentActivityRules = (ipHash: string, tenantId: string): LimitRul
   { key: `ca:t:${tenantId}`, limit: COMMENT_ACTIVITY_LIMITS.tenantPerMinute, windowSec: 60, code: "comment_activity_tenant" },
 ];
 
+/** Read-only claim action "instagram_media" (post picker; one Graph call per request). */
+export const INSTAGRAM_MEDIA_LIMITS = { ipPerMinute: 20, tenantPerMinute: 20 };
+export const instagramMediaRules = (ipHash: string, tenantId: string): LimitRule[] => [
+  { key: `im:ip:${ipHash}`, limit: INSTAGRAM_MEDIA_LIMITS.ipPerMinute, windowSec: 60, code: "instagram_media_ip" },
+  { key: `im:t:${tenantId}`, limit: INSTAGRAM_MEDIA_LIMITS.tenantPerMinute, windowSec: 60, code: "instagram_media_tenant" },
+];
+
 export const knowledgeAddRules = (tenantId: string): LimitRule[] => [
   { key: `kb:t:${tenantId}`, limit: AI_ACTION_LIMITS.knowledgeAddTenantPerHour, windowSec: 3600, code: "kb_tenant" },
 ];
