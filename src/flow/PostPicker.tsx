@@ -1,3 +1,5 @@
+/// <reference types="vite/client" />
+// api.ts reads import.meta.env; tsconfig.flows.json (the Pages deploy typecheck) has no vite types, so declare them here.
 import {useState} from "react";
 import {api,type InstagramMediaItem} from "../lib/api";
 import {getSupabase} from "../lib/supabase";
