@@ -596,3 +596,82 @@ test("worker source: comment wiring only behind FLOW_COMMENT_AUTOMATION_ENABLED;
   const sig = idx.indexOf("const sigOk = await verifyMetaSignature(");
   assert.ok(sig > 0 && idx.indexOf("await ingestSignedComments(") > sig, "comments only after signature verification");
 });
+
+// ------------------------------------------------------------------ public reply only (no DM node)
+const replyOnlyDoc = (over: Record<string, unknown> = {}) => ({
+  version: 3, name: "c",
+  nodes: [{id: "start", data: {kind: "trigger", platform: "instagram", triggerMode: "comment", publicReplyText: " راسلناك ",
+    commentScope: "all", commentMatchType: "keyword", keywords: "سعر", ...over}},
+    {id: "end", data: {kind: "end"}}],
+  edges: [{source: "start", target: "end"}],
+});
+
+test("commentFlowPlan: trigger -> end (no message node) is a PUBLIC-REPLY-ONLY plan; other shapes are unchanged", () => {
+  const p = commentFlowPlan(replyOnlyDoc(), "instagram")!;
+  assert.deepEqual([p.triggerId, p.messageId, p.dmText, p.endId, p.config.public_reply_text], ["start", null, null, "end", "راسلناك"]);
+  assert.equal(commentFlowPlan(replyOnlyDoc({platform: "messenger"}), "facebook")?.messageId, null);
+  assert.equal(commentFlowPlan(replyOnlyDoc(), "facebook"), null, "platform mismatch");
+  assert.equal(commentFlowPlan(replyOnlyDoc({publicReplyText: ""}), "instagram"), null, "public reply still required");
+  assert.equal(commentFlowPlan(replyOnlyDoc({triggerMode: "message"}), "instagram"), null);
+  // A lone trigger (no end, no message) and wrong/extra edges never run.
+  assert.equal(commentFlowPlan({...replyOnlyDoc(), nodes: [replyOnlyDoc().nodes[0]], edges: []}, "instagram"), null);
+  assert.equal(commentFlowPlan({...replyOnlyDoc(), edges: []}, "instagram"), null);
+  assert.equal(commentFlowPlan({...replyOnlyDoc(), edges: [{source: "end", target: "start"}]}, "instagram"), null);
+  assert.equal(commentFlowPlan({...replyOnlyDoc(), edges: [{source: "start", target: "end", sourceHandle: "x"}]}, "instagram"), null);
+  assert.equal(commentFlowPlan({...replyOnlyDoc(), edges: [{source: "start", target: "end"}, {source: "start", target: "end"}]}, "instagram"), null);
+  // Other nodes / two ends are still rejected.
+  assert.equal(commentFlowPlan({...replyOnlyDoc(), nodes: [...replyOnlyDoc().nodes, {id: "e2", data: {kind: "end"}}]}, "instagram"), null);
+  assert.equal(commentFlowPlan({...replyOnlyDoc(), nodes: [...replyOnlyDoc().nodes, {id: "w", data: {kind: "delay", seconds: 5}}],
+    edges: [{source: "start", target: "w"}, {source: "w", target: "end"}]}, "instagram"), null);
+  // Two message nodes: still rejected; trigger + one message: still accepted with its DM.
+  assert.equal(commentFlowPlan(commentDoc({}, {nodes: [{id: "q", data: {kind: "message", text: "2", options: [], contentBlocks: []}}],
+    edges: [{source: "dm", target: "q"}]}), "instagram"), null);
+  const one = commentFlowPlan(commentDoc(), "instagram")!;
+  assert.deepEqual([one.messageId, one.dmText, one.endId], ["dm", "تفاصيل السعر", null]);
+});
+
+test("commentEffects: public-reply-only run has exactly ONE effect (reply_comment seq 0); the DM form keeps two", () => {
+  const c = normalizeMetaComments(igBody([igComment("1801")]))[0];
+  const only = commentEffects("cig", 1, c, commentFlowPlan(replyOnlyDoc(), "instagram")!);
+  assert.deepEqual(only.map(e => [e.kind, e.payload.kind, e.payload.seq]), [["reply_comment", "reply_comment", 0]]);
+  assert.equal(only[0].payload.text, "راسلناك");
+  const both = commentEffects("cig", 1, c, commentFlowPlan(commentDoc(), "instagram")!);
+  assert.equal(both.length, 2);
+  assert.deepEqual(both[0], only[0], "the public reply effect is identical in both forms (same idempotency key)");
+});
+
+test("ingress: public-reply-only flow -> ONE begin RPC with a single reply effect, run goes to the end node; no DM effect", async () => {
+  const f = happy({automation_flow_publications: {data: {document: replyOnlyDoc()}, error: null}});
+  const r = await ingestSignedComments(f.db, "instagram", entry([igComment("1801", "990001", "كم السعر؟")]), deps());
+  assert.deepEqual(r, {started: 1});
+  assert.equal(f.rpcs.length, 1);
+  const a = f.rpcs[0].args;
+  assert.deepEqual([a.p_flow, a.p_start, a.p_next, a.p_next_step], ["cig", "start", "end", 1]);
+  const fx = a.p_effects as Array<{kind: string}>;
+  assert.deepEqual(fx.map(e => e.kind), ["reply_comment"]);
+});
+
+test("ingress: public-reply-only against the OLD RPC (refuses one effect -> NULL) is 'refused', never an error or a send", async () => {
+  const f = happy({automation_flow_publications: {data: {document: replyOnlyDoc()}, error: null},
+    "rpc:flow_begin_comment_run": {data: null, error: null}});
+  assert.deepEqual(await ingestSignedComments(f.db, "instagram", entry([igComment("1801")]), deps()), {refused: 1});
+});
+
+test("ingress overlap: a public-reply-only flow ranks like any comment flow (most specific wins, tie ambiguous)", async () => {
+  const docs: Record<string, unknown> = {
+    pk: replyOnlyDoc({commentScope: "specific", commentPostId: "17900000000000009", publicReplyText: "R-pk"}),
+    aa: commentDoc({commentScope: "all", commentMatchType: "any", keywords: "", publicReplyText: "R-aa"}),
+    aa2: replyOnlyDoc({commentScope: "all", commentMatchType: "any", keywords: "", publicReplyText: "R-aa2"}),
+  };
+  const run = async (keys: string[]) => {
+    const f = happy({
+      automation_flow_activations: {data: keys.map(k => ({flow_key: k, revision: 1, is_active: true})), error: null},
+      automation_flow_publications: (_op, q) => ({data: {document: docs[String(q["eq:flow_key"])]}, error: null}),
+    });
+    const r = await ingestSignedComments(f.db, "instagram", entry([igComment("1801", "990001", "كم السعر؟")]), deps());
+    return {r, flow: f.rpcs[0]?.args.p_flow, n: (f.rpcs[0]?.args.p_effects as unknown[] | undefined)?.length};
+  };
+  assert.deepEqual(await run(["aa", "pk"]), {r: {started: 1}, flow: "pk", n: 1});
+  assert.deepEqual(await run(["aa"]), {r: {started: 1}, flow: "aa", n: 2});
+  assert.deepEqual(await run(["aa", "aa2"]), {r: {ambiguous: 1}, flow: undefined, n: undefined});
+});

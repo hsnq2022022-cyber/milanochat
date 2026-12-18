@@ -81,6 +81,9 @@ const simpleLone=(p:string,mode="message")=>({version:3,name:"lone",nodes:[{id:"
 const simpleCond=(p:string)=>({version:3,name:"cond",nodes:[{id:"t",data:trigger(p)},
  {id:"c",data:{kind:"condition",conditionField:"message",operator:"contains",conditionValue:"hi"}},{id:"y",data:msg({text:"Y"})},{id:"n",data:msg({text:"N"})}],
  edges:[{source:"t",target:"c",sourceHandle:"next"},{source:"c",target:"y",sourceHandle:"yes"},{source:"c",target:"n",sourceHandle:"no"}]});
+const commentReplyOnlyDoc=(p:string)=>({version:3,name:"comment-reply-only",nodes:[
+ {id:"t",data:trigger(p,"comment",{commentScope:"all",commentPostId:"",commentMatchType:"any",publicReplyText:"Check your DMs"})},
+ {id:"e",data:{kind:"end"}}],edges:[{source:"t",target:"e"}]});
 const commentDoc=(p:string,end=true)=>({version:3,name:"comment",nodes:[
  {id:"t",data:trigger(p,"comment",{commentScope:"all",commentPostId:"",commentMatchType:"any",publicReplyText:"Check your DMs"})},
  {id:"m",data:msg({text:"Here is the link"})},...(end?[{id:"e",data:{kind:"end"}}]:[])],
@@ -95,7 +98,7 @@ function corpus():Array<{name:string;doc:unknown}>{
  out.push({name:"exampleFlow",doc:exampleFlow()});
  for(const p of ["instagram","messenger","whatsapp"]){
   out.push({name:"lone/"+p,doc:simpleLone(p)},{name:"loneKw/"+p,doc:simpleLone(p,"keyword")},{name:"cond/"+p,doc:simpleCond(p)},
-   {name:"comment/"+p,doc:commentDoc(p)},{name:"commentNoEnd/"+p,doc:commentDoc(p,false)});
+   {name:"comment/"+p,doc:commentDoc(p)},{name:"commentNoEnd/"+p,doc:commentDoc(p,false)},{name:"commentReplyOnly/"+p,doc:commentReplyOnlyDoc(p)});
   for(const name of Object.keys(TEMPLATES))out.push({name:"one:"+name+"/"+p,doc:chain(p,[name])});
   out.push({name:"textText/"+p,doc:chain(p,["text","text"])});
  }
@@ -190,6 +193,9 @@ test("document derivation: engine class, comment private reply, node ids, availa
  const c=deriveRequirements(commentDoc("instagram"),"instagram");
  assert.equal(c.engine,"comment");assert.deepEqual(c.required,["comment_trigger","public_reply","private_reply"]);
  assert.equal(c.unavailable,null,"no availability map -> unknown, not 'available'");
+ // Public reply only (trigger + end, no message node): comment engine, NO private_reply requirement.
+ const ro=deriveRequirements(commentReplyOnlyDoc("instagram"),"instagram");
+ assert.equal(ro.engine,"comment");assert.deepEqual(ro.required,["comment_trigger","public_reply"]);assert.deepEqual(ro.unsupported,[]);
  assert.equal(deriveRequirements(simpleCond("instagram"),"instagram").engine,"simple");
  assert.deepEqual(deriveRequirements(simpleCond("instagram"),"instagram").required,["trigger_message","text"]);
  // Inbound-text condition outside the simple shape: never live.
