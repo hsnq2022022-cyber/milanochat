@@ -3,6 +3,8 @@ import { Trash2, ArrowUp, ArrowDown, Type, Image as ImageIcon, FileText, Clock3,
 import type { ContentBlock, FlowNode } from "./model";
 import { useFlowStore } from "./store";
 import { uploadFlowImage } from "./flowImageUpload";
+import FlowImagePreview from "./FlowImagePreview";
+import type { FlowImageInfo } from "./imageSizing";
 import { uuid } from "../lib/uuid.ts";
 
 const types: Array<{id:ContentBlock["type"];label:string;note:string;icon:typeof Type}>=[
@@ -19,6 +21,7 @@ export default function MessageBlocksEditor({node}:{node:FlowNode}){
   const blocks=node.data.contentBlocks||[];
   const [status,setStatus]=useState("");
   const [uploading,setUploading]=useState("");
+  const [infos,setInfos]=useState<Record<string,FlowImageInfo>>({});
   const edit=(items:ContentBlock[])=>store.changeNode(node.id,{contentBlocks:items});
   const patch=(id:string,part:Partial<ContentBlock>)=>edit(blocks.map(b=>b.id===id?{...b,...part}:b));
   const add=(type:ContentBlock["type"])=>{
@@ -32,7 +35,7 @@ export default function MessageBlocksEditor({node}:{node:FlowNode}){
   const upload=async(block:ContentBlock,file?:File)=>{
     if(!file)return;
     setUploading(block.id);
-    try{const r=await uploadFlowImage(file);if(r.url)patch(block.id,{url:r.url});setStatus(r.status);}finally{setUploading("");}
+    try{const r=await uploadFlowImage(file);if(r.url){patch(block.id,{url:r.url});if(r.info)setInfos(m=>({...m,[block.id]:r.info!}));}setStatus(r.status);}finally{setUploading("");}
   };
   return <section className="mt-5 rounded-2xl border border-[#275443] bg-[#061A14]/50 p-3" dir="rtl">
     <div className="mb-1 flex items-center justify-between gap-2"><h3 className="text-sm font-bold">محتويات الرسالة</h3><span className="text-[11px] text-[#8B9E96]">{blocks.length} / 24</span></div>
@@ -66,7 +69,7 @@ export default function MessageBlocksEditor({node}:{node:FlowNode}){
           {block.type==="image"&&<>
             <input className={input} dir="ltr" aria-label="رابط صورة المكوّن" placeholder="https://example.com/image.jpg" value={block.url?.startsWith("data:")?"":block.url||""} onChange={e=>patch(block.id,{url:e.target.value})}/>
             <label className={btn+" mt-2 "+(uploading?"cursor-not-allowed opacity-60":"cursor-pointer")}><ImageIcon size={15}/> {uploading===block.id?"جارٍ رفع الصورة...":"اختر صورة من الجهاز"}<input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" disabled={!!uploading} onChange={e=>{void upload(block,e.target.files?.[0]);e.target.value="";}}/></label>
-            {!!block.url&&<img alt="معاينة المكوّن" src={block.url} className="mt-2 max-h-40 w-full rounded-lg object-contain"/>}
+            {!!block.url&&<FlowImagePreview src={block.url} info={infos[block.id]} language="ar" alt="معاينة المكوّن"/>}
             <div data-testid="image-send-flag-note" className="mt-2 text-[11px] leading-5 text-[#8B9E96]">
               <p>تُرسل الصورة إلى العملاء الحقيقيين فقط عندما يفعّل المسؤول ميزة إرسال الوسائط على الخادم؛ وإلا تظهر في المعاينة فقط ولا يُرسل أي شيء.</p>
               <p dir="ltr" className="mt-1 text-[10px] opacity-70" title="FLOW_MEDIA_SEND_ENABLED + message:image">FLOW_MEDIA_SEND_ENABLED · message:image</p>
