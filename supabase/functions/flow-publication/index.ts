@@ -530,6 +530,18 @@ export async function handleFlowPublication(req:Request,
     truncated:(pubs.data??[]).length===100});
   }
 
+  // Customer read-only: is THIS flow live on the caller's own account? Same tenant/account
+  // scope as every action here; returns only a boolean and the live revision number.
+  if(action==="live_status"){
+   const {data,error:dbError}=await client.from("automation_flow_activations")
+    .select("revision,is_active")
+    .eq("tenant_id",scope.tenantId).eq("channel_account_id",scope.accountId)
+    .eq("platform",scope.platform).eq("flow_key",flowKey).maybeSingle();
+   if(dbError)return error("Live status unavailable",503);
+   const live=data?.is_active===true;
+   return respond({ok:true,active:live,revision:live?data.revision:null});
+  }
+
   if(action==="deactivate"){
    const {data,error:dbError}=await client.rpc("flow_deactivate_revision",{
     p_tenant_id:scope.tenantId,p_account_id:scope.accountId,

@@ -180,8 +180,15 @@ export function useFlowActivation(flowKey:string,refreshToken:unknown,commentPla
     // Customer (or operator status still unknown): the account id comes from
     // `accounts` ALONE, right away, so capability gating never depends on
     // catalog/list. No operator-only action is ever called on this path.
-    if(mine===seq.current)setState(s=>({...s,phase:access==="loading"?"loading":"ready",active:false,revision:null,
-     canActivate:accountCanActivate(acc,commentPlatform),serverKey:flowKey,latestRevision:null,activeRevision:null,
+    // Read-only `live_status` (customer action, own account only): the real live state of THIS flow.
+    let liveOn=false,liveRev:number|null=null;
+    try{
+     const ls=await invokeService<Reply&{active?:boolean;revision?:number|null}>({action:"live_status",accountId:acc.id,flowKey});
+     liveOn=ls.active===true;liveRev=liveOn&&typeof ls.revision==="number"?ls.revision:null;
+    }catch{/* unknown stays "not live" in the UI; never blocks publishing */}
+    if(mine!==seq.current)return;
+    if(mine===seq.current)setState(s=>({...s,phase:access==="loading"?"loading":"ready",active:liveOn,revision:liveRev,
+     canActivate:accountCanActivate(acc,commentPlatform),serverKey:flowKey,latestRevision:null,activeRevision:liveRev,
      canUpdate:false,revisions:[],accountId:acc.id,accountName:accountDisplayName(acc),noAccount:false,reason:""}));
     return;
    }
@@ -343,5 +350,26 @@ export function useFlowActivation(flowKey:string,refreshToken:unknown,commentPla
   }
  },[load,operator,state.busy,state.phase,state.serverKey,state.activeRevision]);
 
- return {state,toggle,updateToLatest,activateRevision};
+ /**
+  * Customer: turn OFF this flow on the caller's own account (the existing `deactivate`
+  * customer action, local flow key). Confirms first; the state flips only on the
+  * server's confirmation. Turning ON is the Publish action (publish_live).
+  */
+ const stopOwn=useCallback(async():Promise<ToggleResult>=>{
+  const acc=account.current;
+  if(!acc||state.busy||state.phase!=="ready"||!state.active)return {ok:false,message:"تعذر الإيقاف"};
+  if(!window.confirm("إيقاف هذا التدفق؟ ستتوقف الردود التلقائية الخاصة به. يمكنك تفعيله لاحقاً بالنشر."))
+   return {ok:false,message:"أُلغي الإيقاف؛ لم يتغير شيء."};
+  setState(s=>({...s,busy:true}));
+  try{
+   await invokeService({action:"deactivate",accountId:acc.id,flowKey});
+   setState(s=>({...s,busy:false,active:false,revision:null,activeRevision:null}));
+   return {ok:true,message:"تم إيقاف التدفق"};
+  }catch(e){
+   setState(s=>({...s,busy:false}));
+   return {ok:false,message:activationErrorMessage(e,"الإيقاف")};
+  }
+ },[state.active,state.busy,state.phase,flowKey]);
+
+ return {state,toggle,stopOwn,updateToLatest,activateRevision};
 }
