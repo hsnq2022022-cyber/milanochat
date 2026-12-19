@@ -60,7 +60,10 @@ test("useFlowActivation: customers resolve the account from `accounts` only; ope
  assert.ok(customer<load.indexOf('action:"catalog"')&&customer<load.indexOf('action:"list"'));
  const branch=code(load.slice(customer,load.indexOf("return;\n   }",customer)));
  assert.match(branch,/accountId:acc\.id/);
- assert.doesNotMatch(branch,/invokeService|catalog|"list"|readiness/);
+ // The only service call allowed here is the read-only customer action live_status.
+ const calls=[...branch.matchAll(/invokeService(?:<[^(]*>)?\(\{action:"(\w+)"/g)].map(m=>m[1]);
+ assert.deepEqual(calls,["live_status"]);
+ assert.doesNotMatch(branch,/catalog|"list"|readiness/);
  assert.match(hook,/access:ActivationAccess="customer"/,"fail closed default");
  for(const fn of ["const toggle=useCallback","const updateToLatest=useCallback","const activateRevision=useCallback"]){
   const body=hook.slice(hook.indexOf(fn),hook.indexOf(fn)+200);
