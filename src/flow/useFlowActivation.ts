@@ -44,6 +44,15 @@ export type ActivationState={
  /** Customer: keys of all flows live on this account (live_status), null = unknown. */
  liveKeys:string[]|null;
 };
+const LIVE_CACHE_KEY="flow_live_keys_v1";
+/** Last server-confirmed live keys (display only, shown until the server answers). */
+function readLiveCache():string[]|null{
+ try{const v=JSON.parse(localStorage.getItem(LIVE_CACHE_KEY)??"null");
+  return Array.isArray(v)&&v.every(k=>typeof k==="string")?v:null;}catch{return null;}
+}
+function writeLiveCache(keys:string[]|null){
+ try{if(keys)localStorage.setItem(LIVE_CACHE_KEY,JSON.stringify(keys.slice(0,100)));}catch{/* optional */}
+}
 export type ToggleResult={ok:boolean;message:string};
 
 type Account=ActivationAccount;
@@ -157,7 +166,7 @@ async function readinessGuard(accountId:string,key:string,target:number,live:num
 export function useFlowActivation(flowKey:string,refreshToken:unknown,commentPlatform:ProviderPlatform|null=null,
  access:ActivationAccess="customer",triggerPlatform:ProviderPlatform|null=null){
  const [state,setState]=useState<ActivationState>({phase:"loading",active:false,revision:null,busy:false,canActivate:false,reason:"",
-  serverKey:flowKey,latestRevision:null,activeRevision:null,canUpdate:false,revisions:[],accountId:null,accountName:null,noAccount:false,liveKeys:null});
+  serverKey:flowKey,latestRevision:null,activeRevision:null,canUpdate:false,revisions:[],accountId:null,accountName:null,noAccount:false,liveKeys:readLiveCache()});
  const account=useRef<Account|null>(null);
  const seq=useRef(0);
  const operator=access==="operator";
@@ -187,19 +196,19 @@ export function useFlowActivation(flowKey:string,refreshToken:unknown,commentPla
     try{
      const ls=await invokeService<Reply&{active?:boolean;revision?:number|null;activeKeys?:unknown}>({action:"live_status",accountId:acc.id,flowKey});
      liveOn=ls.active===true;liveRev=liveOn&&typeof ls.revision==="number"?ls.revision:null;
-     if(Array.isArray(ls.activeKeys))keys=ls.activeKeys.filter((k):k is string=>typeof k==="string");
+     if(Array.isArray(ls.activeKeys)){keys=ls.activeKeys.filter((k):k is string=>typeof k==="string");writeLiveCache(keys);}
     }catch{/* unknown stays "not live" in the UI; never blocks publishing */}
     if(mine!==seq.current)return;
     if(mine===seq.current)setState(s=>({...s,phase:access==="loading"?"loading":"ready",active:liveOn,revision:liveRev,
      canActivate:accountCanActivate(acc,commentPlatform),serverKey:flowKey,latestRevision:null,activeRevision:liveRev,
-     canUpdate:false,revisions:[],accountId:acc.id,accountName:accountDisplayName(acc),noAccount:false,reason:"",liveKeys:keys}));
+     canUpdate:false,revisions:[],accountId:acc.id,accountName:accountDisplayName(acc),noAccount:false,reason:"",liveKeys:keys??s.liveKeys}));
     return;
    }
    // Operator: same read-only live_status, only for the flow list's live keys.
    let opKeys:string[]|null=null;
    try{
     const ls=await invokeService<Reply&{activeKeys?:unknown}>({action:"live_status",accountId:acc.id,flowKey});
-    if(Array.isArray(ls.activeKeys))opKeys=ls.activeKeys.filter((k):k is string=>typeof k==="string");
+    if(Array.isArray(ls.activeKeys)){opKeys=ls.activeKeys.filter((k):k is string=>typeof k==="string");writeLiveCache(opKeys);}
    }catch{/* unknown: the list falls back to the local value */}
    // The editor id is local: find the server flow_key this account really runs.
    let serverKey=flowKey,catalogNote="",runtimeNote="";
@@ -223,7 +232,7 @@ export function useFlowActivation(flowKey:string,refreshToken:unknown,commentPla
    setState(s=>({...s,phase:"ready",active:on,revision:activeRevision,
     canActivate:allowed,serverKey,latestRevision,activeRevision,
     canUpdate:on&&latestRevision!==null&&activeRevision!==null&&latestRevision>activeRevision,
-    revisions,accountId:acc.id,accountName:accountDisplayName(acc),noAccount:false,reason:reasons.join(" "),liveKeys:opKeys}));
+    revisions,accountId:acc.id,accountName:accountDisplayName(acc),noAccount:false,reason:reasons.join(" "),liveKeys:opKeys??s.liveKeys}));
   }catch(e){
    if(mine===seq.current)setState(s=>({...s,phase:"unavailable",active:false,revision:null,canActivate:false,
     serverKey:flowKey,latestRevision:null,activeRevision:null,canUpdate:false,revisions:[],accountId:null,
@@ -372,6 +381,7 @@ export function useFlowActivation(flowKey:string,refreshToken:unknown,commentPla
   setState(s=>({...s,busy:true}));
   try{
    await invokeService({action:"deactivate",accountId:acc.id,flowKey});
+   writeLiveCache((readLiveCache()??[]).filter(k=>k!==flowKey));
    setState(s=>({...s,busy:false,active:false,revision:null,activeRevision:null,liveKeys:s.liveKeys?s.liveKeys.filter(k=>k!==flowKey):s.liveKeys}));
    return {ok:true,message:"تم إيقاف التدفق"};
   }catch(e){
