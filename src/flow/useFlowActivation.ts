@@ -195,6 +195,12 @@ export function useFlowActivation(flowKey:string,refreshToken:unknown,commentPla
      canUpdate:false,revisions:[],accountId:acc.id,accountName:accountDisplayName(acc),noAccount:false,reason:"",liveKeys:keys}));
     return;
    }
+   // Operator: same read-only live_status, only for the flow list's live keys.
+   let opKeys:string[]|null=null;
+   try{
+    const ls=await invokeService<Reply&{activeKeys?:unknown}>({action:"live_status",accountId:acc.id,flowKey});
+    if(Array.isArray(ls.activeKeys))opKeys=ls.activeKeys.filter((k):k is string=>typeof k==="string");
+   }catch{/* unknown: the list falls back to the local value */}
    // The editor id is local: find the server flow_key this account really runs.
    let serverKey=flowKey,catalogNote="",runtimeNote="";
    try{
@@ -217,7 +223,7 @@ export function useFlowActivation(flowKey:string,refreshToken:unknown,commentPla
    setState(s=>({...s,phase:"ready",active:on,revision:activeRevision,
     canActivate:allowed,serverKey,latestRevision,activeRevision,
     canUpdate:on&&latestRevision!==null&&activeRevision!==null&&latestRevision>activeRevision,
-    revisions,accountId:acc.id,accountName:accountDisplayName(acc),noAccount:false,reason:reasons.join(" ")}));
+    revisions,accountId:acc.id,accountName:accountDisplayName(acc),noAccount:false,reason:reasons.join(" "),liveKeys:opKeys}));
   }catch(e){
    if(mine===seq.current)setState(s=>({...s,phase:"unavailable",active:false,revision:null,canActivate:false,
     serverKey:flowKey,latestRevision:null,activeRevision:null,canUpdate:false,revisions:[],accountId:null,

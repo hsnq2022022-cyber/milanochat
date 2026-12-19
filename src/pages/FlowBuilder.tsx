@@ -413,9 +413,9 @@ function Editor(){
           {errors.length?<AlertTriangle size={18}/>:<CheckCircle2 size={18}/>}
           {issueCount>0&&<span className="fs-count" aria-hidden="true">{issueCount>99?"99+":issueCount}</span>}
         </button>
-        {PUBLICATION_UI_ENABLED&&!isOperator&&activation.phase==="ready"&&activation.accountId&&<button type="button" data-testid="flow-live-toggle" className="fs-btn" aria-pressed={activation.active} disabled={activation.busy}
+        {PUBLICATION_UI_ENABLED&&activation.phase==="ready"&&activation.accountId&&<button type="button" data-testid="flow-live-toggle" className="fs-btn" aria-pressed={activation.active} disabled={activation.busy}
           title={activation.active?"إلغاء تفعيل التدفق":"تفعيل التدفق بالنشر"}
-          onClick={()=>{if(activation.active){void stopOwn().then(r=>setNotice(r.message));return;}setShowMore(false);if(errors.length>0){setPublishBlocked(true);setShowIssues(true);return;}setShowPublications("publish");}}>
+          onClick={()=>{if(activation.active){void (isOperator?toggleActivation():stopOwn()).then(r=>setNotice(r.message));return;}setShowMore(false);if(errors.length>0){setPublishBlocked(true);setShowIssues(true);return;}setShowPublications("publish");}}>
           <span>{activation.active?"إلغاء التفعيل":"تفعيل"}</span></button>}
         {PUBLICATION_UI_ENABLED&&<button type="button" data-testid="flow-publications" className="fs-btn fs-btn-primary fs-publish" onClick={()=>{setShowMore(false);if(errors.length>0){setPublishBlocked(true);setShowIssues(true);return;}setShowPublications("publish");}}>
           <Send size={16} aria-hidden="true"/><span>{t("publish")}</span></button>}
