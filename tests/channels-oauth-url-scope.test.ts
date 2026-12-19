@@ -19,8 +19,8 @@ test("facebook oauth URL requests the Page scopes meta-auth requires", () => {
   assert.ok(m, "facebook URL has a scope parameter");
   assert.deepEqual(m[1].split(","), [...FB_REQUIRED_SCOPES], "same list as meta-auth FB_REQUIRED_SCOPES");
   assert.doesNotMatch(m[1], /business_management/);
-  // Comment automation (public reply to Page comments) needs these two.
-  assert.ok(m[1].split(",").includes("pages_manage_engagement"));
+  // pages_manage_engagement is not requested (not yet enabled on the Meta app).
+  assert.ok(!m[1].split(",").includes("pages_manage_engagement"));
   assert.ok(m[1].split(",").includes("pages_read_engagement"));
   // scope sits on the dialog URL, before the signed state; state signing intact
   assert.match(fb, /"https:\/\/www\.facebook\.com\/v21\.0\/dialog\/oauth" \+/);
