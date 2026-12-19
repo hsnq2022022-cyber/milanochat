@@ -266,7 +266,7 @@ Deno.serve(withCors(() => trustedCorsPolicy((k) => Deno.env.get(k)), async (req:
           `?client_id=${encodeURIComponent(appId)}` +
           `&redirect_uri=${encodeURIComponent(redirectUri)}` +
           "&scope=" +
-          encodeURIComponent("pages_show_list,pages_messaging,pages_manage_metadata,pages_read_engagement,pages_manage_engagement") +
+          encodeURIComponent("pages_show_list,pages_messaging,pages_manage_metadata,pages_read_engagement") +
           "&state=" + encodeURIComponent(state);
         if (debug) {
           return jsonResponse({ clientId: appId, redirectUri, provider: "facebook", url: oauthUrl });

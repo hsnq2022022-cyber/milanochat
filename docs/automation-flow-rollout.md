@@ -58,8 +58,8 @@ wrote it; verify each item in the Meta App Dashboard before enabling.
 4. Permissions (app review / access level for non-test users): Instagram `instagram_business_basic`,
    `instagram_business_manage_messages` (private reply DM), `instagram_business_manage_comments`
    (comment webhooks + public reply); Facebook `pages_show_list`, `pages_messaging` (private reply),
-   `pages_manage_metadata` + `pages_read_engagement` (Page subscription / feed), `pages_manage_engagement`
-   (public reply). App mode: Live for real customers; in Development only app roles/testers trigger webhooks.
+   `pages_manage_metadata` + `pages_read_engagement` (Page subscription / feed). Facebook public comment
+   replies need `pages_manage_engagement`, currently not requested at connect time. App mode: Live for real customers; in Development only app roles/testers trigger webhooks.
 5. Per-account subscription is done at connect time (meta-auth): Instagram
    `messages,messaging_postbacks,messaging_seen,comments`, Page `messages,messaging_postbacks,feed`;
    if Meta refuses the list with `comments` / `feed`, the DM-only list is subscribed instead (logged as

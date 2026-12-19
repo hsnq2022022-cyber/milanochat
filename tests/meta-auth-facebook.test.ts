@@ -190,12 +190,12 @@ test("index.ts wiring: facebook route verifies state (platform facebook) before 
   assert.match(ig, /!url\.pathname\.endsWith\("\/instagram\/callback"\)/);
 });
 
-test("FB_REQUIRED_SCOPES: exact Page permission list incl. comment automation", () => {
+test("FB_REQUIRED_SCOPES: exact Page permission list (messaging only)", () => {
   // Kept in sync with the channels /meta/oauth-url dialog scope
   // (tests/channels-oauth-url-scope.test.ts). Order and content are pinned.
   assert.deepEqual([...FB_REQUIRED_SCOPES], [
     "pages_show_list", "pages_messaging", "pages_manage_metadata",
-    "pages_read_engagement", "pages_manage_engagement",
+    "pages_read_engagement",
   ]);
   assert.equal(new Set(FB_REQUIRED_SCOPES).size, FB_REQUIRED_SCOPES.length);
   assert.ok(!FB_REQUIRED_SCOPES.some((s) => /business_management/.test(s)));

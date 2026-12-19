@@ -40,8 +40,8 @@ export const FB_REQUIRED_SCOPES = [
   "pages_messaging",
   "pages_manage_metadata",
   "pages_read_engagement",
-  // Comment automation: public reply to a Page post comment (POST /{comment-id}/comments).
-  "pages_manage_engagement",
+  // pages_manage_engagement (public reply to Page comments) is intentionally NOT requested
+  // until it is added to the Meta app; Facebook connects for messaging only.
 ] as const;
 export const MAX_ACCOUNT_PAGES = 5;
 export const MAX_LINKED_PAGES = 100;
