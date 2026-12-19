@@ -182,7 +182,7 @@ test("live_status: owner (not an operator) reads only their own flow's live stat
  const foreign=await s.call({action:"live_status",accountId:A.a,flowKey:KEY,tenantId:T.a},"jwt-b",ONLY_A);
  assert.deepEqual([foreign.status,foreign.body],[403,{ok:false,error:"Account not authorized"}]);
  const own=await s.call({action:"live_status",accountId:A.b,flowKey:KEY},"jwt-b",ONLY_A);
- assert.deepEqual([own.status,own.body],[200,{ok:true,active:false,revision:null}]);
+ assert.deepEqual([own.status,own.body],[200,{ok:true,active:false,revision:null,activeKeys:[]}]);
  assert.equal(s.mutations().length,0);
 });
 

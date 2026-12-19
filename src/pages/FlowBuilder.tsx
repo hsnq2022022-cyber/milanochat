@@ -37,7 +37,6 @@ import { flowText, flowKindLabel } from "../flow/uiLocale";
 import type { FlowLanguage } from "../flow/uiLocale";
 import { uuid } from "../lib/uuid.ts";
 import { useFlowActivation } from "../flow/useFlowActivation";
-import { useLiveFlows } from "../flow/useLiveFlows";
 import { useOperatorStatus } from "../flow/useOperatorStatus";
 import { useFlowCapabilities } from "../flow/useFlowCapabilities";
 import { accountNotice, blockGate, type Gate } from "../flow/capabilityReasons";
@@ -119,7 +118,7 @@ function Editor(){
   const editingOwnServerFlow=activation.serverKey===activeFlowId;
   const activeEnabled=activation.phase==="ready"&&activation.active;
   // Real live state per local flow (own account, read-only) for the flow list.
-  const liveFlows=useLiveFlows(activation.accountId,flows.map(f=>f.id),showPublications+":"+String(activation.active));
+  const liveFlows=useMemo(()=>activation.liveKeys===null?undefined:Object.fromEntries(flows.map(f=>[f.id,activation.liveKeys!.includes(f.id)])),[activation.liveKeys,flows]);
   const activationLocked=activation.phase!=="ready"||activation.busy||(!activation.active&&!activation.canActivate);
   const [language,setLanguage]=useState<FlowLanguage>("ar");
   const t=(key:Parameters<typeof flowText>[0])=>flowText(key,language);

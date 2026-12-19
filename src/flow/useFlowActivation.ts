@@ -41,6 +41,8 @@ export type ActivationState={
  accountName:string|null;
  /** True only when `accounts` answered and no account of the flow's channel exists ("not connected"). */
  noAccount:boolean;
+ /** Customer: keys of all flows live on this account (live_status), null = unknown. */
+ liveKeys:string[]|null;
 };
 export type ToggleResult={ok:boolean;message:string};
 
@@ -155,7 +157,7 @@ async function readinessGuard(accountId:string,key:string,target:number,live:num
 export function useFlowActivation(flowKey:string,refreshToken:unknown,commentPlatform:ProviderPlatform|null=null,
  access:ActivationAccess="customer",triggerPlatform:ProviderPlatform|null=null){
  const [state,setState]=useState<ActivationState>({phase:"loading",active:false,revision:null,busy:false,canActivate:false,reason:"",
-  serverKey:flowKey,latestRevision:null,activeRevision:null,canUpdate:false,revisions:[],accountId:null,accountName:null,noAccount:false});
+  serverKey:flowKey,latestRevision:null,activeRevision:null,canUpdate:false,revisions:[],accountId:null,accountName:null,noAccount:false,liveKeys:null});
  const account=useRef<Account|null>(null);
  const seq=useRef(0);
  const operator=access==="operator";
@@ -181,15 +183,16 @@ export function useFlowActivation(flowKey:string,refreshToken:unknown,commentPla
     // `accounts` ALONE, right away, so capability gating never depends on
     // catalog/list. No operator-only action is ever called on this path.
     // Read-only `live_status` (customer action, own account only): the real live state of THIS flow.
-    let liveOn=false,liveRev:number|null=null;
+    let liveOn=false,liveRev:number|null=null,keys:string[]|null=null;
     try{
-     const ls=await invokeService<Reply&{active?:boolean;revision?:number|null}>({action:"live_status",accountId:acc.id,flowKey});
+     const ls=await invokeService<Reply&{active?:boolean;revision?:number|null;activeKeys?:unknown}>({action:"live_status",accountId:acc.id,flowKey});
      liveOn=ls.active===true;liveRev=liveOn&&typeof ls.revision==="number"?ls.revision:null;
+     if(Array.isArray(ls.activeKeys))keys=ls.activeKeys.filter((k):k is string=>typeof k==="string");
     }catch{/* unknown stays "not live" in the UI; never blocks publishing */}
     if(mine!==seq.current)return;
     if(mine===seq.current)setState(s=>({...s,phase:access==="loading"?"loading":"ready",active:liveOn,revision:liveRev,
      canActivate:accountCanActivate(acc,commentPlatform),serverKey:flowKey,latestRevision:null,activeRevision:liveRev,
-     canUpdate:false,revisions:[],accountId:acc.id,accountName:accountDisplayName(acc),noAccount:false,reason:""}));
+     canUpdate:false,revisions:[],accountId:acc.id,accountName:accountDisplayName(acc),noAccount:false,reason:"",liveKeys:keys}));
     return;
    }
    // The editor id is local: find the server flow_key this account really runs.
@@ -363,7 +366,7 @@ export function useFlowActivation(flowKey:string,refreshToken:unknown,commentPla
   setState(s=>({...s,busy:true}));
   try{
    await invokeService({action:"deactivate",accountId:acc.id,flowKey});
-   setState(s=>({...s,busy:false,active:false,revision:null,activeRevision:null}));
+   setState(s=>({...s,busy:false,active:false,revision:null,activeRevision:null,liveKeys:s.liveKeys?s.liveKeys.filter(k=>k!==flowKey):s.liveKeys}));
    return {ok:true,message:"تم إيقاف التدفق"};
   }catch(e){
    setState(s=>({...s,busy:false}));
