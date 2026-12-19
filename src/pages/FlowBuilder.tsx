@@ -106,7 +106,7 @@ function Editor(){
   const isOperator=operatorStatus==="operator";
   // activeFlowId is the LOCAL editor id; the hook resolves the real server flow_key
   // (operator only; customers get the account from `accounts` alone).
-  const {state:activation,toggle:toggleActivation,updateToLatest,activateRevision}=useFlowActivation(activeFlowId,showPublications,localCommentPlatform,operatorStatus,triggerPlatform);
+  const {state:activation,toggle:toggleActivation,stopOwn,updateToLatest,activateRevision}=useFlowActivation(activeFlowId,showPublications,localCommentPlatform,operatorStatus,triggerPlatform);
   // Explicit revision choice (never defaults to latest); cleared when the managed server flow changes.
   const [selectedRevision,setSelectedRevision]=useState<number|null>(null);
   useEffect(()=>{setSelectedRevision(null);},[activation.serverKey]);
@@ -117,6 +117,8 @@ function Editor(){
   // Local draft findings only gate activating the draft's own published flow.
   const editingOwnServerFlow=activation.serverKey===activeFlowId;
   const activeEnabled=activation.phase==="ready"&&activation.active;
+  // Real live state per local flow (own account, read-only) for the flow list.
+  const liveFlows=useMemo(()=>activation.liveKeys===null?undefined:Object.fromEntries(flows.map(f=>[f.id,activation.liveKeys!.includes(f.id)])),[activation.liveKeys,flows]);
   const activationLocked=activation.phase!=="ready"||activation.busy||(!activation.active&&!activation.canActivate);
   const [language,setLanguage]=useState<FlowLanguage>("ar");
   const t=(key:Parameters<typeof flowText>[0])=>flowText(key,language);
@@ -404,13 +406,17 @@ function Editor(){
               {connection==="loading"&&<span className="sr-only">{t("channelChecking")}</span>}
             </span>)}
         </div>
-        <FlowSwitcher flows={flows} activeFlowId={activeFlowId} activeName={doc.name} liveDoc={doc} language={language} onSwitch={switchTo} onCreate={createNewFlow} onBlank={createBlankFlow}/>
+        <FlowSwitcher live={liveFlows} flows={flows} activeFlowId={activeFlowId} activeName={doc.name} liveDoc={doc} language={language} onSwitch={switchTo} onCreate={createNewFlow} onBlank={createBlankFlow}/>
         <button type="button" data-testid="flow-issues" className={"fs-ibtn fs-issues-btn "+issueTone} title={t("check")}
           aria-label={t("check")+" — "+(language==="en"?errors.length+" errors, "+warnings.length+" warnings":errors.length+" أخطاء، "+warnings.length+" تحذيرات")}
           aria-expanded={showIssues} onClick={()=>{setShowIssues(v=>!v);setPublishBlocked(false);}}>
           {errors.length?<AlertTriangle size={18}/>:<CheckCircle2 size={18}/>}
           {issueCount>0&&<span className="fs-count" aria-hidden="true">{issueCount>99?"99+":issueCount}</span>}
         </button>
+        {PUBLICATION_UI_ENABLED&&!isOperator&&activation.phase==="ready"&&activation.accountId&&<button type="button" data-testid="flow-live-toggle" className="fs-btn" aria-pressed={activation.active} disabled={activation.busy}
+          title={activation.active?"إلغاء تفعيل التدفق":"تفعيل التدفق بالنشر"}
+          onClick={()=>{if(activation.active){void stopOwn().then(r=>setNotice(r.message));return;}setShowMore(false);if(errors.length>0){setPublishBlocked(true);setShowIssues(true);return;}setShowPublications("publish");}}>
+          <span>{activation.active?"إلغاء التفعيل":"تفعيل"}</span></button>}
         {PUBLICATION_UI_ENABLED&&<button type="button" data-testid="flow-publications" className="fs-btn fs-btn-primary fs-publish" onClick={()=>{setShowMore(false);if(errors.length>0){setPublishBlocked(true);setShowIssues(true);return;}setShowPublications("publish");}}>
           <Send size={16} aria-hidden="true"/><span>{t("publish")}</span></button>}
         <div className="fs-more" ref={moreRoot} onKeyDown={e=>{if(e.key==="Escape"&&showMore){e.stopPropagation();setShowMore(false);moreButton.current?.focus();}}}>

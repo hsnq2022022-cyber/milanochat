@@ -55,8 +55,8 @@ test("isOperator: verified string id, case-insensitive, invalid list => false",(
  assert.equal(isOperator(U1,undefined as any),false);
 });
 test("customer actions: exact set, everything else (incl. non-strings) is operator-gated",()=>{
- assert.deepEqual([...CUSTOMER_ACTIONS].sort(),["accounts","capabilities","deactivate","operator_status","publish_live"]);
- for(const a of ["accounts","capabilities","publish_live","deactivate","operator_status"])assert.equal(isCustomerAction(a),true);
+ assert.deepEqual([...CUSTOMER_ACTIONS].sort(),["accounts","capabilities","deactivate","live_status","operator_status","publish_live"]);
+ for(const a of ["accounts","capabilities","publish_live","deactivate","live_status","operator_status"])assert.equal(isCustomerAction(a),true);
  for(const a of ["readiness","catalog","read","list","publish","activate","rollback","frobnicate","ACCOUNTS",
   " accounts","",undefined,null,42,["accounts"],{}])assert.equal(isCustomerAction(a),false,String(a));
 });
@@ -174,6 +174,16 @@ test("deactivate: owner (not an operator) stops their own flow; never another te
  assert.deepEqual(s.mutations().map(m=>[m.rpc,m.args.p_tenant_id,m.args.p_account_id,m.args.p_actor_id]),
   [["flow_deactivate_revision",T.b,A.b,USER.b]]);
  assert.deepEqual(s.acts.map(a=>a.is_active),[true,false]);
+});
+
+test("live_status: owner (not an operator) reads only their own flow's live state, read-only",async()=>{
+ const s=server({pubs:[pub(T.a,A.a,KEY,2,v2Doc("A")),pub(T.b,A.b,KEY,1,v2Doc("B"))],
+  acts:[act(T.a,A.a,KEY,2,true),act(T.b,A.b,KEY,1,false)]});
+ const foreign=await s.call({action:"live_status",accountId:A.a,flowKey:KEY,tenantId:T.a},"jwt-b",ONLY_A);
+ assert.deepEqual([foreign.status,foreign.body],[403,{ok:false,error:"Account not authorized"}]);
+ const own=await s.call({action:"live_status",accountId:A.b,flowKey:KEY},"jwt-b",ONLY_A);
+ assert.deepEqual([own.status,own.body],[200,{ok:true,active:false,revision:null,activeKeys:[]}]);
+ assert.equal(s.mutations().length,0);
 });
 
 test("operator_status: exactly {ok:true,operator:boolean}, no account needed",async()=>{

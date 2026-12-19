@@ -41,6 +41,8 @@ export type ActivationState={
  accountName:string|null;
  /** True only when `accounts` answered and no account of the flow's channel exists ("not connected"). */
  noAccount:boolean;
+ /** Customer: keys of all flows live on this account (live_status), null = unknown. */
+ liveKeys:string[]|null;
 };
 export type ToggleResult={ok:boolean;message:string};
 
@@ -155,7 +157,7 @@ async function readinessGuard(accountId:string,key:string,target:number,live:num
 export function useFlowActivation(flowKey:string,refreshToken:unknown,commentPlatform:ProviderPlatform|null=null,
  access:ActivationAccess="customer",triggerPlatform:ProviderPlatform|null=null){
  const [state,setState]=useState<ActivationState>({phase:"loading",active:false,revision:null,busy:false,canActivate:false,reason:"",
-  serverKey:flowKey,latestRevision:null,activeRevision:null,canUpdate:false,revisions:[],accountId:null,accountName:null,noAccount:false});
+  serverKey:flowKey,latestRevision:null,activeRevision:null,canUpdate:false,revisions:[],accountId:null,accountName:null,noAccount:false,liveKeys:null});
  const account=useRef<Account|null>(null);
  const seq=useRef(0);
  const operator=access==="operator";
@@ -180,9 +182,17 @@ export function useFlowActivation(flowKey:string,refreshToken:unknown,commentPla
     // Customer (or operator status still unknown): the account id comes from
     // `accounts` ALONE, right away, so capability gating never depends on
     // catalog/list. No operator-only action is ever called on this path.
-    if(mine===seq.current)setState(s=>({...s,phase:access==="loading"?"loading":"ready",active:false,revision:null,
-     canActivate:accountCanActivate(acc,commentPlatform),serverKey:flowKey,latestRevision:null,activeRevision:null,
-     canUpdate:false,revisions:[],accountId:acc.id,accountName:accountDisplayName(acc),noAccount:false,reason:""}));
+    // Read-only `live_status` (customer action, own account only): the real live state of THIS flow.
+    let liveOn=false,liveRev:number|null=null,keys:string[]|null=null;
+    try{
+     const ls=await invokeService<Reply&{active?:boolean;revision?:number|null;activeKeys?:unknown}>({action:"live_status",accountId:acc.id,flowKey});
+     liveOn=ls.active===true;liveRev=liveOn&&typeof ls.revision==="number"?ls.revision:null;
+     if(Array.isArray(ls.activeKeys))keys=ls.activeKeys.filter((k):k is string=>typeof k==="string");
+    }catch{/* unknown stays "not live" in the UI; never blocks publishing */}
+    if(mine!==seq.current)return;
+    if(mine===seq.current)setState(s=>({...s,phase:access==="loading"?"loading":"ready",active:liveOn,revision:liveRev,
+     canActivate:accountCanActivate(acc,commentPlatform),serverKey:flowKey,latestRevision:null,activeRevision:liveRev,
+     canUpdate:false,revisions:[],accountId:acc.id,accountName:accountDisplayName(acc),noAccount:false,reason:"",liveKeys:keys}));
     return;
    }
    // The editor id is local: find the server flow_key this account really runs.
@@ -343,5 +353,26 @@ export function useFlowActivation(flowKey:string,refreshToken:unknown,commentPla
   }
  },[load,operator,state.busy,state.phase,state.serverKey,state.activeRevision]);
 
- return {state,toggle,updateToLatest,activateRevision};
+ /**
+  * Customer: turn OFF this flow on the caller's own account (the existing `deactivate`
+  * customer action, local flow key). Confirms first; the state flips only on the
+  * server's confirmation. Turning ON is the Publish action (publish_live).
+  */
+ const stopOwn=useCallback(async():Promise<ToggleResult>=>{
+  const acc=account.current;
+  if(!acc||state.busy||state.phase!=="ready"||!state.active)return {ok:false,message:"تعذر الإيقاف"};
+  if(!window.confirm("إيقاف هذا التدفق؟ ستتوقف الردود التلقائية الخاصة به. يمكنك تفعيله لاحقاً بالنشر."))
+   return {ok:false,message:"أُلغي الإيقاف؛ لم يتغير شيء."};
+  setState(s=>({...s,busy:true}));
+  try{
+   await invokeService({action:"deactivate",accountId:acc.id,flowKey});
+   setState(s=>({...s,busy:false,active:false,revision:null,activeRevision:null,liveKeys:s.liveKeys?s.liveKeys.filter(k=>k!==flowKey):s.liveKeys}));
+   return {ok:true,message:"تم إيقاف التدفق"};
+  }catch(e){
+   setState(s=>({...s,busy:false}));
+   return {ok:false,message:activationErrorMessage(e,"الإيقاف")};
+  }
+ },[state.active,state.busy,state.phase,flowKey]);
+
+ return {state,toggle,stopOwn,updateToLatest,activateRevision};
 }

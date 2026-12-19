@@ -20,8 +20,9 @@ export function flowChannel(doc:FlowDocument):string{
  * Presentation wrapper over the builder's existing local flow library:
  * lists `flows` from the store and calls the same switch/create handlers as the toolbar.
  */
-export default function FlowSwitcher({flows,activeFlowId,activeName,liveDoc,language,onSwitch,onCreate,onBlank}:{
-  flows:SavedFlow[];activeFlowId:string;activeName:string;liveDoc?:FlowDocument;language:FlowLanguage;
+export default function FlowSwitcher({flows,activeFlowId,activeName,liveDoc,language,onSwitch,onCreate,onBlank,live}:{
+  /** Server-confirmed live state by flow id; absent id = unknown, falls back to the local value. */
+  live?:Record<string,boolean>;flows:SavedFlow[];activeFlowId:string;activeName:string;liveDoc?:FlowDocument;language:FlowLanguage;
   onSwitch:(id:string)=>void;onCreate:()=>void;onBlank:()=>void;
 }){
   const [open,setOpen]=useState(false);
@@ -63,14 +64,15 @@ export default function FlowSwitcher({flows,activeFlowId,activeName,liveDoc,lang
           const doc=current&&liveDoc?liveDoc:flow.doc;
           const name=current?activeName:doc.name;
           const channel=flowChannel(doc),ch=CHANNELS[channel];
+          const on=live&&flow.id in live?live[flow.id]:flow.enabled===true;
           return <li key={flow.id}>
             <button type="button" data-testid="flow-card" data-channel={channel} data-flow-id={flow.id} data-nodes={doc.nodes.length}
               style={ch?{["--fs-ch" as string]:ch.color}:undefined}
               className={"fs-switcher-item"+(current?" is-current":"")} aria-current={current?"true":undefined}
               onClick={()=>{close(false);if(!current)onSwitch(flow.id);}}>
-              <span className="fs-switcher-dot" data-on={flow.enabled===true} aria-hidden="true"/>
+              <span className="fs-switcher-dot" data-on={on} aria-hidden="true"/>
               <span className="fs-switcher-name">{name||"—"}</span>
-              <span className="fs-switcher-meta">{doc.nodes.length} · {flow.enabled===true?t("enabled"):t("disabled")}</span>
+              <span className="fs-switcher-meta">{doc.nodes.length} · {on?t("enabled"):t("disabled")}</span>
               {ch&&<span className="fs-switcher-ch" data-testid="flow-card-channel">{ch.label}</span>}
               {current&&<Check size={16} className="fs-switcher-check" aria-label={t("currentFlow")}/>}
             </button>

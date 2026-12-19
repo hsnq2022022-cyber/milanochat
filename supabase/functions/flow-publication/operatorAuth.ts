@@ -36,7 +36,7 @@ export type OperatorAllowlist={ok:true;ids:ReadonlySet<string>}|{ok:false};
  * tenant/account by the handler and the DB function.
  */
 export const CUSTOMER_ACTIONS:ReadonlySet<string>=new Set([
- "accounts","capabilities","publish_live","deactivate","operator_status"
+ "accounts","capabilities","publish_live","deactivate","live_status","operator_status"
 ]);
 
 export function isCustomerAction(action:unknown):boolean{
