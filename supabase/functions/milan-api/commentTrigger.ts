@@ -309,20 +309,23 @@ export function pickCommentFlow<T extends {flowKey:string;plan:{config:CommentTr
 export type CommentFlowPlan={
  config:CommentTriggerConfig;
  triggerId:string;
- /** The single DM node (sent as an Instagram/Messenger private reply). */
- messageId:string;
- dmText:string;
- /** Optional end node after the DM. */
+ /** The single DM node (sent as an Instagram/Messenger private reply); null = PUBLIC REPLY ONLY (no DM). */
+ messageId:string|null;
+ dmText:string|null;
+ /** Optional end node after the DM; required (trigger -> end) for a public-reply-only plan. */
  endId:string|null;
 };
 const SAFE_NODE=/^[a-zA-Z0-9_-]{1,128}$/;
 const dmTextOk=(t:unknown):t is string=>typeof t==="string"&&t.trim().length>0&&
  new TextEncoder().encode(t).byteLength<=1000&&!CONTROL.test(t);
 /**
- * The ONLY comment-automation graph that runs live: one comment trigger on the
+ * The ONLY comment-automation graphs that run live: one comment trigger on the
  * account's platform ('instagram', or 'messenger' for a Facebook Page) with a
- * valid config -> exactly one plain text message (no buttons, image or
- * content blocks; Meta allows ONE private reply per comment) -> optional end.
+ * valid config -> either
+ *  (a) exactly one plain text message (no buttons, image or content blocks;
+ *      Meta allows ONE private reply per comment) -> optional end, or
+ *  (b) PUBLIC REPLY ONLY: trigger -> end with NO message node (messageId and
+ *      dmText are null; only the public reply is sent, no DM, no billing).
  * Anything else returns null (never runs; existing behaviour unchanged).
  */
 export function commentFlowPlan(raw:unknown,accountPlatform:string):CommentFlowPlan|null{
@@ -337,16 +340,23 @@ export function commentFlowPlan(raw:unknown,accountPlatform:string):CommentFlowP
  const triggers=list.filter(n=>n.data.kind==="trigger");
  const messages=list.filter(n=>n.data.kind==="message");
  const ends=list.filter(n=>n.data.kind==="end");
- if(triggers.length!==1||messages.length!==1||triggers.length+messages.length+ends.length!==list.length)return null;
- const t=triggers[0],m=messages[0],end=ends[0]??null;
+ if(triggers.length!==1||messages.length>1||ends.length>1||
+    triggers.length+messages.length+ends.length!==list.length)return null;
+ const t=triggers[0],m=messages[0]??null,end=ends[0]??null;
+ // Public reply only: exactly trigger -> end (a lone trigger never runs, as before).
+ if(!m&&!end)return null;
  if(t.data.triggerMode!=="comment"||t.data.platform!==triggerPlatform)return null;
  const config=commentTriggerConfig(t.data);
  if(!config)return null;
+ const handle=(e:Rec)=>e.sourceHandle===undefined||e.sourceHandle===null||e.sourceHandle===""||e.sourceHandle==="next";
+ if(!m){
+  if(!end||edges.length!==1||!rec(edges[0])||!handle(edges[0])||edges[0].source!==t.id||edges[0].target!==end.id)return null;
+  return {config,triggerId:t.id,messageId:null,dmText:null,endId:end.id};
+ }
  const d=m.data;
  if(!dmTextOk(d.text)||!(d.image===""||d.image===undefined)||
     !(d.contentBlocks===undefined||(Array.isArray(d.contentBlocks)&&d.contentBlocks.length===0))||
     !(d.options===undefined||(Array.isArray(d.options)&&d.options.length===0)))return null;
- const handle=(e:Rec)=>e.sourceHandle===undefined||e.sourceHandle===null||e.sourceHandle===""||e.sourceHandle==="next";
  const want=[[t.id,m.id],...(end?[[m.id,end.id]]:[])];
  if(edges.length!==want.length||!edges.every(e=>rec(e)&&handle(e)))return null;
  for(const [s,g] of want)

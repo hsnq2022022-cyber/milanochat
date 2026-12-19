@@ -33,8 +33,10 @@
  *  - edits/removals never start (Facebook verb must be "add"); replies to
  *    comments (parent_id) are treated like top-level comments (unchanged).
  *  - private reply window: a comment whose created_time is older than
- *    COMMENT_START_MAX_AGE_MS starts NOTHING (a reply-only run would need a
- *    schema change: flow_begin_comment_run requires the DM effect).
+ *    COMMENT_START_MAX_AGE_MS starts NOTHING (also for public-reply-only flows:
+ *    unchanged, conservative).
+ *  - public-reply-only flows (trigger -> end, no message node): ONE effect
+ *    [reply_comment]; no DM and no billing (supabase/proposals/comment_public_reply_only.review.sql).
  *  - dedupe: automation_comment_replies UNIQUE (tenant, account, comment id)
  *    inside flow_begin_comment_run + the inbound wa_message_id
  *    "comment:<id>" (23505 -> duplicate).
@@ -63,10 +65,14 @@ export type CommentOutcome="started"|"duplicate"|"no_match"|"ambiguous"|"ineligi
 /** Effects in the shape flowDurableIngress.ts commits (kind, idempotencyKey, payload). */
 export function commentEffects(flowKey:string,revision:number,c:NormalizedComment,plan:CommentFlowPlan){
  const base=[flowKey,revision,"comment:"+c.commentId];
- const rk=JSON.stringify([...base,"reply"]),mk=JSON.stringify([...base,"dm",plan.messageId]);
+ const rk=JSON.stringify([...base,"reply"]);
+ const reply={kind:"reply_comment",idempotencyKey:rk,payload:{kind:"reply_comment",idempotencyKey:rk,
+  nodeId:plan.triggerId,commentId:c.commentId,postId:c.postId,text:plan.config.public_reply_text,seq:0}};
+ // Public reply only (no message node): ONE effect, no DM, nothing to bill.
+ if(plan.messageId===null||plan.dmText===null)return [reply];
+ const mk=JSON.stringify([...base,"dm",plan.messageId]);
  return [
-  {kind:"reply_comment",idempotencyKey:rk,payload:{kind:"reply_comment",idempotencyKey:rk,
-   nodeId:plan.triggerId,commentId:c.commentId,postId:c.postId,text:plan.config.public_reply_text,seq:0}},
+  reply,
   {kind:"message",idempotencyKey:mk,payload:{kind:"message",idempotencyKey:mk,
    nodeId:plan.messageId,text:plan.dmText,seq:1}}
  ];
@@ -248,13 +254,17 @@ async function startOne(db:Db,a:Account,c:NormalizedComment,flows:Candidate[],de
   p_tenant:a.tenant_id,p_account:a.id,p_conversation:conv.id,p_inbound:inboundId,
   p_comment_id:c.commentId,p_post_id:c.postId,p_from_id:c.fromId,p_from_name:c.fromName,
   p_comment_encrypted:encryptedText,p_flow:f.flowKey,p_revision:f.revision,
-  p_start:f.plan.triggerId,p_next:f.plan.endId??f.plan.messageId,p_next_step:f.plan.endId?2:1,
+  p_start:f.plan.triggerId,p_next:f.plan.endId??f.plan.messageId??f.plan.triggerId,
+  p_next_step:f.plan.messageId!==null&&f.plan.endId?2:1,
   p_effects:commentEffects(f.flowKey,f.revision,c,f.plan)
  });
  if(begin.error){
   console.warn("[comment-ingress] begin failed",{code:begin.error.code??"rpc"});
   return "error";
  }
+ // A public-reply-only run (ONE effect) is accepted only by the supabase/proposals/comment_public_reply_only.review.sql
+ // flow_begin_comment_run; the older function refuses it (NULL = "refused", nothing sent,
+ // no other flow affected), so deploying this code before the SQL is safe.
  return typeof begin.data==="string"?"started":"refused";
 }
 

@@ -298,6 +298,7 @@ function CommentTriggerForm({d,edit,t,nodeId}:{d:FlowData;edit:(part:Partial<Flo
         {!reply.trim()?<p role="alert" data-testid="public-reply-error" className="text-[11px] text-[#E5B54B]">{t("publicReplyRequired")}</p>:<span/>}
         <span dir="ltr" data-testid="public-reply-counter" className="shrink-0 text-[11px] text-[#8B9E96]">{reply.length}/{PUBLIC_REPLY_MAX}</span>
       </div>
+      <p data-testid="comment-private-optional-help" className="mt-2 text-[11px] leading-5 text-[#8B9E96]">{t("commentPrivateOptionalHelp")}</p>
     </div>
   </div>;
 }

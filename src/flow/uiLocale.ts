@@ -51,6 +51,7 @@ const messages={
   publicReplyLabel:["الرد العام على التعليق","Public reply to the comment"],
   publicReplyPlaceholder:["شكراً لتعليقك! أرسلنا لك التفاصيل في الخاص 💚","Thanks for your comment! We sent you the details in DM 💚"],
   publicReplyRequired:["الرد العام مطلوب","The public reply is required"],
+  commentPrivateOptionalHelp:["الرسالة الخاصة اختيارية: أضف خطوة رسالة بعد المشغّل لإرسالها في الخاص بعد الرد العام، أو اتركها بدونها ليكتفي التدفق بالرد العلني على التعليق.","The private message is optional: add a message step after the trigger to send it as a DM after the public reply, or leave it out to reply publicly only."],
   answer:["نوع الإجابة","Response type"],
   next:["الخطوة التالية بعد الإجابة","Next step after answer"],
   localOnly:["التفعيل والتعطيل محليان فقط — لا توجد أتمتة حقيقية للحسابات المرتبطة","Activation here is local only — connected accounts do not run automations yet"],
