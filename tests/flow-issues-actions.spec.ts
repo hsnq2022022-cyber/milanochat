@@ -57,19 +57,19 @@ test("go to step selects the offending step and closes the list", async ({ page 
   await expect(page.locator("aside")).toBeVisible();
 });
 
-test("explain shows what / where / how inline for free, without opening the AI assistant", async ({ page }) => {
+test("explain opens a floating panel (what / where / how) over the flows screen, free, without the AI assistant", async ({ page }) => {
   await seed(page, brokenDoc());
   await page.goto("/milanochat/#/flows");
   await page.getByTestId("flow-issues").click();
-  const row = rows(page).filter({ hasText: "بلا وجهة" });
-  await row.getByTestId("flow-issue-explain").click();
-  const box = row.getByTestId("flow-issue-explanation");
+  await rows(page).filter({ hasText: "بلا وجهة" }).getByTestId("flow-issue-explain").click();
+  const box = page.getByTestId("flow-issue-explanation");
   await expect(box).toBeVisible();
   await expect(box).toContainText("ما المشكلة");
   await expect(box).toContainText("الترحيب");
   await expect(box).toContainText("كيف تصلحها");
+  await expect(box.getByTestId("flow-explain-goto")).toBeVisible();
   await expect(page.getByTestId("ai-flow-dialog")).toHaveCount(0);
-  await row.getByTestId("flow-issue-explain").click();
+  await page.keyboard.press("Escape");
   await expect(box).toHaveCount(0);
 });
 
