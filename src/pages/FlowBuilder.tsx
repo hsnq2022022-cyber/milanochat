@@ -20,7 +20,7 @@ import { KIND_LIST, LABELS, SAVE_KEY, canConnect, edgeFor, importFlow, makeNode,
 import { useLayoutDirection } from "../flow/direction";
 import { arrangeFlow, cardSize, findOpenPosition } from "../flow/layout";
 import { useAddStepMenu } from "../flow/addMenu";
-import type { FlowNode, Kind, FlowDocument, FlowData } from "../flow/model";
+import type { FlowNode, Kind, FlowDocument, FlowData, ValidationIssue } from "../flow/model";
 
 /* The Action node covers AI / tag / notify / handoff. These palette shortcuts create an Action node
    already set to that type (no new node kind, no model change), so the logic steps are listed by name. */
@@ -44,6 +44,7 @@ import { commentTriggerProviderPlatform } from "../flow/serverPublicationValidat
 import type { ProviderPlatform } from "../flow/serverPublicationValidation";
 import { triggerProviderPlatform } from "../flow/activationAccount";
 import { explainIssue, issueFix, issueText } from "../flow/issueActions";
+import { AI_EXPLAIN_CREDITS, ExplainError, explainRequestText, requestAiExplanation } from "../flow/aiExplain";
 import { staticUnsupportedReasons, unsupportedText, validateForRuntime } from "../flow/runtimeSupport";
 
 // لا تعرض أدوات الحفظ السحابي في الإنتاج قبل تجهيز الجدول والموافقة على النشر.
@@ -109,6 +110,14 @@ function Editor(){
   const {state:activation,toggle:toggleActivation,stopOwn,updateToLatest,activateRevision}=useFlowActivation(activeFlowId,showPublications,localCommentPlatform,operatorStatus,triggerPlatform);
   // Explicit revision choice (never defaults to latest); cleared when the managed server flow changes.
   const [explainOpen,setExplainOpen]=useState<number|null>(null);
+  const [aiExplain,setAiExplain]=useState<{state:"idle"|"loading"|"done"|"error";text:string}>({state:"idle",text:""});
+  useEffect(()=>{setAiExplain({state:"idle",text:""});},[explainOpen]);
+  const askAiExplain=(issue:ValidationIssue)=>{
+    setAiExplain({state:"loading",text:""});
+    void requestAiExplanation(explainRequestText(issue,doc)).then(
+      text=>setAiExplain({state:"done",text}),
+      e=>setAiExplain({state:"error",text:e instanceof ExplainError?e.message:"تعذر الشرح الآن، لم يُخصم رصيد."}));
+  };
   const [selectedRevision,setSelectedRevision]=useState<number|null>(null);
   useEffect(()=>{setSelectedRevision(null);},[activation.serverKey]);
   const selectionStale=selectedRevision!==null&&activation.phase==="ready"&&!activation.revisions.includes(selectedRevision);
@@ -583,7 +592,10 @@ function Editor(){
               <p><b>{language==="en"?"What it means: ":"ما المشكلة: "}</b>{ex.what}</p>
               <p><b>{language==="en"?"Where: ":"أين: "}</b>{ex.where}</p>
               <p><b>{language==="en"?"How to fix: ":"كيف تصلحها: "}</b>{ex.how}</p>
+              {aiExplain.state==="done"&&<p data-testid="flow-explain-ai-text" className="whitespace-pre-line rounded-lg border border-[var(--fs-line)] p-2 text-xs leading-6">{aiExplain.text}</p>}
+              {aiExplain.state==="error"&&<p role="alert" data-testid="flow-explain-ai-error" className="text-xs text-[#FDA4AE]">{aiExplain.text}</p>}
               <div className="flex flex-wrap justify-end gap-2">
+                {aiExplain.state!=="done"&&<button type="button" data-testid="flow-explain-ai" disabled={aiExplain.state==="loading"} aria-busy={aiExplain.state==="loading"} className="fs-btn fs-btn-ghost min-h-11" onClick={()=>askAiExplain(issue)}><Sparkles size={14} aria-hidden="true"/>{aiExplain.state==="loading"?"جارٍ الشرح…":aiExplain.state==="error"?"إعادة المحاولة":"اشرح بالذكاء الاصطناعي ("+AI_EXPLAIN_CREDITS+" رصيد)"}</button>}
                 {issue.nodeId&&<button type="button" data-testid="flow-explain-goto" className="fs-btn fs-btn-ghost min-h-11" onClick={goTo}>{t("issueGoTo")}</button>}
                 {fix&&<button type="button" data-testid="flow-explain-fix" className="fs-btn fs-btn-primary min-h-11" onClick={()=>{store().replace(fix.apply(useFlowStore.getState().doc));setExplainOpen(null);}}>{t("issueFix")}</button>}
               </div>

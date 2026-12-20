@@ -203,7 +203,7 @@ function creditModel(credits: number, opts: { staleMs?: number; now?: () => numb
       if (row?.status === "committed") return { status: "cached", document: row.doc };
       if (st.credits < cost) return { status: "no_credit" };
       st.credits -= cost;
-      st.rows.set(k, { status: "reserved", hash, doc: null, at: now(), charges: (row?.charges ?? 0) + 1, refunds: row?.refunds ?? 0 });
+      st.rows.set(k, { status: "reserved", cost, hash, doc: null, at: now(), charges: (row?.charges ?? 0) + 1, refunds: row?.refunds ?? 0 });
       return { status: "reserved" };
     },
     async commit(tenant, req, doc) {
@@ -216,7 +216,7 @@ function creditModel(credits: number, opts: { staleMs?: number; now?: () => numb
       st.calls.push("release");
       const row = st.rows.get(tenant + "|" + req);
       if (row?.status !== "reserved") return "noop";
-      row.status = "released"; row.refunds++; st.credits += FLOW_AI_COST; return "released";
+      row.status = "released"; row.refunds++; st.credits += row.cost ?? FLOW_AI_COST; return "released";
     },
   };
   return { st, port };
@@ -513,4 +513,51 @@ test("source guards: no stored-flow access, no content logging, flag read fail-c
   assert.ok(!/console\.(log|warn|error)\([^)]*(prompt|text|document)\b/.test(src));
   assert.ok(src.includes('deps.env("FLOW_AI_BUILDER_ENABLED") !== "true"'));
   assert.ok(!/\?key=/.test(src));
+});
+
+/* ───────────── explain mode (1 credit) ───────────── */
+
+const EXPLAIN_OK = JSON.stringify({ explanation: "ما المشكلة: الزر بلا وجهة.\nأين: الخطوة الترحيب.\nكيف تصلحها: اسحب خطاً من الزر إلى خطوة." });
+const explainBody = (o: Record<string, unknown> = {}) => body({ mode: "explain", prompt: "FLOW_OPTION_NO_DESTINATION. الخطوة: الترحيب", ...o });
+
+test("explain: returns text, charges exactly 1 credit, uses the explain system prompt, no flow document", async () => {
+  const { model, deps, llmCalls } = setup({ credits: 12, llm: async () => EXPLAIN_OK });
+  const r = await call(deps, explainBody());
+  assert.equal(r.status, 200);
+  assert.equal(r.json.ok, true); assert.equal(r.json.credits_charged, 1);
+  assert.match(r.json.explanation, /ما المشكلة/);
+  assert.equal(r.json.document, undefined);
+  assert.equal(model.st.credits, 11);
+  assert.ok(!llmCalls[0].system.startsWith(SYSTEM_PROMPT_HEAD));
+  assert.deepEqual(model.st.calls, ["reserve", "commit"]);
+});
+
+test("explain: duplicate request_id is cached without a second charge or LLM call", async () => {
+  const { model, deps, llmCalls } = setup({ credits: 12, llm: async () => EXPLAIN_OK });
+  const a = await call(deps, explainBody()), b = await call(deps, explainBody());
+  assert.equal(b.json.cached, true); assert.equal(b.json.explanation, a.json.explanation);
+  assert.equal(model.st.credits, 11); assert.equal(llmCalls.length, 1);
+});
+
+test("explain: invalid model output is refunded and returns generation_failed", async () => {
+  const { model, deps } = setup({ credits: 12, llm: async () => "not json" });
+  const r = await call(deps, explainBody());
+  assert.equal(r.status, 422); assert.equal(r.json.error, "generation_failed");
+  assert.equal(model.st.credits, 12);
+  assert.deepEqual(model.st.calls, ["reserve", "release"]);
+});
+
+test("explain: not enough credit stops before the LLM; flag off is still disabled", async () => {
+  const none = setup({ credits: 0, llm: async () => EXPLAIN_OK });
+  const r = await call(none.deps, explainBody());
+  assert.equal(r.status, 402); assert.equal(none.llmCalls.length, 0);
+  const off = setup({ flag: "false" });
+  assert.equal((await call(off.deps, explainBody())).status, 503);
+});
+
+test("explain: same request_id cannot be reused to generate a flow (hash mismatch), and plain generate is unchanged", async () => {
+  const { deps } = setup({ credits: 12, llm: async () => EXPLAIN_OK });
+  await call(deps, explainBody({ prompt: "same text" }));
+  const reuse = await call(deps, body({ prompt: "same text" }));
+  assert.equal(reuse.status, 422);
 });
