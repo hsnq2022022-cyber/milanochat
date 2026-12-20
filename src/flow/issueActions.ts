@@ -2,6 +2,7 @@ import { canConnect, edgeFor, makeNode, outputs } from "./model.ts";
 import type { ContentBlock, FlowDocument, ValidationIssue } from "./model.ts";
 import { uuid } from "../lib/uuid.ts";
 import type { FlowLanguage } from "./uiLocale.ts";
+import { unsupportedText } from "./runtimeSupport.ts";
 
 /**
  * Editor-side helpers for the issues list: plain-language text, "explain" prompt and the few SAFE,
@@ -60,6 +61,44 @@ export function explainPrompt(issue: ValidationIssue, doc: FlowDocument, languag
   return language === "en"
     ? "Explain this flow issue in simple words and how to fix it. Issue code: " + code + (title ? ". Step: " + title : "") + "."
     : "اشرح لي هذه المشكلة في تدفقي بكلمات بسيطة وكيف أصلحها. رمز المشكلة: " + code + (title ? ". الخطوة: " + title : "") + ".";
+}
+
+/**
+ * Plain-language, deterministic explanation of ONE issue: what it means, where it is and how to
+ * fix it. Free and instant: it never calls the AI generator and never changes the flow.
+ */
+export type IssueExplanation = { what: string; where: string; how: string };
+
+const HOW_AR: Record<IssueKind, [string, string]> = {
+  dangling_edge: ["يوجد خط توصيل يشير إلى خطوة تم حذفها.", "اضغط «إصلاح» لحذف الخطوط اليتيمة تلقائياً، أو احذفها يدوياً."],
+  option_no_destination: ["أحد الأزرار لا يقود إلى أي خطوة، فلن يعرف النظام ماذا يفعل عند الضغط عليه.", "اسحب خطاً من نقطة الزر إلى الخطوة التالية. إن كانت هناك خطوة واحدة غير موصولة فسيوصله «إصلاح» لك."],
+  unreachable: ["هذه الخطوة غير موصولة بالبداية، فلن يصل إليها أي عميل.", "صلها بخطوة قبلها، أو احذفها إن لم تعد لازمة."],
+  no_exit: ["بعد هذه الخطوة لا يوجد مخرج، فيتوقف التدفق عندها بلا إنهاء واضح.", "صلها بخطوة تالية أو أضف خطوة «إنهاء»."],
+  implicit_end: ["التدفق ينتهي بعد هذه الخطوة دون عقدة «إنهاء». هذا تحذير فقط ولا يمنع النشر.", "أضف خطوة «إنهاء» بعدها إن أردت نهاية واضحة، أو اتركه كما هو إن كان مقصوداً."],
+  rich_question: ["السؤال يحتوي صورة أو محتوى إضافياً، ولا يمكن إرسال ذلك داخل سؤال بأزرار.", "اضغط «إصلاح» ليُنقل المحتوى إلى رسالة قبل السؤال تلقائياً."],
+  empty_content: ["نص الرسالة فارغ، ولا يمكن إرسال رسالة بلا محتوى.", "افتح الخطوة واكتب نص الرسالة."],
+  duplicate_output: ["هناك أكثر من خط خارج من المخرج نفسه، والنظام يحتاج وجهة واحدة لكل مخرج.", "احذف الخطوط الزائدة وأبقِ واحداً."],
+  invalid_connection: ["هذا التوصيل غير مسموح بين هذين النوعين من الخطوات.", "احذف الخط وصل الخطوة بنوع مناسب."],
+  unsupported: ["", "غيّر هذه الخطوة أو احذفها حتى تُنشر."],
+  other: ["هناك ملاحظة على هذه الخطوة في الفحص.", "افتح الخطوة وراجع إعداداتها، ثم أعد الفحص."],
+};
+
+export function explainIssue(issue: ValidationIssue, doc: FlowDocument, language: FlowLanguage): IssueExplanation {
+  const kind = issueKind(issue);
+  const title = titleOf(doc, issue);
+  const reason = issue.code?.startsWith("FLOW_RUNTIME_UNSUPPORTED:") ? issue.code.slice("FLOW_RUNTIME_UNSUPPORTED:".length) : "";
+  const en = language === "en";
+  const [whatAr, howAr] = HOW_AR[kind];
+  const what = en
+    ? (EN[kind] ?? (kind === "unsupported" ? unsupportedText(reason, true) : "There is a note on this step."))
+    : kind === "unsupported" ? unsupportedText(reason, false) : whatAr;
+  const where = title
+    ? (en ? "Step: " + title + " (use «Go to step»)." : "الخطوة: «" + title + "» (اضغط «اذهب للخطوة»).")
+    : (en ? "This applies to the whole flow." : "تخص التدفق كله وليست خطوة بعينها.");
+  const how = en
+    ? "Fix it directly on the canvas. If a «Fix» button is shown, it applies the safe change for you."
+    : howAr;
+  return { what, where, how };
 }
 
 export type IssueFix = { id: string; apply: (doc: FlowDocument) => FlowDocument };
