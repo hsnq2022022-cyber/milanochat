@@ -12,6 +12,7 @@
 import { SYSTEM_PROMPT, parseLlmText } from "./schema.ts";
 import { toFrontendDocument } from "./convert.ts";
 import { FLOW_AI_COST, type CreditPort } from "./credits.ts";
+import { EXPLAIN_COST, EXPLAIN_SYSTEM_PROMPT, explainUserMessage, parseExplanation } from "./explain.ts";
 import { LlmError, type LlmCall } from "./gemini.ts";
 import { checkRules, clientIp, hashIp, type Limiter, type LimitRule } from "../milan-api/abuseGuards.ts";
 
@@ -166,17 +167,25 @@ export async function handleGenerateFlow(req: Request, deps: Deps): Promise<Resp
   // No LLM configured: refuse before any charge.
   if (!deps.llm) return fail("ai_unavailable", MESSAGES.aiUnavailableNoCharge, 503);
 
-  const promptHash = await sha256Hex(prompt);
+  // "explain" = a short explanation of one issue (1 credit); anything else is the flow generator.
+  const explain = body.mode === "explain";
+  const cost = explain ? EXPLAIN_COST : FLOW_AI_COST;
+  const promptHash = await sha256Hex(explain ? "explain:" + prompt : prompt);
   let reservation;
   try {
-    reservation = await deps.credits.reserve(tid, requestId, promptHash, FLOW_AI_COST);
+    reservation = await deps.credits.reserve(tid, requestId, promptHash, cost);
   } catch {
     log("[generate-flow] reserve failed", { code: "credit_unavailable" });
     return fail("ai_unavailable", MESSAGES.aiUnavailableNoCharge, 503);
   }
   switch (reservation.status) {
     case "cached": {
-      const d = reservation.document as { nodes?: unknown; edges?: unknown } | null;
+      const d = reservation.document as { nodes?: unknown; edges?: unknown; explanation?: unknown } | null;
+      if (explain) {
+        const ex = parseExplanation(JSON.stringify({ explanation: d?.explanation }));
+        return ex ? respond({ ok: true, cached: true, explanation: ex, credits_charged: EXPLAIN_COST }, 200)
+          : fail("ai_unavailable", MESSAGES.aiUnavailableNoCharge, 503);
+      }
       if (!d || !Array.isArray(d.nodes) || !Array.isArray(d.edges))
         return fail("ai_unavailable", MESSAGES.aiUnavailableNoCharge, 503);
       return respond({ ok: true, cached: true, document: { nodes: d.nodes, edges: d.edges }, credits_charged: FLOW_AI_COST }, 200);
@@ -198,12 +207,26 @@ export async function handleGenerateFlow(req: Request, deps: Deps): Promise<Resp
   try {
     let text: string;
     try {
-      text = await deps.llm(SYSTEM_PROMPT, userMessage(prompt));
+      text = explain ? await deps.llm(EXPLAIN_SYSTEM_PROMPT, explainUserMessage(prompt))
+        : await deps.llm(SYSTEM_PROMPT, userMessage(prompt));
     } catch (e) {
       const code = e instanceof LlmError ? e.code : "unknown";
       log("[generate-flow] llm failed", { code: "llm_" + code });
       await refund("llm");
       return fail("ai_unavailable", MESSAGES.aiFailed, code === "timeout" ? 504 : 502);
+    }
+    if (explain) {
+      const explanation = parseExplanation(text);
+      if (!explanation) {
+        log("[generate-flow] explain validation failed", { code: "explain_invalid" });
+        await refund("validation");
+        return fail("generation_failed", MESSAGES.generationFailed, 422);
+      }
+      let done;
+      try { done = await deps.credits.commit(tid, requestId, { nodes: [], edges: [], explanation }); }
+      catch { await refund("commit"); return fail("ai_unavailable", MESSAGES.aiFailed, 503); }
+      if (done === "not_reserved") return fail("ai_unavailable", MESSAGES.aiFailed, 503);
+      return respond({ ok: true, cached: false, explanation, credits_charged: EXPLAIN_COST }, 200);
     }
     const parsed = parseLlmText(text);
     const converted = parsed.ok ? toFrontendDocument(parsed.flow) : null;
