@@ -43,7 +43,7 @@ import { accountNotice, blockGate, type Gate } from "../flow/capabilityReasons";
 import { commentTriggerProviderPlatform } from "../flow/serverPublicationValidation";
 import type { ProviderPlatform } from "../flow/serverPublicationValidation";
 import { triggerProviderPlatform } from "../flow/activationAccount";
-import { explainPrompt, issueFix, issueText } from "../flow/issueActions";
+import { explainIssue, issueFix, issueText } from "../flow/issueActions";
 import { staticUnsupportedReasons, unsupportedText, validateForRuntime } from "../flow/runtimeSupport";
 
 // لا تعرض أدوات الحفظ السحابي في الإنتاج قبل تجهيز الجدول والموافقة على النشر.
@@ -108,6 +108,7 @@ function Editor(){
   // (operator only; customers get the account from `accounts` alone).
   const {state:activation,toggle:toggleActivation,stopOwn,updateToLatest,activateRevision}=useFlowActivation(activeFlowId,showPublications,localCommentPlatform,operatorStatus,triggerPlatform);
   // Explicit revision choice (never defaults to latest); cleared when the managed server flow changes.
+  const [explainOpen,setExplainOpen]=useState<number|null>(null);
   const [selectedRevision,setSelectedRevision]=useState<number|null>(null);
   useEffect(()=>{setSelectedRevision(null);},[activation.serverKey]);
   const selectionStale=selectedRevision!==null&&activation.phase==="ready"&&!activation.revisions.includes(selectedRevision);
@@ -560,8 +561,13 @@ function Editor(){
               <div className="flex flex-wrap gap-1.5 px-1 pb-1">
                 {issue.nodeId&&<button type="button" data-testid="flow-issue-goto" className="fs-btn fs-btn-ghost min-h-11" onClick={goTo}>{t("issueGoTo")}</button>}
                 {fix&&<button type="button" data-testid="flow-issue-fix" className="fs-btn fs-btn-primary min-h-11" onClick={()=>{store().replace(fix.apply(useFlowStore.getState().doc));}}>{t("issueFix")}</button>}
-                <button type="button" data-testid="flow-issue-explain" className="fs-btn fs-btn-ghost min-h-11" onClick={()=>{setAiPrompt(explainPrompt(issue,doc,language));setShowIssues(false);setPublishBlocked(false);setShowAi(true);}}><Sparkles size={14} aria-hidden="true"/>{t("issueExplain")}</button>
+                <button type="button" data-testid="flow-issue-explain" aria-expanded={explainOpen===i} className="fs-btn fs-btn-ghost min-h-11" onClick={()=>setExplainOpen(explainOpen===i?null:i)}><Sparkles size={14} aria-hidden="true"/>{t("issueExplain")}</button>
               </div>
+              {explainOpen===i&&(()=>{const ex=explainIssue(issue,doc,language);return <div data-testid="flow-issue-explanation" className="mx-1 mb-1 space-y-1 rounded-lg bg-[var(--fs-surface-2,rgba(255,255,255,.05))] p-2 text-xs leading-6">
+                <p><b>{language==="en"?"What it means: ":"ما المشكلة: "}</b>{ex.what}</p>
+                <p><b>{language==="en"?"Where: ":"أين: "}</b>{ex.where}</p>
+                <p><b>{language==="en"?"How to fix: ":"كيف تصلحها: "}</b>{ex.how}</p>
+              </div>;})()}
             </div>;})}</div>:<p className="mt-3 flex items-center gap-2 text-sm text-[#3DD189]"><CheckCircle2 size={18}/> {language==="en"?"No structural problems found.":"لا توجد أخطاء بنيوية مكتشفة."}</p>}
         </div>}
         {edgeMenu&&<div className="fs-popover fixed z-50 min-w-40 p-2" style={{left:Math.min(window.innerWidth-180,edgeMenu.x),top:Math.min(window.innerHeight-150,edgeMenu.y)}} onClick={e=>e.stopPropagation()}>

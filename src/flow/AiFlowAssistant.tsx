@@ -66,12 +66,22 @@ async function callGenerate(prompt: string, requestId: string, signal: AbortSign
   throw failure("unknown", NETWORK_MESSAGE, true);
 }
 
+import { composePrompt } from "./aiPromptCompose";
+
+/** Guided choices that complete the description. They only add plain Arabic lines to the prompt. */
+const CHOICES: Array<{ key: string; label: string; options: Array<[string, string]> }> = [
+  { key: "channel", label: "القناة", options: [["instagram", "Instagram"], ["facebook", "Facebook"], ["whatsapp", "WhatsApp"]] },
+  { key: "trigger", label: "متى يبدأ التدفق", options: [["رسالة خاصة من العميل", "رسالة خاصة"], ["كلمة مفتاحية في رسالة العميل", "كلمة مفتاحية"], ["تعليق على منشور (رد علني ثم رسالة خاصة اختيارية)", "تعليق على منشور"]] },
+  { key: "goal", label: "الهدف", options: [["ترحيب بالعميل الجديد", "ترحيب"], ["الرد على استفسارات الأسعار", "أسعار"], ["حجز موعد", "حجز"], ["دعم العملاء", "دعم"], ["جمع بيانات العميل", "جمع بيانات"]] },
+  { key: "buttons", label: "الأزرار", options: [["مع أزرار اختيار للعميل", "مع أزرار"], ["بدون أزرار، رسائل نصية فقط", "بدون أزرار"]] },
+];
 type Props = { onClose: () => void; onApplied: (message: string) => void; initialPrompt?: string };
 
 export default function AiFlowAssistant({ onClose, onApplied, initialPrompt }: Props) {
   const [phase, setPhase] = useState<Phase>("form");
   const [prompt, setPrompt] = useState(initialPrompt ?? "");
   const [fieldError, setFieldError] = useState("");
+  const [choices, setChoices] = useState<Record<string, string>>({});
   const [error, setError] = useState<Failure | null>(null);
   const [draft, setDraft] = useState<{ doc: FlowDocument; cached: boolean } | null>(null);
   const [askCancel, setAskCancel] = useState(false);
@@ -115,8 +125,9 @@ export default function AiFlowAssistant({ onClose, onApplied, initialPrompt }: P
   };
 
   const generate = async () => {
-    const text = prompt.trim();
-    if (!text) { setFieldError("اكتب وصفًا للتدفق الذي تريده أولًا."); areaRef.current?.focus(); return; }
+    const text = composePrompt(choices, prompt);
+    if (!prompt.trim() && !choices.goal) { setFieldError("اكتب وصفًا للتدفق الذي تريده أو اختر الهدف أولًا."); areaRef.current?.focus(); return; }
+    if (text.length > AI_PROMPT_MAX) { setFieldError("الوصف مع الاختيارات أطول من الحد المسموح (" + AI_PROMPT_MAX + " حرف). اختصر التفاصيل."); areaRef.current?.focus(); return; }
     setFieldError(""); setError(null);
     const prev = idRef.current;
     const reuse = !!prev && prev.reusable && prev.prompt === text;
@@ -184,6 +195,20 @@ export default function AiFlowAssistant({ onClose, onApplied, initialPrompt }: P
       <div className="space-y-4 overflow-y-auto p-4 sm:p-6">
         {(phase === "form" || loading) && <>
           <p className="text-sm leading-7 text-[#8B9E96]">اكتب وصفًا لما تريد، وسأولّد لك <b className="text-white">مسودة تدفق</b> جاهزة للتعديل. التوليد يكلّف <b className="text-[#E5B54B]">{AI_CREDITS} أرصدة</b>. لن يُطبَّق شيء على اللوحة قبل أن تراجع النتيجة وتختار الاستبدال أو الإضافة.</p>
+          <fieldset className="space-y-3" disabled={loading} data-testid="ai-flow-choices">
+            <legend className="mb-1 text-sm font-bold">اختياري: اختر لتكتمل المعلومات بدقة</legend>
+            {CHOICES.map(g => <div key={g.key}>
+              <p className="mb-1 text-xs text-[#8B9E96]">{g.label}</p>
+              <div className="flex flex-wrap gap-2" role="group" aria-label={g.label}>
+                {g.options.map(([value, label]) => {
+                  const on = choices[g.key] === value;
+                  return <button key={value} type="button" aria-pressed={on} data-testid={"ai-choice-" + g.key}
+                    onClick={() => setChoices(c => ({ ...c, [g.key]: on ? "" : value }))}
+                    className={"min-h-11 rounded-xl border px-3 text-sm transition-colors " + (on ? "border-[#E5B54B] bg-[#E5B54B]/15 text-[#E5B54B]" : "border-[#173D30] text-white hover:bg-[#0F2E24]")}>{label}</button>;
+                })}
+              </div>
+            </div>)}
+          </fieldset>
           <div>
             <label htmlFor="ai-flow-prompt" className="mb-2 block text-sm font-bold">وصف التدفق</label>
             <textarea id="ai-flow-prompt" ref={areaRef} data-testid="ai-flow-prompt" value={prompt} rows={5} maxLength={AI_PROMPT_MAX} required

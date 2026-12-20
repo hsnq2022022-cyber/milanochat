@@ -57,17 +57,20 @@ test("go to step selects the offending step and closes the list", async ({ page 
   await expect(page.locator("aside")).toBeVisible();
 });
 
-test("explain opens the AI assistant prefilled with the issue code and step title only", async ({ page }) => {
+test("explain shows what / where / how inline for free, without opening the AI assistant", async ({ page }) => {
   await seed(page, brokenDoc());
   await page.goto("/milanochat/#/flows");
   await page.getByTestId("flow-issues").click();
-  await rows(page).filter({ hasText: "بلا وجهة" }).getByTestId("flow-issue-explain").click();
-  const dialog = page.getByTestId("ai-flow-dialog");
-  await expect(dialog).toBeVisible();
-  const value = await dialog.getByTestId("ai-flow-prompt").inputValue();
-  expect(value).toContain("FLOW_OPTION_NO_DESTINATION");
-  expect(value).toContain("الترحيب");
-  expect(value.length).toBeLessThan(200);
+  const row = rows(page).filter({ hasText: "بلا وجهة" });
+  await row.getByTestId("flow-issue-explain").click();
+  const box = row.getByTestId("flow-issue-explanation");
+  await expect(box).toBeVisible();
+  await expect(box).toContainText("ما المشكلة");
+  await expect(box).toContainText("الترحيب");
+  await expect(box).toContainText("كيف تصلحها");
+  await expect(page.getByTestId("ai-flow-dialog")).toHaveCount(0);
+  await row.getByTestId("flow-issue-explain").click();
+  await expect(box).toHaveCount(0);
 });
 
 test("publish is blocked while there are errors: opens the issues list with a message, no publish panel", async ({ page }) => {

@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { makeNode, edgeFor, validateDocument } from "./model.ts";
 import type { FlowDocument } from "./model.ts";
-import { connectOptionToOrphan, explainPrompt, issueFix, issueKind, issueText, removeDanglingEdges } from "./issueActions.ts";
+import { composePrompt } from "./aiPromptCompose.ts";
+import { connectOptionToOrphan, explainIssue, explainPrompt, issueFix, issueKind, issueText, removeDanglingEdges } from "./issueActions.ts";
 import { validateForRuntime } from "./runtimeSupport.ts";
 import { createRuntimeState, planRuntimeTransition } from "./runtimePlan.ts";
 
@@ -163,4 +164,26 @@ test("legacy image and text blocks are moved too; text-only blocks fold into the
   const mb = issueFix(richIssue(b)!, b)!.apply(b).nodes.at(-1)!;
   assert.equal(mb.data.text, "مرحبا");
   assert.deepEqual(mb.data.contentBlocks, []);
+});
+
+test("explainIssue: free deterministic explanation with what / where / how", () => {
+  const doc = base();
+  const issue = { message: "العقدة بلا مخرج — ترحيب", nodeId: doc.nodes[1].id, severity: "error" as const };
+  const ex = explainIssue(issue, doc, "ar");
+  assert.match(ex.what, /مخرج/);
+  assert.match(ex.where, /ترحيب/);
+  assert.ok(ex.how.length > 10);
+  const unsupported = explainIssue({ message: "x", nodeId: doc.nodes[1].id, severity: "error" as const,
+    code: "FLOW_RUNTIME_UNSUPPORTED:inbound_message_condition" }, doc, "ar");
+  assert.ok(unsupported.what.length > 5);
+  const wholeFlow = explainIssue({ message: "نهاية ضمنية", severity: "warning" as const }, doc, "ar");
+  assert.match(wholeFlow.where, /التدفق كله/);
+  assert.match(explainIssue(issue, doc, "en").what, /no way out/);
+});
+
+test("composePrompt completes the description from guided choices", () => {
+  assert.equal(composePrompt({}, "  أهلاً  "), "التفاصيل: أهلاً");
+  assert.equal(composePrompt({ channel: "instagram", goal: "حجز موعد", buttons: "مع أزرار اختيار للعميل" }, ""),
+    "القناة: Instagram\nالهدف: حجز موعد\nمع أزرار اختيار للعميل");
+  assert.equal(composePrompt({ channel: "" }, ""), "");
 });
