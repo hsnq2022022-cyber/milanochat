@@ -12,7 +12,7 @@
 import { SYSTEM_PROMPT, parseLlmText } from "./schema.ts";
 import { toFrontendDocument } from "./convert.ts";
 import { FLOW_AI_COST, type CreditPort } from "./credits.ts";
-import { EXPLAIN_COST, EXPLAIN_SYSTEM_PROMPT, explainUserMessage, parseExplanation } from "./explain.ts";
+import { EXPLAIN_COST, EXPLAIN_SYSTEM_PROMPT, FIX_COST, FIX_SYSTEM_PROMPT, explainUserMessage, fixUserMessage, parseExplanation, parseFix } from "./explain.ts";
 import { LlmError, type LlmCall } from "./gemini.ts";
 import { checkRules, clientIp, hashIp, type Limiter, type LimitRule } from "../milan-api/abuseGuards.ts";
 
@@ -169,8 +169,9 @@ export async function handleGenerateFlow(req: Request, deps: Deps): Promise<Resp
 
   // "explain" = a short explanation of one issue (1 credit); anything else is the flow generator.
   const explain = body.mode === "explain";
-  const cost = explain ? EXPLAIN_COST : FLOW_AI_COST;
-  const promptHash = await sha256Hex(explain ? "explain:" + prompt : prompt);
+  const fix = body.mode === "fix";   // text-only patch for one step (2 credits)
+  const cost = explain ? EXPLAIN_COST : fix ? FIX_COST : FLOW_AI_COST;
+  const promptHash = await sha256Hex(explain ? "explain:" + prompt : fix ? "fix:" + prompt : prompt);
   let reservation;
   try {
     reservation = await deps.credits.reserve(tid, requestId, promptHash, cost);
@@ -181,6 +182,12 @@ export async function handleGenerateFlow(req: Request, deps: Deps): Promise<Resp
   switch (reservation.status) {
     case "cached": {
       const d = reservation.document as { nodes?: unknown; edges?: unknown; explanation?: unknown } | null;
+      if (fix) {
+        const f = parseFix(JSON.stringify({ patch: (d as { fix?: { patch?: unknown } } | null)?.fix?.patch,
+          summary: (d as { fix?: { summary?: unknown } } | null)?.fix?.summary }));
+        return f ? respond({ ok: true, cached: true, fix: f, credits_charged: FIX_COST }, 200)
+          : fail("ai_unavailable", MESSAGES.aiUnavailableNoCharge, 503);
+      }
       if (explain) {
         const ex = parseExplanation(JSON.stringify({ explanation: d?.explanation }));
         return ex ? respond({ ok: true, cached: true, explanation: ex, credits_charged: EXPLAIN_COST }, 200)
@@ -208,12 +215,31 @@ export async function handleGenerateFlow(req: Request, deps: Deps): Promise<Resp
     let text: string;
     try {
       text = explain ? await deps.llm(EXPLAIN_SYSTEM_PROMPT, explainUserMessage(prompt))
+        : fix ? await deps.llm(FIX_SYSTEM_PROMPT, fixUserMessage(prompt))
         : await deps.llm(SYSTEM_PROMPT, userMessage(prompt));
     } catch (e) {
       const code = e instanceof LlmError ? e.code : "unknown";
       log("[generate-flow] llm failed", { code: "llm_" + code });
       await refund("llm");
       return fail("ai_unavailable", MESSAGES.aiFailed, code === "timeout" ? 504 : 502);
+    }
+    if (fix) {
+      const result = parseFix(text);
+      if (!result) {
+        log("[generate-flow] fix validation failed", { code: "fix_invalid" });
+        await refund("validation");
+        return fail("generation_failed", MESSAGES.generationFailed, 422);
+      }
+      if (Object.keys(result.patch).length === 0) {
+        // Nothing to change by text: explain why, but do not charge for it.
+        await refund("noop_fix");
+        return respond({ ok: true, cached: false, fix: result, credits_charged: 0 }, 200);
+      }
+      let done;
+      try { done = await deps.credits.commit(tid, requestId, { nodes: [], edges: [], fix: result }); }
+      catch { await refund("commit"); return fail("ai_unavailable", MESSAGES.aiFailed, 503); }
+      if (done === "not_reserved") return fail("ai_unavailable", MESSAGES.aiFailed, 503);
+      return respond({ ok: true, cached: false, fix: result, credits_charged: FIX_COST }, 200);
     }
     if (explain) {
       const explanation = parseExplanation(text);

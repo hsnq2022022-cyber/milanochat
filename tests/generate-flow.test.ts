@@ -561,3 +561,48 @@ test("explain: same request_id cannot be reused to generate a flow (hash mismatc
   const reuse = await call(deps, body({ prompt: "same text" }));
   assert.equal(reuse.status, 422);
 });
+
+/* ───────────── fix mode (2 credits, text-only patch) ───────────── */
+
+const FIX_OK = JSON.stringify({ patch: { text: "أهلاً بك! كيف نساعدك اليوم؟" }, summary: "كتبت نصاً للرسالة الفارغة" });
+const fixBody = (o: Record<string, unknown> = {}) => body({ mode: "fix", prompt: "FLOW_EMPTY_CONTENT\nkind: message", ...o });
+
+test("fix: returns a whitelisted text patch, charges exactly 2 credits", async () => {
+  const { model, deps, llmCalls } = setup({ credits: 12, llm: async () => FIX_OK });
+  const r = await call(deps, fixBody());
+  assert.equal(r.status, 200); assert.equal(r.json.credits_charged, 2);
+  assert.deepEqual(Object.keys(r.json.fix.patch), ["text"]);
+  assert.equal(r.json.document, undefined);
+  assert.equal(model.st.credits, 10);
+  assert.ok(llmCalls[0].system.includes("Never invent offers"));
+});
+
+test("fix: duplicate request is cached without a second charge", async () => {
+  const { model, deps, llmCalls } = setup({ credits: 12, llm: async () => FIX_OK });
+  const a = await call(deps, fixBody()), b = await call(deps, fixBody());
+  assert.equal(b.json.cached, true); assert.deepEqual(b.json.fix, a.json.fix);
+  assert.equal(model.st.credits, 10); assert.equal(llmCalls.length, 1);
+});
+
+test("fix: any non-whitelisted field, wrong type or oversized text is refused and refunded", async () => {
+  for (const bad of [
+    { patch: { text: "x", edges: [] }, summary: "تم" },
+    { patch: { kind: "end" }, summary: "تم" },
+    { patch: { text: 5 }, summary: "تم" },
+    { patch: { text: "ن".repeat(1001) }, summary: "تم" },
+    { patch: [], summary: "تم" },
+    { patch: { text: "ok" } },
+  ]) {
+    const { model, deps } = setup({ credits: 12, llm: async () => JSON.stringify(bad) });
+    const r = await call(deps, fixBody());
+    assert.equal(r.status, 422, JSON.stringify(bad));
+    assert.equal(model.st.credits, 12);
+  }
+});
+
+test("fix: an empty patch with an explanation is valid and NOT charged", async () => {
+  const { model, deps } = setup({ credits: 12, llm: async () => JSON.stringify({ patch: {}, summary: "هذه المشكلة لا تُحل بتغيير النص" }) });
+  const r = await call(deps, fixBody());
+  assert.equal(r.status, 200); assert.deepEqual(r.json.fix.patch, {});
+  assert.equal(r.json.credits_charged, 0); assert.equal(model.st.credits, 12);
+});
