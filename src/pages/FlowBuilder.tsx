@@ -44,6 +44,7 @@ import { commentTriggerProviderPlatform } from "../flow/serverPublicationValidat
 import type { ProviderPlatform } from "../flow/serverPublicationValidation";
 import { triggerProviderPlatform } from "../flow/activationAccount";
 import { explainIssue, issueFix, issueText } from "../flow/issueActions";
+import { AI_FIX_CREDITS, FixError, applyFixPatch, fixRequestText, requestAiFix, type FixPatch } from "../flow/aiFix";
 import { AI_EXPLAIN_CREDITS, ExplainError, explainRequestText, requestAiExplanation } from "../flow/aiExplain";
 import { staticUnsupportedReasons, unsupportedText, validateForRuntime } from "../flow/runtimeSupport";
 
@@ -112,6 +113,27 @@ function Editor(){
   const [explainOpen,setExplainOpen]=useState<number|null>(null);
   const [aiExplain,setAiExplain]=useState<{state:"idle"|"loading"|"done"|"error";text:string}>({state:"idle",text:""});
   useEffect(()=>{setAiExplain({state:"idle",text:""});},[explainOpen]);
+  type AiFix={state:"idle"}|{state:"loading"}|{state:"error";message:string}|{state:"done";nodeId:string;before:{title:string;text:string};patch:FixPatch;summary:string};
+  const [aiFix,setAiFix]=useState<AiFix>({state:"idle"});
+  const aiFixRun=useRef(0);// ignores a reply that arrives after the panel moved to another issue
+  useEffect(()=>{aiFixRun.current++;setAiFix({state:"idle"});},[explainOpen]);
+  const askAiFix=(issue:ValidationIssue)=>{
+    const current=useFlowStore.getState().doc,node=current.nodes.find(n=>n.id===issue.nodeId);
+    if(!node)return;
+    const run=++aiFixRun.current,before={title:String(node.data.title??""),text:String(node.data.text??"")};
+    setAiFix({state:"loading"});
+    void requestAiFix(fixRequestText(issue,current)).then(
+      r=>{if(run===aiFixRun.current)setAiFix({state:"done",nodeId:node.id,before,patch:r.patch,summary:r.summary});},
+      e=>{if(run===aiFixRun.current)setAiFix({state:"error",message:e instanceof FixError?e.message:"تعذر الإصلاح الآن، لم يُخصم رصيد."});});
+  };
+  const confirmAiFix=()=>{
+    if(aiFix.state!=="done")return;
+    const current=useFlowStore.getState().doc,node=current.nodes.find(n=>n.id===aiFix.nodeId);
+    const same=node&&String(node.data.title??"")===aiFix.before.title&&String(node.data.text??"")===aiFix.before.text;
+    const next=same?applyFixPatch(current,aiFix.nodeId,aiFix.patch):null;
+    if(!next){setAiFix({state:"error",message:same?"الاقتراح لا يصلح للتطبيق على هذه الخطوة، لم يتغير شيء.":"تغيرت الخطوة بعد الاقتراح، اطلبه من جديد."});return;}
+    store().replace(next);setExplainOpen(null);
+  };
   const askAiExplain=(issue:ValidationIssue)=>{
     setAiExplain({state:"loading",text:""});
     void requestAiExplanation(explainRequestText(issue,doc)).then(
@@ -584,7 +606,7 @@ function Editor(){
           return <div className="fixed inset-0 z-[60] grid place-items-center bg-black/55 p-4" onMouseDown={e=>{if(e.target===e.currentTarget)setExplainOpen(null);}}
             onKeyDown={e=>{if(e.key==="Escape"){e.stopPropagation();setExplainOpen(null);}}}>
             <div role="dialog" aria-modal="true" aria-label={t("issueExplain")} data-testid="flow-issue-explanation" tabIndex={-1} ref={el=>el?.focus()}
-              className="fs-popover w-full max-w-md space-y-3 rounded-2xl p-4 text-sm leading-7 shadow-2xl focus:outline-none">
+              className="fs-popover max-h-[85vh] w-full max-w-md space-y-3 overflow-y-auto rounded-2xl p-4 text-sm leading-7 shadow-2xl focus:outline-none">
               <div className="flex items-start justify-between gap-3">
                 <h3 className="flex items-center gap-2 font-bold"><Sparkles size={16} aria-hidden="true"/>{t("issueExplain")}</h3>
                 <button type="button" aria-label={language==="en"?"Close":"إغلاق"} className="fs-btn fs-btn-ghost min-h-11" onClick={()=>setExplainOpen(null)}><X size={16}/></button>
@@ -594,7 +616,23 @@ function Editor(){
               <p><b>{language==="en"?"How to fix: ":"كيف تصلحها: "}</b>{ex.how}</p>
               {aiExplain.state==="done"&&<p data-testid="flow-explain-ai-text" className="whitespace-pre-line rounded-lg border border-[var(--fs-line)] p-2 text-xs leading-6">{aiExplain.text}</p>}
               {aiExplain.state==="error"&&<p role="alert" data-testid="flow-explain-ai-error" className="text-xs text-[#FDA4AE]">{aiExplain.text}</p>}
+              {aiFix.state==="error"&&<p role="alert" data-testid="flow-ai-fix-error" className="text-xs text-[#FDA4AE]">{aiFix.message}</p>}
+              {aiFix.state==="done"&&<div data-testid="flow-ai-fix-preview" className="space-y-2 rounded-lg border border-[var(--fs-line)] p-2 text-xs leading-6">
+                <p>{aiFix.summary}</p>
+                {(["title","text"] as const).map(key=>aiFix.patch[key]!==undefined&&<div key={key} className="space-y-1">
+                  <b>{key==="title"?"عنوان الخطوة":"نص الخطوة"}</b>
+                  <p className="whitespace-pre-line break-words opacity-70"><b>قبل: </b>{aiFix.before[key]||"(فارغ)"}</p>
+                  <p className="whitespace-pre-line break-words"><b>بعد: </b>{aiFix.patch[key]||"(فارغ)"}</p>
+                </div>)}
+                {aiFix.patch.title===undefined&&aiFix.patch.text===undefined
+                  ?<p>لا يمكن إصلاحها بتعديل النص، ولم يُخصم رصيد.</p>
+                  :<div className="flex justify-end gap-2">
+                    <button type="button" data-testid="flow-ai-fix-cancel" className="fs-btn fs-btn-ghost min-h-11" onClick={()=>setAiFix({state:"idle"})}>إلغاء</button>
+                    <button type="button" data-testid="flow-ai-fix-apply" className="fs-btn fs-btn-primary min-h-11" onClick={confirmAiFix}>تطبيق التعديل</button>
+                  </div>}
+              </div>}
               <div className="flex flex-wrap justify-end gap-2">
+                {issue.nodeId&&aiFix.state!=="done"&&<button type="button" data-testid="flow-ai-fix" disabled={aiFix.state==="loading"} aria-busy={aiFix.state==="loading"} className="fs-btn fs-btn-ghost min-h-11" onClick={()=>askAiFix(issue)}><Sparkles size={14} aria-hidden="true"/>{aiFix.state==="loading"?"جارٍ الإصلاح…":"أصلحه لي ("+AI_FIX_CREDITS+" رصيد)"}</button>}
                 {aiExplain.state!=="done"&&<button type="button" data-testid="flow-explain-ai" disabled={aiExplain.state==="loading"} aria-busy={aiExplain.state==="loading"} className="fs-btn fs-btn-ghost min-h-11" onClick={()=>askAiExplain(issue)}><Sparkles size={14} aria-hidden="true"/>{aiExplain.state==="loading"?"جارٍ الشرح…":aiExplain.state==="error"?"إعادة المحاولة":"اشرح بالذكاء الاصطناعي ("+AI_EXPLAIN_CREDITS+" رصيد)"}</button>}
                 {issue.nodeId&&<button type="button" data-testid="flow-explain-goto" className="fs-btn fs-btn-ghost min-h-11" onClick={goTo}>{t("issueGoTo")}</button>}
                 {fix&&<button type="button" data-testid="flow-explain-fix" className="fs-btn fs-btn-primary min-h-11" onClick={()=>{store().replace(fix.apply(useFlowStore.getState().doc));setExplainOpen(null);}}>{t("issueFix")}</button>}
