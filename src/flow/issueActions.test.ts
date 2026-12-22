@@ -187,3 +187,17 @@ test("composePrompt completes the description from guided choices", () => {
     "القناة: Instagram\nالهدف: حجز موعد\nمع أزرار اختيار للعميل");
   assert.equal(composePrompt({ channel: "" }, ""), "");
 });
+
+test("applyFixPatch changes only title/text of one step and refuses a patch that adds errors", async () => {
+  const { applyFixPatch } = await import("./aiFixApply.ts");
+  const doc = base();
+  const id = doc.nodes[1].id;
+  const out = applyFixPatch(doc, id, { text: "أهلاً بك" })!;
+  assert.equal(out.nodes[1].data.text, "أهلاً بك");
+  assert.equal(out.nodes[1].data.title, doc.nodes[1].data.title);
+  assert.deepEqual(out.edges, doc.edges);
+  assert.equal(doc.nodes[1].data.text, "أهلا");           // original untouched
+  assert.equal(applyFixPatch(doc, id, {}), null);
+  assert.equal(applyFixPatch(doc, "missing", { text: "x" }), null);
+  assert.equal(applyFixPatch(doc, id, { text: "" }), null);  // would make the message empty: new error
+});
