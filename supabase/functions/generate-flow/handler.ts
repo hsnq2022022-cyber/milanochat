@@ -1,7 +1,8 @@
 /**
  * generate-flow: «مساعد الذكاء الاصطناعي» builds a flow from a description.
  *
- * POST {prompt, tenant_id, request_id}. Pure handler: auth, tenant lookup,
+ * POST {prompt, tenant_id, request_id, mode?, flow?}. Modes: explain (explain.ts), fix (explain.ts),
+ * edit (edit.ts); no mode = full generation. Pure handler: auth, tenant lookup,
  * rate limiter, credit port and LLM are injected (index.ts wires Supabase +
  * Gemini). Order: origin -> flag (fail-closed) -> bearer -> body -> user ->
  * tenant (body tenant_id must equal the authenticated tenant) -> rate limit ->
@@ -13,12 +14,15 @@ import { SYSTEM_PROMPT, parseLlmText } from "./schema.ts";
 import { toFrontendDocument } from "./convert.ts";
 import { FLOW_AI_COST, type CreditPort } from "./credits.ts";
 import { EXPLAIN_COST, EXPLAIN_SYSTEM_PROMPT, FIX_COST, FIX_SYSTEM_PROMPT, explainUserMessage, fixUserMessage, parseExplanation, parseFix } from "./explain.ts";
+import { EDIT_COST, EDIT_SYSTEM_PROMPT, editUserMessage, parseEdit, parseEditContext, type EditContext } from "./edit.ts";
 import { LlmError, type LlmCall } from "./gemini.ts";
 import { checkRules, clientIp, hashIp, type Limiter, type LimitRule } from "../milan-api/abuseGuards.ts";
 
 export const APPROVED_ORIGIN = "https://hsnq2022022-cyber.github.io";
 export const PROMPT_MAX = 1500;
 const MAX_BODY_BYTES = 16 * 1024;
+/** Only mode "edit" (which carries a capped flow context) may exceed MAX_BODY_BYTES. */
+const MAX_EDIT_BODY_BYTES = 64 * 1024;
 const MAX_BEARER_BYTES = 8192;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -31,6 +35,7 @@ export const MESSAGES = {
   aiFailed: "حدث خطأ في الاتصال بالذكاء الاصطناعي، تم استرداد الرصيد",
   aiUnavailableNoCharge: "خدمة الذكاء الاصطناعي غير متاحة مؤقتًا، لم يتم خصم أي رصيد",
   invalid: "الطلب غير صالح: اكتب وصفًا للتدفق بين 1 و1500 حرف",
+  invalidFlow: "لا يمكن تعديل هذا التدفق بالذكاء الاصطناعي: حجمه أكبر من الحد أو بنيته غير مدعومة، لم يتم خصم أي رصيد",
   requestReused: "معرّف الطلب مستخدم مسبقًا لوصف مختلف",
   rateLimited: "طلبات كثيرة، أعد المحاولة بعد قليل",
   inFlight: "جارٍ توليد هذا الطلب بالفعل، أعد المحاولة بعد لحظات",
@@ -76,7 +81,7 @@ const fail = (error: ErrorCode, message: string, status: number, extra?: Record<
 
 async function readBody(req: Request): Promise<Record<string, unknown> | "too_large" | null> {
   const declared = Number(req.headers.get("content-length") ?? 0);
-  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return "too_large";
+  if (Number.isFinite(declared) && declared > MAX_EDIT_BODY_BYTES) return "too_large";
   if (!req.body) return null;
   const reader = req.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -87,7 +92,7 @@ async function readBody(req: Request): Promise<Record<string, unknown> | "too_la
       if (done) break;
       if (value) {
         total += value.byteLength;
-        if (total > MAX_BODY_BYTES) { await reader.cancel(); return "too_large"; }
+        if (total > MAX_EDIT_BODY_BYTES) { await reader.cancel(); return "too_large"; }
         chunks.push(value);
       }
     }
@@ -97,7 +102,9 @@ async function readBody(req: Request): Promise<Record<string, unknown> | "too_la
   for (const c of chunks) { data.set(c, off); off += c.byteLength; }
   try {
     const v: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(data));
-    return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : null;
+    if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+    const body = v as Record<string, unknown>;
+    return body.mode !== "edit" && total > MAX_BODY_BYTES ? "too_large" : body;
   } catch { return null; }
 }
 
@@ -170,8 +177,15 @@ export async function handleGenerateFlow(req: Request, deps: Deps): Promise<Resp
   // "explain" = a short explanation of one issue (1 credit); anything else is the flow generator.
   const explain = body.mode === "explain";
   const fix = body.mode === "fix";   // text-only patch for one step (2 credits)
-  const cost = explain ? EXPLAIN_COST : fix ? FIX_COST : FLOW_AI_COST;
-  const promptHash = await sha256Hex(explain ? "explain:" + prompt : fix ? "fix:" + prompt : prompt);
+  const edit = body.mode === "edit"; // whitelisted operations on the current flow (3 credits)
+  let context: EditContext | null = null;
+  if (edit) {
+    context = parseEditContext(body.flow);
+    if (!context) return fail("invalid_request", MESSAGES.invalidFlow, 400);
+  }
+  const cost = explain ? EXPLAIN_COST : fix ? FIX_COST : edit ? EDIT_COST : FLOW_AI_COST;
+  const promptHash = await sha256Hex(explain ? "explain:" + prompt : fix ? "fix:" + prompt
+    : context ? "edit:" + JSON.stringify([prompt, context]) : prompt);
   let reservation;
   try {
     reservation = await deps.credits.reserve(tid, requestId, promptHash, cost);
@@ -186,6 +200,11 @@ export async function handleGenerateFlow(req: Request, deps: Deps): Promise<Resp
         const f = parseFix(JSON.stringify({ patch: (d as { fix?: { patch?: unknown } } | null)?.fix?.patch,
           summary: (d as { fix?: { summary?: unknown } } | null)?.fix?.summary }));
         return f ? respond({ ok: true, cached: true, fix: f, credits_charged: FIX_COST }, 200)
+          : fail("ai_unavailable", MESSAGES.aiUnavailableNoCharge, 503);
+      }
+      if (context) {
+        const e = parseEdit(JSON.stringify((d as { edit?: unknown } | null)?.edit ?? null), context, prompt);
+        return e ? respond({ ok: true, cached: true, edit: e, credits_charged: EDIT_COST }, 200)
           : fail("ai_unavailable", MESSAGES.aiUnavailableNoCharge, 503);
       }
       if (explain) {
@@ -205,7 +224,7 @@ export async function handleGenerateFlow(req: Request, deps: Deps): Promise<Resp
     default: return fail("ai_unavailable", MESSAGES.aiUnavailableNoCharge, 503);
   }
 
-  // From here on 5 credits are reserved: every exit commits or releases.
+  // From here on the mode's credits are reserved: every exit commits or releases.
   // A crash leaves a stale reservation that the reserve RPC sweeps back.
   const refund = async (code: string) => {
     try { await deps.credits.release(tid, requestId); }
@@ -216,12 +235,31 @@ export async function handleGenerateFlow(req: Request, deps: Deps): Promise<Resp
     try {
       text = explain ? await deps.llm(EXPLAIN_SYSTEM_PROMPT, explainUserMessage(prompt))
         : fix ? await deps.llm(FIX_SYSTEM_PROMPT, fixUserMessage(prompt))
+        : context ? await deps.llm(EDIT_SYSTEM_PROMPT, editUserMessage(prompt, context))
         : await deps.llm(SYSTEM_PROMPT, userMessage(prompt));
     } catch (e) {
       const code = e instanceof LlmError ? e.code : "unknown";
       log("[generate-flow] llm failed", { code: "llm_" + code });
       await refund("llm");
       return fail("ai_unavailable", MESSAGES.aiFailed, code === "timeout" ? 504 : 502);
+    }
+    if (context) {
+      const result = parseEdit(text, context, prompt);
+      if (!result) {
+        log("[generate-flow] edit validation failed", { code: "edit_invalid" });
+        await refund("validation");
+        return fail("generation_failed", MESSAGES.generationFailed, 422);
+      }
+      if (!result.ops.length) {
+        // Nothing to change: pass the reason on, but do not charge for it.
+        await refund("noop_edit");
+        return respond({ ok: true, cached: false, edit: result, credits_charged: 0 }, 200);
+      }
+      let done;
+      try { done = await deps.credits.commit(tid, requestId, { nodes: [], edges: [], edit: result }); }
+      catch { await refund("commit"); return fail("ai_unavailable", MESSAGES.aiFailed, 503); }
+      if (done === "not_reserved") return fail("ai_unavailable", MESSAGES.aiFailed, 503);
+      return respond({ ok: true, cached: false, edit: result, credits_charged: EDIT_COST }, 200);
     }
     if (fix) {
       const result = parseFix(text);
