@@ -6,6 +6,7 @@ import { uuid } from "../lib/uuid.ts";
 import { resolveCloudTenant } from "./cloudDraft.ts";
 import { useFlowStore } from "./store";
 import { useLayoutDirection } from "./direction";
+import AiFlowEdit from "./AiFlowEdit";
 import { buildAppend, buildReplace, isDefaultFlow, prepareGenerated } from "./aiFlowApply.ts";
 import type { FlowDocument } from "./model.ts";
 
@@ -85,6 +86,8 @@ export default function AiFlowAssistant({ onClose, onApplied, initialPrompt }: P
   const [error, setError] = useState<Failure | null>(null);
   const [draft, setDraft] = useState<{ doc: FlowDocument; cached: boolean } | null>(null);
   const [askCancel, setAskCancel] = useState(false);
+  const [tab, setTab] = useState<"generate" | "edit">("generate");
+  const [editBusy, setEditBusy] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null), areaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   // One request_id per submission; reused only when retrying the same prompt after a network failure.
@@ -105,10 +108,10 @@ export default function AiFlowAssistant({ onClose, onApplied, initialPrompt }: P
     if (dialogRef.current && (!active || !dialogRef.current.contains(active) || active === document.body)) {
       (dialogRef.current.querySelector<HTMLElement>("[data-autofocus]") ?? dialogRef.current).focus();
     }
-  }, [phase, error, askCancel]);
+  }, [phase, error, askCancel, editBusy]);
 
   const requestClose = () => {
-    if (phase === "loading") { setAskCancel(true); return; }
+    if (phase === "loading" || editBusy) { setAskCancel(true); return; }
     onClose();
   };
   const abortAndClose = () => { closing.current = true; abortRef.current?.abort(); onClose(); };
@@ -183,6 +186,14 @@ export default function AiFlowAssistant({ onClose, onApplied, initialPrompt }: P
   const loading = phase === "loading";
   const topUp = error?.code === "insufficient_credits";
 
+  const cancelConfirm = <div role="alertdialog" aria-labelledby="ai-flow-cancel" className="rounded-xl border border-[#E5B54B]/50 bg-[#E5B54B]/10 p-3 text-sm leading-7">
+      <p id="ai-flow-cancel" className="text-[#E5B54B]">إيقاف الطلب الآن؟ قد يكون الخادم بدأ التوليد وقد يُخصم الرصيد حتى لو أُلغي الطلب.</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" data-autofocus className={secondary} onClick={() => setAskCancel(false)}>متابعة الانتظار</button>
+        <button type="button" data-testid="ai-flow-abort" className={btn + " border border-[#F45B69]/60 text-[#FDA4AE] hover:bg-[#F45B69]/10"} onClick={abortAndClose}>إيقاف وإغلاق</button>
+      </div>
+    </div>;
+
   return <div className="fixed inset-0 z-[95] flex items-end justify-center bg-black/70 p-3 sm:items-center" dir="rtl"
     onMouseDown={e => { if (e.target === e.currentTarget) requestClose(); }}>
     <div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="ai-flow-title" data-testid="ai-flow-dialog" onKeyDown={onKey}
@@ -193,7 +204,16 @@ export default function AiFlowAssistant({ onClose, onApplied, initialPrompt }: P
           className={"grid h-11 w-11 place-items-center rounded-xl text-[#8B9E96] transition-colors duration-200 ease-out hover:bg-[#0F2E24] hover:text-white " + ring}><X size={20} /></button>
       </header>
       <div className="space-y-4 overflow-y-auto p-4 sm:p-6">
-        {(phase === "form" || loading) && <>
+        {(phase === "form" || loading) && <div className="flex flex-wrap gap-2" role="group" aria-label="نوع المساعدة">
+          {([["generate", "توليد تدفق"], ["edit", "تعديل التدفق الحالي"]] as const).map(([value, label]) =>
+            <button key={value} type="button" data-testid={"ai-tab-" + value} aria-pressed={tab === value} disabled={loading || editBusy} onClick={() => setTab(value)}
+              className={btn + " border " + (tab === value ? "border-[#3DD189] bg-[#3DD189]/15 text-[#3DD189]" : "border-[#173D30] text-white hover:bg-[#0F2E24]")}>{label}</button>)}
+        </div>}
+        {tab === "edit" && <>
+          <AiFlowEdit onClose={onClose} onApplied={onApplied} onBusy={setEditBusy} ring={ring} primary={primary} secondary={secondary} />
+          {askCancel && editBusy && cancelConfirm}
+        </>}
+        {tab === "generate" && (phase === "form" || loading) && <>
           <p className="text-sm leading-7 text-[#8B9E96]">اكتب وصفًا لما تريد، وسأولّد لك <b className="text-white">مسودة تدفق</b> جاهزة للتعديل. التوليد يكلّف <b className="text-[#E5B54B]">{AI_CREDITS} أرصدة</b>. لن يُطبَّق شيء على اللوحة قبل أن تراجع النتيجة وتختار الاستبدال أو الإضافة.</p>
           <fieldset className="space-y-3" disabled={loading} data-testid="ai-flow-choices">
             <legend className="mb-1 text-sm font-bold">اختياري: اختر لتكتمل المعلومات بدقة</legend>
@@ -228,13 +248,7 @@ export default function AiFlowAssistant({ onClose, onApplied, initialPrompt }: P
               {topUp && <a href="#/dashboard?pay=1" className={"mt-2 inline-flex min-h-11 items-center font-bold text-[#E5B54B] underline " + ring}>شحن الرصيد</a>}
             </div>
           </div>}
-          {askCancel && loading && <div role="alertdialog" aria-labelledby="ai-flow-cancel" className="rounded-xl border border-[#E5B54B]/50 bg-[#E5B54B]/10 p-3 text-sm leading-7">
-            <p id="ai-flow-cancel" className="text-[#E5B54B]">إيقاف الطلب الآن؟ قد يكون الخادم بدأ التوليد وقد يُخصم الرصيد حتى لو أُلغي الطلب.</p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button type="button" data-autofocus className={secondary} onClick={() => setAskCancel(false)}>متابعة الانتظار</button>
-              <button type="button" data-testid="ai-flow-abort" className={btn + " border border-[#F45B69]/60 text-[#FDA4AE] hover:bg-[#F45B69]/10"} onClick={abortAndClose}>إيقاف وإغلاق</button>
-            </div>
-          </div>}
+          {askCancel && loading && cancelConfirm}
           <div className="flex flex-wrap justify-end gap-2">
             <button type="button" className={secondary} onClick={requestClose}>إلغاء</button>
             <button type="button" data-testid="ai-flow-generate" className={primary} disabled={loading} aria-busy={loading} onClick={() => void generate()}>
