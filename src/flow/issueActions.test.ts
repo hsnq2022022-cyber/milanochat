@@ -201,3 +201,24 @@ test("applyFixPatch changes only title/text of one step and refuses a patch that
   assert.equal(applyFixPatch(doc, "missing", { text: "x" }), null);
   assert.equal(applyFixPatch(doc, id, { text: "" }), null);  // would make the message empty: new error
 });
+
+test("applyEditOps inserts a step between two steps, keeps others identical and refuses stale refs", async () => {
+  const { applyEditOps, buildEditContext } = await import("./aiEditApply.ts");
+  const { makeNode, edgeFor } = await import("./model.ts");
+  const start = makeNode("trigger", { x: 0, y: 0 }, { title: "بداية", keywords: "hi" });
+  const hello = makeNode("message", { x: 0, y: 200 }, { title: "الترحيب", text: "أهلاً" });
+  const bye = makeNode("end", { x: 0, y: 400 }, { title: "النهاية" });
+  const link = (a: string, b: string) => edgeFor({ source: a, sourceHandle: "next", target: b, targetHandle: "in" }, "");
+  const doc = { version: 3 as const, name: "f", nodes: [start, hello, bye], edges: [link(start.id, hello.id), link(hello.id, bye.id)] };
+  const built = buildEditContext(doc)!;
+  const out = applyEditOps(doc, built.refs, [{ op: "insert", id: "n1", kind: "question", title: "الميزانية", text: "كم ميزانيتك؟",
+    input: "text", field: "budget", after: { ref: "s2", handle: "next" } }]);
+  assert.ok(out.ok);
+  const added = out.doc.nodes[3];
+  assert.equal(out.doc.nodes[0], start);
+  assert.equal(out.doc.nodes[1], hello);
+  assert.ok(out.doc.edges.some(e => e.source === hello.id && e.target === added.id));
+  assert.ok(out.doc.edges.some(e => e.source === added.id && e.target === bye.id));
+  assert.equal(doc.nodes.length, 3); // input untouched
+  assert.equal(applyEditOps(doc, built.refs, [{ op: "update", ref: "s9", text: "x" }]).ok, false);
+});
