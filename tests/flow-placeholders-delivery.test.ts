@@ -142,6 +142,6 @@ test("worker store: persistAndBill encrypts the delivered body; images keep thei
  assert.doesNotMatch(code,/encryptMessageBody\(messageText/);
  // The provider still receives the raw text (single scrub inside sendProviderMessage)
  // with the same platform and websiteButtons used for the stored body.
- assert.match(code,/token,recipient,text:messageText,quickReplies,websiteButtons/);
+ assert.match(code,/token,recipient,text:messageText,quickReplies:providerQuickReplies,instagramPostbackButtons,websiteButtons/);
  assert.match(code,/token,recipient,text:"",imageUrl,imageHost:base/);
 });
