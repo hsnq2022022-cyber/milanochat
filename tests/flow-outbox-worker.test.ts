@@ -574,8 +574,8 @@ test("worker wiring: finish maps media_rejected to 'rejected' (fallback uncertai
 });
 
 /* ---- Instagram website buttons: button template (flowRichActions.ts) ---- */
-import {instagramButtonTemplateProblem,instagramWebsiteButtons,messengerWebsiteButtons}
- from "../supabase/functions/flow-outbox-worker/flowRichActions.ts";
+import {instagramButtonTemplateProblem,instagramWebsiteButtons,instagramPostbackButtonTemplateProblem,
+ messengerWebsiteButtons} from "../supabase/functions/flow-outbox-worker/flowRichActions.ts";
 function igRecorder(status=200,body:unknown={message_id:"mid-ig-btn"}){
  const calls:Array<{url:string;body:Record<string,unknown>}>=[];
  const fake=(async(url:string,init:RequestInit)=>{
@@ -604,6 +604,24 @@ test("Instagram website buttons are sent as the exact Meta button template",asyn
  assert.equal(g.calls[0].url,"https://graph.facebook.com/v21.0/1784000001/messages");
  assert.deepEqual(g.calls[0].body.message,r.calls[0].body.message);
  assert.equal(g.calls[0].body.access_token,"EAAtoken");
+});
+test("Instagram text-only postback button template sends tappable flow-choice buttons",async()=>{
+ const buttons=[{id:"IQ",label:"العراق"},{id:"OM",label:"عُمان"},{id:"AE",label:"الإمارات"}];
+ assert.equal(instagramPostbackButtonTemplateProblem("اختر دولتك",buttons),null);
+ const r=igRecorder();
+ await sendProviderMessage({platform:"instagram",token:"IG-token",externalId:"",recipient:"123456",
+  text:"اختر دولتك",instagramPostbackButtons:buttons},r.fake);
+ assert.deepEqual(r.calls[0].body,{recipient:{id:"123456"},message:{attachment:{type:"template",payload:{
+  template_type:"button",text:"اختر دولتك",buttons:[
+   {type:"postback",title:"العراق",payload:"flow-choice:IQ"},
+   {type:"postback",title:"عُمان",payload:"flow-choice:OM"},
+   {type:"postback",title:"الإمارات",payload:"flow-choice:AE"}]}}}});
+ assert.equal(instagramPostbackButtonTemplateProblem("اختر",[{id:"x",label:"X"},{id:"x",label:"Y"}]),
+  "ig_button_payload_invalid");
+ assert.equal(instagramPostbackButtonTemplateProblem("اختر",[{id:"bad id",label:"X"}]),
+  "ig_button_payload_invalid");
+ assert.equal(instagramPostbackButtonTemplateProblem("اختر",buttons.concat({id:"IQ2",label:"رابع"})),
+  "ig_buttons_count_invalid");
 });
 test("Instagram button template limits: 3/4 buttons, title 20/21, text 640/641, url rules (no request)",async()=>{
  const P=instagramButtonTemplateProblem;

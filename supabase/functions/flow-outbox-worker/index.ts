@@ -47,7 +47,7 @@ import {permanentOutboxBlock,temporaryOutboxPause,humanTakeoverActive,OUTBOX_SCA
 import {compareOutbox,heldByEarlierEffect,statusAfterOutcome,ORDERED_KINDS,
  ORDER_SIBLING_LIMIT,type OrderRow} from "./effectOrder.ts";
 import {plainInputQuestion} from "./questionMode.ts";
-import {instagramButtonTemplateProblem,questionCardProblem,galleryEffectGate,
+import {instagramButtonTemplateProblem,instagramPostbackButtonTemplateProblem,questionCardProblem,galleryEffectGate,
  type GalleryCardRequest} from "./flowRichActions.ts";
 import {sendMultichannelMessage,multichannelPayloadProblem,classifyMultichannelFailure,
  type MultichannelFailure} from "./multichannelSend.ts";
@@ -597,6 +597,11 @@ Deno.serve(async req=>{
      payload.choiceIds.length===payload.choices.length?
      payload.choices.map((label:unknown,i:number)=>({id:payload.choiceIds[i],label})):undefined;
    if(effect.effect_kind==="question" && !plainQuestion && !quickReplies && !galleryCards){await skip("ineligible","invalid");continue;}
+   // Only ordinary Instagram button questions use the text-only postback template.
+   // Image cards keep their existing generic-template path; 4..13 options keep Quick Replies.
+   const instagramPostbackButtons=effect.effect_kind==="question"&&account.platform==="instagram"&&
+    cardImageUrl===undefined&&quickReplies!==undefined&&quickReplies.length<=3?quickReplies:undefined;
+   const providerQuickReplies=instagramPostbackButtons?undefined:quickReplies;
    const websiteButtons=effect.effect_kind==="message" &&
      Array.isArray(payload.websiteButtons)?payload.websiteButtons:undefined;
    if(websiteButtons && (env("FLOW_RICH_BUTTONS_ENABLED")!=="true" ||
@@ -612,7 +617,7 @@ Deno.serve(async req=>{
     {platform:account.platform,externalId:String(account.external_id??""),
      token,recipient,text:"",imageUrl,imageHost:base}:
     {platform:account.platform,externalId:String(account.external_id??""),
-     token,recipient,text:messageText,quickReplies,websiteButtons,
+     token,recipient,text:messageText,quickReplies:providerQuickReplies,instagramPostbackButtons,websiteButtons,
      ...(commentRecipientId!==undefined?{recipientCommentId:commentRecipientId}:{}),
      ...(cardImageUrl!==undefined?{cardImageUrl,imageHost:base}:{}),
      ...(galleryCards!==undefined?{galleryCards,imageHost:base}:{})};
@@ -624,15 +629,22 @@ Deno.serve(async req=>{
       report(problem);await skip("ineligible","invalid");continue;
      }
    }
-   // Instagram button template (flowRichActions.ts): decided BEFORE any
-   // reservation. Not representable (more than 3 buttons, text over 640,
-   // title over 20, non-https/credential URL): cancelled for good, no request,
-   // never silently trimmed. Already sent (charge_pending): left for review.
+   // Instagram website buttons: validate before reservation.
+   // Instagram flow questions with 1..3 choices use text-only postback templates;
+   // 4..13 retain Quick Replies. Neither path depends on media/image flags.
    if(websiteButtons && account.platform==="instagram"){
      const problem=instagramButtonTemplateProblem(messageText,websiteButtons);
      if(problem){
       if(effect.delivery_status==="charge_pending"){report("blocked");continue;}
       console.warn("[outbox] instagram button template not sendable",{id:effect.id,code:problem});
+      report(problem);await skip("ineligible","invalid");continue;
+     }
+   }
+   if(instagramPostbackButtons){
+     const problem=instagramPostbackButtonTemplateProblem(messageText,instagramPostbackButtons);
+     if(problem){
+      if(effect.delivery_status==="charge_pending"){report("blocked");continue;}
+      console.warn("[outbox] instagram postback buttons not sendable",{id:effect.id,code:problem});
       report(problem);await skip("ineligible","invalid");continue;
      }
    }
@@ -652,8 +664,8 @@ Deno.serve(async req=>{
    // may hold {{...}}), computed BEFORE encryption. Images keep their URL.
    // The send below still receives the raw messageText (scrubbed once there).
    const storedBody=imageUrl!==undefined?messageText:
-    deliveredText({platform:account.platform,text:messageText,websiteButtons,
-     ...(cardImageUrl!==undefined?{cardImageUrl}:{})});
+    deliveredText({platform:account.platform,text:messageText,websiteButtons,quickReplies:providerQuickReplies,
+     instagramPostbackButtons,...(cardImageUrl!==undefined?{cardImageUrl}:{})});
    const persistAndBill=async(providerId:string):Promise<boolean>=>{
      if(typeof providerId!=="string"||!providerId.trim())return false;
      const encrypted=await encryptMessageBody(storedBody,fieldKey);
@@ -813,7 +825,7 @@ Deno.serve(async req=>{
     },
     send:()=>captureFailure(failure,imageUrl!==undefined,imageUrl===undefined?sendProviderMessage({
      platform:account.platform,externalId:String(account.external_id??""),
-     token,recipient,text:messageText,quickReplies,websiteButtons,
+     token,recipient,text:messageText,quickReplies:providerQuickReplies,instagramPostbackButtons,websiteButtons,
      ...(commentRecipientId!==undefined?{recipientCommentId:commentRecipientId}:{}),
      ...(cardImageUrl!==undefined?{cardImageUrl,imageHost:base}:{}),
      ...(galleryCards!==undefined?{galleryCards,imageHost:base}:{})

@@ -130,7 +130,7 @@ test("worker store: text without placeholders is stored byte-identical",async()=
 });
 test("worker store: persistAndBill encrypts the delivered body; images keep their URL",()=>{
  const code=readFileSync("supabase/functions/flow-outbox-worker/index.ts","utf8");
- const stored=code.indexOf("const storedBody=imageUrl!==undefined?messageText:\n    deliveredText({platform:account.platform,text:messageText,websiteButtons,\n     ...(cardImageUrl!==undefined?{cardImageUrl}:{})});");
+ const stored=code.indexOf("const storedBody=imageUrl!==undefined?messageText:\n    deliveredText({platform:account.platform,text:messageText,websiteButtons,quickReplies:providerQuickReplies,\n     instagramPostbackButtons,...(cardImageUrl!==undefined?{cardImageUrl}:{})});");
  const persist=code.indexOf("const persistAndBill=async(providerId:string)");
  const enc=code.indexOf("const encrypted=await encryptMessageBody(storedBody,fieldKey);");
  const insert=code.indexOf('sb.from("messages").insert({');
@@ -142,6 +142,6 @@ test("worker store: persistAndBill encrypts the delivered body; images keep thei
  assert.doesNotMatch(code,/encryptMessageBody\(messageText/);
  // The provider still receives the raw text (single scrub inside sendProviderMessage)
  // with the same platform and websiteButtons used for the stored body.
- assert.match(code,/token,recipient,text:messageText,quickReplies,websiteButtons/);
+ assert.match(code,/token,recipient,text:messageText,quickReplies:providerQuickReplies,instagramPostbackButtons,websiteButtons/);
  assert.match(code,/token,recipient,text:"",imageUrl,imageHost:base/);
 });

@@ -80,6 +80,33 @@ export function instagramWebsiteButtons(text:string,buttons:unknown){
  return {attachment:{type:"template",payload:{template_type:"button",text,
   buttons:(buttons as WebOption[]).map(b=>({type:"web_url" as const,url:new URL(b.url).href,title:b.label}))}}};
 }
+/**
+ * Text-only Instagram Button Template for flow questions (no image dependency).
+ * Postback payloads intentionally reuse the durable flow-choice namespace.
+ */
+export type InstagramPostbackOption=QuickOption;
+export type InstagramPostbackButtonProblem=InstagramButtonProblem|"ig_button_payload_invalid";
+export function instagramPostbackButtonTemplateProblem(text:unknown,buttons:unknown):InstagramPostbackButtonProblem|null{
+ if(typeof text!=="string"||!text.trim())return "ig_buttons_text_invalid";
+ if(codePoints(text)>IG_BUTTON_TEXT_MAX)return "ig_buttons_text_too_long";
+ if(!Array.isArray(buttons)||buttons.length<1||buttons.length>IG_BUTTONS_MAX)return "ig_buttons_count_invalid";
+ const used=new Set<string>();
+ for(const raw of buttons as unknown[]){
+  const b=raw&&typeof raw==="object"&&!Array.isArray(raw)?raw as Record<string,unknown>:null;
+  const label=b?.label,id=b?.id;
+  if(typeof label!=="string"||!label.trim()||codePoints(label)>IG_BUTTON_TITLE_MAX||CONTROL.test(label))
+   return "ig_button_title_invalid";
+  if(!validId(id)||used.has(id))return "ig_button_payload_invalid";
+  used.add(id);
+ }
+ return null;
+}
+export function instagramPostbackButtons(text:string,buttons:unknown){
+ const problem=instagramPostbackButtonTemplateProblem(text,buttons);
+ if(problem)throw Error("Invalid Instagram postback button template: "+problem);
+ return {attachment:{type:"template",payload:{template_type:"button",text,
+  buttons:(buttons as InstagramPostbackOption[]).map(b=>({type:"postback" as const,title:b.label,payload:"flow-choice:"+b.id}))}}};
+}
 /** Extract candidate only; validated HMAC, active run and option list REQUIRED. */
 export function metaSelectedQuickReply(message:unknown):string|null{
  if(!message||typeof message!=="object")return null;

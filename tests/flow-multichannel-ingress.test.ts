@@ -242,9 +242,9 @@ test("index.ts wiring: every multichannel path is behind multichannelEnabled(); 
  assert.ok(ig.indexOf("verifyMetaSignature(")<ig.indexOf("normalizeMetaMessages("));
  assert.match(ig,/if \("postback" in msg &&\n\s+\(await durableRegistryStatus\(sb, \{\n\s+tenantId: String\(account\.tenant_id\), accountId: String\(account\.id\), platform: channel,\n\s+\}\)\) !== "registered"\) \{\n\s+continue;/);
  assert.match(ig,/for \(const msg of \[\.\.\.msgs, \.\.\.pagePostbacks, \.\.\.igPostbacks\]\) \{/);
- // Instagram image-card postbacks: only with FLOW_MEDIA_SEND_ENABLED, after the signature,
- // and through the same registered-durable-account postback rule as Facebook.
- assert.match(ig,/const igPostbacks =\n\s+body\.object === "instagram" && env\("FLOW_MEDIA_SEND_ENABLED"\) === "true"\n\s+\? instagramFlowPostbacks\(\{ object: "instagram", entry: \[entry\] \}\)/);
+ // Text-only buttons use rich-buttons; preserve image-card postbacks through
+ // the existing media gate. Both stay behind signature + durable registry checks.
+ assert.match(ig,/const igPostbacks =\n\s+body\.object === "instagram" &&\n\s+\(env\("FLOW_RICH_BUTTONS_ENABLED"\) === "true" \|\|\n\s+env\("FLOW_MEDIA_SEND_ENABLED"\) === "true"\)\n\s+\? instagramFlowPostbacks\(\{ object: "instagram", entry: \[entry\] \}\)/);
  assert.ok(ig.indexOf("verifyMetaSignature(")<ig.indexOf("instagramFlowPostbacks("));
  assert.match(ig,/postback: true as const,\n\s+\}\)\)\n\s+: \[\];\n\n\s+for \(const msg of/);
 });

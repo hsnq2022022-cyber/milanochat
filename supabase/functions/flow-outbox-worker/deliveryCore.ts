@@ -1,4 +1,4 @@
-import {metaQuickReplies,messengerWebsiteButtons,instagramWebsiteButtons,genericQuestionCard,CARD_TITLE_MAX,
+import {metaQuickReplies,messengerWebsiteButtons,instagramWebsiteButtons,instagramPostbackButtons as instagramPostbackButtonTemplate,genericQuestionCard,CARD_TITLE_MAX,
  metaGalleryTemplate,type GalleryCardRequest,type QuickOption,type WebOption} from "./flowRichActions.ts";
 import {GALLERY_TITLE_MAX,GALLERY_SUBTITLE_MAX} from "../../../src/flow/galleryQuestion.ts";
 import {isAllowedFlowImageUrl} from "./mediaPolicy.ts";
@@ -7,7 +7,7 @@ import {hasPlaceholder,sanitizePlaceholders,sanitizeLabel,clipChars,clipUtf8Byte
 export type Provider="facebook"|"instagram"|"whatsapp";
 export type ProviderRequest={
  platform:Provider;token:string;externalId:string;recipient:string;text:string;
- quickReplies?:QuickOption[];websiteButtons?:WebOption[];
+ quickReplies?:QuickOption[];websiteButtons?:WebOption[];instagramPostbackButtons?:QuickOption[];
  /**
   * Instagram image attachment (message_image, FLOW_MEDIA_SEND_ENABLED). When
   * set, text must be "" and no buttons: the body carries ONLY the attachment.
@@ -164,12 +164,12 @@ function valid(text:string,max:number){return typeof text==="string"&&text.lengt
  * unchanged. Call it ONCE on the raw text (a second pass is not guaranteed to
  * be a no-op for nested braces such as `{{{{x}}}}`).
  */
-export function deliveredText(input:Pick<ProviderRequest,"platform"|"text"|"websiteButtons">&
+export function deliveredText(input:Pick<ProviderRequest,"platform"|"text"|"websiteButtons"|"quickReplies"|"instagramPostbackButtons">&
  {cardImageUrl?:string}):string{
  if(typeof input.text!=="string"||!hasPlaceholder(input.text))return input.text;
  const text=sanitizePlaceholders(input.text);
  if(input.cardImageUrl!==undefined)return clipChars(text,CARD_TITLE_MAX);
- return input.websiteButtons?
+ return input.websiteButtons||input.instagramPostbackButtons?
   clipChars(text,input.platform==="instagram"?640:80):clipUtf8Bytes(text,1000);
 }
 /**
@@ -191,6 +191,9 @@ export function scrubPlaceholders(input:ProviderRequest):ProviderRequest{
   out={...out,quickReplies:input.quickReplies.map(o=>hasPlaceholder(o?.label)?{...o,label:sanitizeLabel(o.label)}:o)};
  if(Array.isArray(input.websiteButtons)&&input.websiteButtons.some(b=>hasPlaceholder(b?.label)))
   out={...out,websiteButtons:input.websiteButtons.map(b=>hasPlaceholder(b?.label)?{...b,label:sanitizeLabel(b.label)}:b)};
+ if(Array.isArray(input.instagramPostbackButtons)&&input.instagramPostbackButtons.some(b=>hasPlaceholder(b?.label)))
+  out={...out,instagramPostbackButtons:input.instagramPostbackButtons.map(b=>hasPlaceholder(b?.label)?
+   {...b,label:sanitizeLabel(b.label)}:b)};
  // Gallery cards: titles/subtitles clipped to 80, button titles to 20 (absent: untouched).
  if(Array.isArray(input.galleryCards)&&input.galleryCards.some(c=>hasPlaceholder(c?.title)||hasPlaceholder(c?.subtitle)||
     (Array.isArray(c?.buttons)&&c.buttons.some(o=>hasPlaceholder(o?.label)))))
@@ -209,23 +212,26 @@ export async function sendProviderMessage(input:ProviderRequest,perform:typeof f
   !(image?input.text==="":valid(input.text,4000))||
   !/^[0-9]{1,30}$/.test(input.recipient))
   throw Error("Invalid provider message or account");
- if(image&&(input.platform!=="instagram"||input.quickReplies||input.websiteButtons||
+ if(image&&(input.platform!=="instagram"||input.quickReplies||input.websiteButtons||input.instagramPostbackButtons||
   !isAllowedFlowImageUrl(input.imageUrl,input.imageHost)))
   throw Error("Invalid provider image message");
  const card=input.cardImageUrl!==undefined;
- if(card&&(image||input.websiteButtons||!input.quickReplies||input.recipientCommentId!==undefined||
+ if(card&&(image||input.websiteButtons||input.instagramPostbackButtons||!input.quickReplies||input.recipientCommentId!==undefined||
   (input.platform!=="instagram"&&input.platform!=="facebook")||
   typeof input.imageHost!=="string"||!input.imageHost||
   !isAllowedFlowImageUrl(input.cardImageUrl,input.imageHost)))
   throw Error("Invalid provider question card");
  const gallery=input.galleryCards!==undefined;
- if(gallery&&(image||card||input.quickReplies||input.websiteButtons||input.recipientCommentId!==undefined||
+ if(gallery&&(image||card||input.quickReplies||input.websiteButtons||input.instagramPostbackButtons||input.recipientCommentId!==undefined||
   (input.platform!=="instagram"&&input.platform!=="facebook")))
   throw Error("Invalid provider gallery");
  const privateReply=input.recipientCommentId!==undefined;
  if(privateReply&&(image||input.platform==="whatsapp"||
   typeof input.recipientCommentId!=="string"||!/^[0-9]{1,32}(_[0-9]{1,32})?$/.test(input.recipientCommentId)))
   throw Error("Invalid private reply");
+ if(input.instagramPostbackButtons!==undefined&&
+  (input.platform!=="instagram"||image||card||gallery||input.quickReplies||input.websiteButtons||input.recipientCommentId!==undefined))
+  throw Error("Invalid Instagram postback button message");
  let url="",headers:Record<string,string>={"content-type":"application/json"};
  if(input.quickReplies&&input.websiteButtons)throw Error("Mixed rich button formats not supported");
  let payload:Record<string,unknown>={};
@@ -240,6 +246,8 @@ export async function sendProviderMessage(input:ProviderRequest,perform:typeof f
    {attachment:{type:"image",payload:{url:input.imageUrl}}}:{text:input.text};
   if(gallery)message=metaGalleryTemplate(input.galleryCards,input.imageHost);
   else if(card)message=genericQuestionCard(input.text,input.cardImageUrl as string,input.quickReplies);
+  else if(input.instagramPostbackButtons)
+   message=instagramPostbackButtonTemplate(input.text,input.instagramPostbackButtons);
   else if(input.quickReplies) message={...message,quick_replies:metaQuickReplies(input.quickReplies,input.platform)};
   if(input.websiteButtons){
    // Instagram: button template (text <= 640, 1..3 web_url buttons).
