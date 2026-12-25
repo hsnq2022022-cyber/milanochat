@@ -610,7 +610,7 @@ test("Instagram text-only postback button template sends tappable flow-choice bu
  assert.equal(instagramPostbackButtonTemplateProblem("اختر دولتك",buttons),null);
  const r=igRecorder();
  await sendProviderMessage({platform:"instagram",token:"IG-token",externalId:"",recipient:"123456",
-  text:"اختر دولتك",quickReplies:buttons},r.fake);
+  text:"اختر دولتك",instagramPostbackButtons:buttons},r.fake);
  assert.deepEqual(r.calls[0].body,{recipient:{id:"123456"},message:{attachment:{type:"template",payload:{
   template_type:"button",text:"اختر دولتك",buttons:[
    {type:"postback",title:"العراق",payload:"flow-choice:IQ"},
