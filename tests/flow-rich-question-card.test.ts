@@ -147,10 +147,10 @@ test("Instagram card postback reaches the tap path with the same choice id as a 
  // The Facebook normalizer is unchanged for Instagram bodies.
  assert.deepEqual(normalizeMetaMessages(igBody(tap)),[]);
 });
-test("index.ts: Instagram postbacks are gated by rich buttons and use the registered-account rule",()=>{
+test("index.ts: Instagram postbacks preserve both rich-button and image-card gates",()=>{
  const src=readFileSync("supabase/functions/milan-api/index.ts","utf8");
  const ig=src.slice(src.indexOf('case "instagram_webhook": {'));
- const gate=ig.indexOf('body.object === "instagram" && env("FLOW_RICH_BUTTONS_ENABLED") === "true"');
+ const gate=ig.indexOf('body.object === "instagram" &&\n            (env("FLOW_RICH_BUTTONS_ENABLED") === "true" ||\n             env("FLOW_MEDIA_SEND_ENABLED") === "true")');
  assert.ok(gate>0&&ig.indexOf("verifyMetaSignature(")<gate);
  assert.ok(ig.indexOf('if ("postback" in msg &&')>gate,"registry rule applies to Instagram postbacks too");
 });
