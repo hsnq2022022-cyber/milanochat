@@ -32,23 +32,28 @@ test("webhook selected quick reply is only candidate until HMAC and run validati
  assert.equal(metaSelectedQuickReply({quick_reply:{payload:"flow-choice:<script>"}}),null);
  assert.equal(metaSelectedQuickReply(null),null);
 });
-test("provider sends valid Meta quick reply but never WhatsApp fake buttons",async()=>{
- let calls=0;
+test("Instagram 1..3 flow choices use postback templates; 4+ retain Quick Replies; WhatsApp fake buttons refused",async()=>{
+ const calls:Array<Record<string,any>>=[];
  const fake=(async(url:string,init:RequestInit)=>{
-  calls++;
   const body=JSON.parse(String(init.body));
   assert.equal(url,"https://graph.instagram.com/v21.0/me/messages");
-  assert.equal(body.message.quick_replies.length,2);
-  assert.equal(body.message.quick_replies[0].payload,"flow-choice:go_1");
+  calls.push(body);
   return new Response(JSON.stringify({message_id:"mid_test"}),{status:200});
  }) as typeof fetch;
  assert.equal(await sendProviderMessage({platform:"instagram",token:"IGexample",
   externalId:"",recipient:"123456",text:"Pick one",
   quickReplies:[{id:"go_1",label:"yes"},{id:"go_2",label:"no"}]},fake),"mid_test");
+ assert.deepEqual(calls[0].message.attachment.payload.buttons,[
+  {type:"postback",title:"yes",payload:"flow-choice:go_1"},
+  {type:"postback",title:"no",payload:"flow-choice:go_2"}]);
+ assert.equal(calls[0].message.attachment.payload.template_type,"button");
+ await sendProviderMessage({platform:"instagram",token:"IGexample",externalId:"",recipient:"123456",text:"Pick one",
+  quickReplies:[1,2,3,4].map(i=>({id:"go_"+i,label:"choice "+i}))},fake);
+ assert.equal(calls[1].message.quick_replies.length,4);
  await assert.rejects(()=>sendProviderMessage({platform:"whatsapp",
   token:"example",externalId:"123456",recipient:"96477123456",text:"Hello",
   quickReplies:[{id:"go",label:"yes"}]},fake),/require separately approved/);
- assert.equal(calls,1);
+ assert.equal(calls.length,2);
 });
 test("signed Meta candidate parser ignores watermark, echo, malformed and duplicates",()=>{
  const entry={object:"page",entry:[{id:"my-page",messaging:[
