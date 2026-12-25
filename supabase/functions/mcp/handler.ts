@@ -2,8 +2,9 @@
  * MCP server (Streamable HTTP, stateless, JSON replies). Public endpoint: the ONLY credential is
  * the customer's secret link token (last path segment, or Authorization: Bearer). The tenant comes
  * from that token alone, never from the request body. The token and URL are never logged.
- * Stage 1: authentication, limits and the protocol handshake. No tools yet.
+ * Tools read the account and create/edit CLOUD DRAFTS only (tools.ts); nothing publishes or activates.
  */
+import { TOOLS, callTool, type Store } from "./tools.ts";
 import { checkRules, clientIp, hashIp, type Limiter } from "../milan-api/abuseGuards.ts";
 
 export const TOKEN_RE = /^milan_mcp_[0-9a-f]{64}$/;
@@ -15,6 +16,8 @@ export type Deps = {
   salt: string;
   /** Tenant id for an unexpired token hash, else null. Throws on a database error. */
   resolve: (tokenHash: string) => Promise<string | null>;
+  /** Data access already bound to one tenant. */
+  store: (tenantId: string) => Store;
 };
 
 const json = (status: number, body: unknown, extra: Record<string, string> = {}) =>
@@ -87,10 +90,20 @@ export async function handleMcp(req: Request, deps: Deps): Promise<Response> {
     case "initialize": {
       const asked = (params as { protocolVersion?: unknown } | undefined)?.protocolVersion;
       return ok({ protocolVersion: PROTOCOLS.includes(asked as string) ? asked : PROTOCOLS[0],
-        capabilities: { tools: {} }, serverInfo: { name: "idarat-social", version: "0.1.0" } });
+        capabilities: { tools: {} }, serverInfo: { name: "idarat-social", version: "0.2.0" } });
     }
     case "ping": return ok({});
-    case "tools/list": return ok({ tools: [] });
+    case "tools/list": return ok({ tools: TOOLS });
+    case "tools/call": {
+      const { name, arguments: args = {} } = (params ?? {}) as { name?: unknown; arguments?: unknown };
+      const tool = TOOLS.find(t => t.name === name);
+      if (!tool || !args || typeof args !== "object" || Array.isArray(args)) return rpcError(200, -32602, "Invalid tool call", id);
+      if (!tool.annotations.readOnlyHint) {
+        const blocked = await checkRules(deps.limiter, [{ key: "mcp:w:" + tenant, limit: 10, windowSec: 60, code: "mcp_write" }]);
+        if (blocked) return tooMany(blocked.retryAfter);
+      }
+      return ok(await callTool(tool.name, args as Record<string, unknown>, deps.store(tenant)));
+    }
     default: return rpcError(200, -32601, "Method not found", id);
   }
 }
