@@ -3274,12 +3274,11 @@ const milanApiHandler = (async (req: Request) => {
                   }))
               : [];
 
-          // FLOW_MEDIA_SEND_ENABLED only: signed Instagram postbacks from a flow
-          // image card (generic template buttons, "flow-choice:<id>", Meta mid;
-          // normalizeMetaMessage.ts instagramFlowPostbacks). Same registered-
-          // durable-account rule as the Facebook postbacks below. OFF: [].
+          // FLOW_RICH_BUTTONS_ENABLED only: signed Instagram postbacks from
+          // text-only button templates and image-card templates. The durable
+          // registry and active-run/choice checks below remain mandatory. OFF: [].
           const igPostbacks =
-            body.object === "instagram" && env("FLOW_MEDIA_SEND_ENABLED") === "true"
+            body.object === "instagram" && env("FLOW_RICH_BUTTONS_ENABLED") === "true"
               ? instagramFlowPostbacks({ object: "instagram", entry: [entry] })
                   .map((m) => ({
                     senderId: m.senderId,
