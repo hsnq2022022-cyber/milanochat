@@ -507,7 +507,8 @@ async function freshHandler(path:string,tag:string):Promise<Handler>{
 }
 const runRow=(c:string)=>rows<{run_status:string;current_node_id:string;step_count:number;variables:Record<string,string>;ended_reason:string|null}>(
  `SELECT run_status,current_node_id,step_count,variables,ended_reason FROM public.automation_flow_runs WHERE conversation_id='${c}' ORDER BY updated_at,id`);
-const sentTexts=()=>meta.calls.map(x=>x.body.message.text);
+const sentTexts=()=>meta.calls.map(x=>x.body.message.text??x.body.message.attachment?.payload?.text);
+const flowButtonPayloads=(call:any)=>call.body.message.attachment?.payload?.buttons?.map((b:any)=>b.payload)??[];
 
 // ---------------------------------------------------------------- tests
 Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway PostgreSQL)",
@@ -555,8 +556,8 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    assert.equal(meta.calls[0].url,"https://graph.instagram.com/v21.0/me/messages");
    assert.equal(meta.calls[0].auth,"Bearer IGA-token-test");
    assert.equal(meta.calls[0].body.recipient.id,"1000001");
-   assert.deepEqual(meta.calls[0].body.message.quick_replies.map((q:any)=>q.payload),
-    ["flow-choice:prices","flow-choice:support"]);
+   assert.equal(meta.calls[0].body.message.attachment.payload.template_type,"button");
+    assert.deepEqual(flowButtonPayloads(meta.calls[0]),["flow-choice:prices","flow-choice:support"]);
    fx=await effectsOf(c);
    assert.equal(fx[0].delivery_status,"settled");assert.equal(fx[0].provider_message_id,"mid.out.1");
    assert.deepEqual(await rows(`SELECT status,provider_message_id FROM public.automation_flow_delivery_attempts WHERE outbox_id='${fx[0].id}'`),
@@ -764,8 +765,8 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    await outboxTick();
    assert.equal(meta.calls.length,1);
    assert.equal(meta.calls[0].body.message.text,"اختر");
-   assert.deepEqual(meta.calls[0].body.message.quick_replies.map((q:any)=>q.payload),
-    ["flow-choice:prices","flow-choice:support"]);
+   assert.equal(meta.calls[0].body.message.attachment.payload.template_type,"button");
+    assert.deepEqual(flowButtonPayloads(meta.calls[0]),["flow-choice:prices","flow-choice:support"]);
    assert.ok(!JSON.stringify(await effectsOf(c1)).includes("كم السعر"),"free text never stored");
    for(const n of [2,3])assert.equal((await free(n)).r,"handled");
    assert.deepEqual((await runRow(c1))[0].variables,{[reaskField("choose")]:"3"});
@@ -1758,7 +1759,8 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    assert.equal(o.status,200);assert.equal(o.body.status.settled,1,JSON.stringify(o.body));
    assert.equal(meta.calls.length,1);
    assert.equal(meta.calls[0].auth,"Bearer IGA-token-test");assert.equal(meta.calls[0].body.recipient.id,"9000001");
-   assert.deepEqual(meta.calls[0].body.message.quick_replies.map((q:any)=>q.payload),["flow-choice:prices","flow-choice:support"]);
+   assert.equal(meta.calls[0].body.message.attachment.payload.template_type,"button");
+    assert.deepEqual(flowButtonPayloads(meta.calls[0]),["flow-choice:prices","flow-choice:support"]);
    // The tap resumes the SAME run on the tapped branch, claimed through the canary function.
    const m2=await inbound(c,"mid.canary.2");
    mark=restLog.length;
@@ -2184,10 +2186,10 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    // 2) One outbox tick sends welcome THEN the question (seq order), once each.
    let o=await outboxTick();
    assert.equal(o.status,200);assert.equal(o.body.status.settled,2,JSON.stringify(o.body));
-   assert.deepEqual(meta.calls.map(x=>x.body.message.text),["أهلاً بك في المتجر","شنو تحتاج؟"]);
+   assert.deepEqual(sentTexts(),["أهلاً بك في المتجر","شنو تحتاج؟"]);
    assert.equal(meta.calls[0].body.message.quick_replies,undefined);
-   assert.deepEqual(meta.calls[1].body.message.quick_replies.map((q:any)=>q.payload),
-    ["flow-choice:prices","flow-choice:support"]);
+   assert.equal(meta.calls[1].body.message.attachment.payload.template_type,"button");
+    assert.deepEqual(flowButtonPayloads(meta.calls[1]),["flow-choice:prices","flow-choice:support"]);
    await outboxTick();assert.equal(meta.calls.length,2,"settled effects never re-sent");
    // 3) Tap: answer + delay in ONE commit; the run sleeps on the delay.
    const m2=await inbound(c,"mid.chain.2");
@@ -2687,7 +2689,7 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
     assert.equal(await attemptDurableInstagram(sb,ev(c,m2,"mid.rp."+tag+".2","prices")),"handled");await outboxTick();
     const run=(await runsOf(c))[0];assert.equal(run.run_status,"sleeping");return {c,run};
    };
-   const texts=()=>meta.calls.map(x=>x.body.message.text);
+   const texts=()=>sentTexts();
    // ---- A) a new matching message while the run sleeps: atomic supersede + start (flow_claim_begin_durable_run)
    await freshDb();resetMeta();await activate("chain",true);
    const a=await asleep("1");
