@@ -70,11 +70,12 @@ const creds = {SUPABASE_PROJECT_REF: REF, SUPABASE_ACCESS_TOKEN: TOKEN};
 const noToken = (r) => assert.ok(!r.all.includes(TOKEN), "token leaked in output");
 const posts = () => requests.filter((q) => q.method === "POST");
 
-test("--list prints all 19 slugs with the verified verify_jwt map and makes no network call", async () => {
+test("--list prints all 20 slugs with the verified verify_jwt map and makes no network call", async () => {
   const r = await run(["--list"], creds);
   assert.equal(r.code, 0, r.all);
   const lines = r.stdout.trim().split("\n");
-  assert.equal(lines.length, 19);
+  assert.equal(lines.length, 20);
+  assert.ok(lines.some((l) => l.startsWith("mcp\tverify_jwt=false\t")), "missing mcp=false (not live yet)");
   for (const [slug, v] of Object.entries(EXPECTED)) {
     assert.ok(lines.some((l) => l.startsWith(`${slug}\tverify_jwt=${v}\t`)), `missing ${slug}=${v}`);
   }
@@ -192,7 +193,7 @@ const absentThenLive = (jwtAfter = false) => {
 };
 
 test("--first-deploy is refused for every slug except the allowlisted ones (no API call)", async () => {
-  for (const slug of Object.keys(EXPECTED).filter((s) => s !== CTL && s !== "flow-provisioning").concat(["not-a-function", "tenant-admin"])) {
+  for (const slug of Object.keys(EXPECTED).filter((s) => s !== CTL && s !== "flow-provisioning" && s !== "mcp").concat(["not-a-function", "tenant-admin"])) {
     const r = await run(["--only", slug, "--first-deploy"], creds);
     assert.equal(r.code, 2, `${slug}: ${r.all}`);
     noToken(r);

@@ -48,6 +48,7 @@ const VERIFY_JWT = Object.freeze({
   "generate-flow": true,
   "img-proxy": false,
   "meta-auth": false,
+  "mcp": false,
   "milan-api": false,
   "salla-test-products": true,
   "salla-webhook": false,
@@ -56,7 +57,7 @@ const VERIFY_JWT = Object.freeze({
 
 // --first-deploy is NOT a general bypass of the missing-from-live guard: it is limited to this fixed allowlist and
 // additionally REQUIRES the function to be absent from the live list (the inverse of the normal check).
-const FIRST_DEPLOY_SLUGS = Object.freeze(["channel-token-lifecycle", "flow-provisioning"]);
+const FIRST_DEPLOY_SLUGS = Object.freeze(["channel-token-lifecycle", "flow-provisioning", "mcp"]);
 
 const EXIT = {OK: 0, UNEXPECTED: 1, USAGE: 2, CREDS: 3, API: 4, MISMATCH: 5};
 const SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,62}$/;
