@@ -1,0 +1,40 @@
+name: Tenant isolation suite (S1-S7, ephemeral PG16, NO PRODUCTION)
+
+# Runs tests/isolation/run_all.mjs against a throwaway local PostgreSQL 16
+# cluster (unix socket only, listen_addresses=''). Never connects to Supabase
+# production and never uses repository secrets.
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: isolation-s1-s7-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  isolation-s1-s7:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install PostgreSQL 16 binaries (ephemeral local cluster only)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends postgresql-16 postgresql-client-16
+          ls -la /usr/lib/postgresql/16/bin/postgres
+
+      - name: Run S1-S7 tenant isolation suite
+        env:
+          PG_BIN: /usr/lib/postgresql/16/bin
+        run: node tests/isolation/run_all.mjs

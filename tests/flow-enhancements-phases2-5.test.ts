@@ -5,7 +5,9 @@ import { toFrontendDocument } from "../supabase/functions/generate-flow/convert.
 import { validateDocument, makeNode, edgeFor } from "../src/flow/model.ts";
 import { buildBookingTemplate, BOOKING_CLOSING_MESSAGE_AR, FLOW_TEMPLATES } from "../src/flow/templates.ts";
 import { safeDeleteNode } from "../src/flow/safeDelete.ts";
-import { APPROVED_ORIGIN, handleGeminiGenerate, type GeminiGenerateDeps } from "../supabase/functions/gemini-generate/handler.ts";
+import { DEFAULT_MODEL, geminiModel } from "../supabase/functions/generate-flow/gemini.ts";
+import { APPROVED_ORIGIN, handleGenerateFlow, type Deps as GenerateFlowDeps } from "../supabase/functions/generate-flow/handler.ts";
+import type { CreditPort } from "../supabase/functions/generate-flow/credits.ts";
 
 /* ── Phase 2: notify_staff, transfer_to_agent, tag ── */
 
@@ -104,25 +106,35 @@ test("Phase 4: safeDeleteNode rewires single middle step and refuses deleting tr
   if (!delGotoTarget.ok) assert.equal(delGotoTarget.reason, "referenced_by_goto");
 });
 
-/* ── Phase 5: Gemini Edge Function ── */
+/* ── Phase 5: Official generate-flow Gemini path (Option A) ── */
 
 const T = "11111111-1111-4111-8111-111111111111";
 const OTHER_T = "22222222-2222-4222-8222-222222222222";
-const makeReq = (body: unknown, opts: { origin?: string; auth?: string } = {}) =>
-  new Request("https://example.supabase.co/functions/v1/gemini-generate", {
+const REQ_ID = "44444444-4444-4444-8444-444444444444";
+
+const makeGenerateReq = (body: unknown) =>
+  new Request("https://example.supabase.co/functions/v1/generate-flow", {
     method: "POST",
     headers: {
-      origin: opts.origin ?? APPROVED_ORIGIN,
-      authorization: opts.auth ?? "Bearer valid-jwt-token-placeholder",
+      origin: APPROVED_ORIGIN,
+      authorization: "Bearer valid-jwt-token-placeholder",
       "content-type": "application/json",
     },
     body: JSON.stringify(body),
   });
 
-const baseDeps = (over: Partial<GeminiGenerateDeps> = {}): GeminiGenerateDeps => ({
-  env: (k) => (k === "GEMINI_GENERATE_ENABLED" ? "true" : ""),
+const makeCredits = (log: string[]): CreditPort => ({
+  reserve: async () => { log.push("reserve"); return { status: "reserved" }; },
+  commit: async () => { log.push("commit"); return { status: "committed" }; },
+  release: async () => { log.push("release"); return { status: "released" }; },
+});
+
+const baseGenerateDeps = (log: string[], over: Partial<GenerateFlowDeps> = {}): GenerateFlowDeps => ({
+  env: (k) => (k === "FLOW_AI_BUILDER_ENABLED" ? "true" : ""),
   authUser: async () => ({ id: "user-1" }),
   tenantForUser: async () => ({ id: T }),
+  limiter: { hit: async () => ({ allowed: true, retryAfter: 0, source: "db" }) },
+  credits: makeCredits(log),
   llm: async () => JSON.stringify({
     nodes: [
       { id: "t", type: "trigger", data: { channel: "instagram" } },
@@ -137,24 +149,33 @@ const baseDeps = (over: Partial<GeminiGenerateDeps> = {}): GeminiGenerateDeps =>
   ...over,
 });
 
-test("Phase 5: gemini-generate degrades gracefully when flag is off or API key missing", async () => {
-  const flagOff = await handleGeminiGenerate(makeReq({ prompt: "حجز", tenant_id: T }), baseDeps({ env: () => "" }));
-  assert.equal(flagOff.status, 503);
-  assert.equal((await flagOff.json()).fallback, true);
-
-  const noKey = await handleGeminiGenerate(makeReq({ prompt: "حجز", tenant_id: T }), baseDeps({ llm: null }));
-  assert.equal(noKey.status, 503);
-  assert.equal((await noKey.json()).fallback, true);
+test("Phase 5: official generate-flow model defaults strictly to gemini-2.5-flash", () => {
+  assert.equal(DEFAULT_MODEL, "gemini-2.5-flash");
+  assert.equal(geminiModel(undefined), "gemini-2.5-flash");
+  assert.equal(geminiModel(""), "gemini-2.5-flash");
+  assert.equal(geminiModel("invalid model!"), "gemini-2.5-flash");
+  assert.equal(geminiModel("gemini-2.5-flash"), "gemini-2.5-flash");
 });
 
-test("Phase 5: gemini-generate enforces tenant isolation and returns valid generated document", async () => {
-  const mismatch = await handleGeminiGenerate(makeReq({ prompt: "حجز", tenant_id: OTHER_T }), baseDeps());
-  assert.equal(mismatch.status, 403);
+test("Phase 5: generate-flow preserves fail-closed flag, tenant isolation, and credit reserve/commit", async () => {
+  const offLog: string[] = [];
+  const off = await handleGenerateFlow(makeGenerateReq({ prompt: "حجز", tenant_id: T, request_id: REQ_ID }),
+    baseGenerateDeps(offLog, { env: () => "" }));
+  assert.equal(off.status, 503);
+  assert.equal(offLog.length, 0);
 
-  const ok = await handleGeminiGenerate(makeReq({ prompt: "فلو حجز", tenant_id: T }), baseDeps());
+  const mismatchLog: string[] = [];
+  const mismatch = await handleGenerateFlow(makeGenerateReq({ prompt: "حجز", tenant_id: OTHER_T, request_id: REQ_ID }),
+    baseGenerateDeps(mismatchLog));
+  assert.equal(mismatch.status, 403);
+  assert.equal(mismatchLog.length, 0);
+
+  const okLog: string[] = [];
+  const ok = await handleGenerateFlow(makeGenerateReq({ prompt: "فلو حجز", tenant_id: T, request_id: REQ_ID }),
+    baseGenerateDeps(okLog));
   assert.equal(ok.status, 200);
   const data = await ok.json();
   assert.equal(data.ok, true);
-  assert.equal(data.provider, "gemini");
+  assert.deepEqual(okLog, ["reserve", "commit"]);
   assert.ok(data.document.nodes.some((n: { data: { kind: string; actionType?: string } }) => n.data.kind === "action" && n.data.actionType === "notify"));
 });
