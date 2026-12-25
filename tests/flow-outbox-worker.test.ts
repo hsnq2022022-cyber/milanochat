@@ -575,8 +575,7 @@ test("worker wiring: finish maps media_rejected to 'rejected' (fallback uncertai
 
 /* ---- Instagram website buttons: button template (flowRichActions.ts) ---- */
 import {instagramButtonTemplateProblem,instagramWebsiteButtons,instagramPostbackButtonTemplateProblem,
- instagramPostbackButtons,messengerWebsiteButtons}
- from "../supabase/functions/flow-outbox-worker/flowRichActions.ts";
+ messengerWebsiteButtons} from "../supabase/functions/flow-outbox-worker/flowRichActions.ts";
 function igRecorder(status=200,body:unknown={message_id:"mid-ig-btn"}){
  const calls:Array<{url:string;body:Record<string,unknown>}>=[];
  const fake=(async(url:string,init:RequestInit)=>{
