@@ -47,7 +47,7 @@ import {permanentOutboxBlock,temporaryOutboxPause,humanTakeoverActive,OUTBOX_SCA
 import {compareOutbox,heldByEarlierEffect,statusAfterOutcome,ORDERED_KINDS,
  ORDER_SIBLING_LIMIT,type OrderRow} from "./effectOrder.ts";
 import {plainInputQuestion} from "./questionMode.ts";
-import {instagramButtonTemplateProblem,questionCardProblem,galleryEffectGate,
+import {instagramButtonTemplateProblem,instagramPostbackButtonTemplateProblem,questionCardProblem,galleryEffectGate,
  type GalleryCardRequest} from "./flowRichActions.ts";
 import {sendMultichannelMessage,multichannelPayloadProblem,classifyMultichannelFailure,
  type MultichannelFailure} from "./multichannelSend.ts";
@@ -624,15 +624,22 @@ Deno.serve(async req=>{
       report(problem);await skip("ineligible","invalid");continue;
      }
    }
-   // Instagram button template (flowRichActions.ts): decided BEFORE any
-   // reservation. Not representable (more than 3 buttons, text over 640,
-   // title over 20, non-https/credential URL): cancelled for good, no request,
-   // never silently trimmed. Already sent (charge_pending): left for review.
+   // Instagram website buttons: validate before reservation.
+   // Instagram flow questions with 1..3 choices use text-only postback templates;
+   // 4..13 retain Quick Replies. Neither path depends on media/image flags.
    if(websiteButtons && account.platform==="instagram"){
      const problem=instagramButtonTemplateProblem(messageText,websiteButtons);
      if(problem){
       if(effect.delivery_status==="charge_pending"){report("blocked");continue;}
       console.warn("[outbox] instagram button template not sendable",{id:effect.id,code:problem});
+      report(problem);await skip("ineligible","invalid");continue;
+     }
+   }
+   if(quickReplies && account.platform==="instagram" && quickReplies.length<=3){
+     const problem=instagramPostbackButtonTemplateProblem(messageText,quickReplies);
+     if(problem){
+      if(effect.delivery_status==="charge_pending"){report("blocked");continue;}
+      console.warn("[outbox] instagram postback buttons not sendable",{id:effect.id,code:problem});
       report(problem);await skip("ineligible","invalid");continue;
      }
    }
@@ -652,7 +659,7 @@ Deno.serve(async req=>{
    // may hold {{...}}), computed BEFORE encryption. Images keep their URL.
    // The send below still receives the raw messageText (scrubbed once there).
    const storedBody=imageUrl!==undefined?messageText:
-    deliveredText({platform:account.platform,text:messageText,websiteButtons,
+    deliveredText({platform:account.platform,text:messageText,websiteButtons,quickReplies,
      ...(cardImageUrl!==undefined?{cardImageUrl}:{})});
    const persistAndBill=async(providerId:string):Promise<boolean>=>{
      if(typeof providerId!=="string"||!providerId.trim())return false;
