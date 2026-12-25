@@ -2222,7 +2222,7 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    assert.equal(await attemptDurableInstagram(sb,ev(c,m1,"mid.chain.1",null)),"handled");
    assert.equal(await attemptDurableInstagram(sb,ev(c,m2,"mid.chain.2","prices")),"handled");
    await outboxTick();
-   assert.deepEqual(meta.calls.map(x=>x.body.message.text),
+   assert.deepEqual(sentTexts(),
     ["أهلاً بك في المتجر","شنو تحتاج؟","هذه قائمة الأسعار","هل تحتاج شيئاً آخر؟"],"exact order, one send each");
    assert.equal((await runsOf(c)).length,1);
    assert.deepEqual((await order()).filter(e=>e.kind!=="delay").map(e=>e.status),
@@ -2768,7 +2768,7 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    assert.equal(await attemptDurableInstagram(sb,evText(c,m3,"mid.ex.3","مرحبا")),"handled");
    assert.equal((await runsOf(c)).length,3);
    await outboxTick();await outboxTick();
-   assert.deepEqual(meta.calls.map(x=>x.body.message.text),["هذه قائمة الأسعار","أهلاً بك في المتجر","شنو تحتاج؟"]);
+   assert.deepEqual(sentTexts(),["هذه قائمة الأسعار","أهلاً بك في المتجر","شنو تحتاج؟"]);
   });
 
   await t.step("catalog audit of every migration-owned object (marker CREATED_BY_*): no duplicate overloads, search_path pinned, no PUBLIC/anon/authenticated privilege, RLS on, no client table grants",async()=>{
