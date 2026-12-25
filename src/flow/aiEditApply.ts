@@ -1,7 +1,7 @@
 import { edgeFor, makeNode, outputs, validateDocument } from "./model.ts";
 import type { Choice, FlowDocument, FlowEdge, FlowNode } from "./model.ts";
-import { cardSize, findOpenPosition } from "./layout.ts";
-import type { LayoutDirection } from "./layout.ts";
+import { cardSize, findOpenPosition } from "./place.ts";
+import type { LayoutDirection } from "./place.ts";
 import { uuid } from "../lib/uuid.ts";
 
 /**
