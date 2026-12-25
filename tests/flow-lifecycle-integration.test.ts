@@ -764,7 +764,7 @@ Deno.test({name:"flow V3/V4 lifecycle integration (real handlers + throwaway Pos
    assert.equal((await effectsOf(c1)).length,2,"question + ONE re-ask");
    await outboxTick();
    assert.equal(meta.calls.length,1);
-   assert.equal(meta.calls[0].body.message.text,"اختر");
+   assert.equal(sentTexts()[0],"اختر");
    assert.equal(meta.calls[0].body.message.attachment.payload.template_type,"button");
     assert.deepEqual(flowButtonPayloads(meta.calls[0]),["flow-choice:prices","flow-choice:support"]);
    assert.ok(!JSON.stringify(await effectsOf(c1)).includes("كم السعر"),"free text never stored");
