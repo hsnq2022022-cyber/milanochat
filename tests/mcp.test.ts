@@ -26,7 +26,7 @@ test("link token in the path or bearer header; only its hash reaches the databas
   assert.equal(a.status, 200);
   assert.equal((await a.json()).result.protocolVersion, "2025-06-18");
   const b = await handleMcp(rpc("tools/list", {}, BASE, { authorization: "Bearer " + TOKEN }), deps({ seen }));
-  assert.equal((await b.json()).result.tools.length, 6);
+  assert.equal((await b.json()).result.tools.length, 7);
   assert.ok(seen.every(h => /^[0-9a-f]{64}$/.test(h) && !h.includes("milan")));
 });
 
@@ -66,6 +66,12 @@ function memory() {
       const r = rows.get(k);
       if (!r || r.draft_revision !== revision) return false;
       rows.set(k, { ...r, document, draft_revision: revision + 1 });
+      return true;
+    },
+    renameDraft: async (k, name) => {
+      const r = rows.get(k);
+      if (!r) return false;
+      rows.set(k, { ...r, name });
       return true;
     },
     stats: async () => ({ flow_runs: 1, messages_sent: 2, comments_received: 3, comment_replies_sent: 4 }),

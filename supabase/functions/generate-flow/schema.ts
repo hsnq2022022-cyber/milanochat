@@ -25,6 +25,9 @@ export type LlmNode =
   | { id: string; type: "question"; data: { text: string; options: LlmOption[] } }
   | { id: string; type: "delay"; data: { seconds: number } }
   | { id: string; type: "condition"; data: { variable: string; operator: LlmOperator; value: string } }
+  | { id: string; type: "notify_staff"; data: { message: string } }
+  | { id: string; type: "transfer_to_agent"; data: { reason: string } }
+  | { id: string; type: "tag"; data: { tag: string } }
   | { id: string; type: "end" };
 export type LlmEdge = { source: string; target: string; sourceHandle: string };
 export type LlmFlow = { nodes: LlmNode[]; edges: LlmEdge[] };
@@ -41,13 +44,16 @@ Schema:
   - { "type": "question", "data": { "text": string (max ${TEXT_MAX}), "options": [ { "id": string, "label": string (max ${LABEL_MAX} chars) } ] (1..${LLM_MAX_OPTIONS}) } }
   - { "type": "delay", "data": { "seconds": integer 1..${DELAY_MAX_SECONDS} } }
   - { "type": "condition", "data": { "variable": string (letters, digits, _; e.g. "message"), "operator": "equals" | "contains" | "not_equals" | "exists", "value": string (max ${VALUE_MAX}; "" for exists) } }
+  - { "type": "notify_staff", "data": { "message": string (max ${VALUE_MAX} chars) } } sends an internal alert to staff (e.g. "طلب حجز جديد"). For booking/appointment flows, ALWAYS include a notify_staff step before the closing message/end.
+  - { "type": "transfer_to_agent", "data": { "reason": string (max ${VALUE_MAX} chars, optional) } } hands the conversation over to a human agent. Terminal step in the live engine: NO outgoing edges (put any message to the customer in a "message" step before it).
+  - { "type": "tag", "data": { "tag": string (max ${VALUE_MAX} chars) } } tags the contact (e.g. "booking_requested" or "مهتم_بالحجز").
   - { "type": "end" } (no data, no outgoing edges)
 - edges: array (0..${LLM_MAX_EDGES}) of { "source": node id, "target": node id, "sourceHandle": string }.
-  - trigger, message and delay use sourceHandle "next".
+  - trigger, message, delay, notify_staff and tag use sourceHandle "next".
   - question uses the option id as sourceHandle; every option needs exactly one edge.
   - condition uses "true" and "false"; both need an edge.
   - Never an edge into the trigger, never a self-loop, at most one edge per (source, sourceHandle).
-  - Every node must be reachable from the trigger and every path must end in an "end" node.
+  - Every node must be reachable from the trigger and every path must end in an "end" or "transfer_to_agent" node.
 - Write all user-facing text in the same language as the description. Plain text only: no HTML, no markdown, no links in labels or values.
 - Do not add positions or any other fields.`;
 
@@ -144,6 +150,12 @@ function readNode(raw: unknown, index: number): LlmNode {
         : cleanShort(data.value, `node${index}.value`, VALUE_MAX);
       return { id, type: "condition", data: { variable: variable as string, operator: op as LlmOperator, value } };
     }
+    case "notify_staff":
+      return { id, type: "notify_staff", data: { message: cleanShort(data.message, `node${index}.message`, VALUE_MAX) } };
+    case "transfer_to_agent":
+      return { id, type: "transfer_to_agent", data: { reason: data.reason === undefined || data.reason === null ? "" : cleanShort(data.reason, `node${index}.reason`, VALUE_MAX, true) } };
+    case "tag":
+      return { id, type: "tag", data: { tag: cleanShort(data.tag, `node${index}.tag`, VALUE_MAX) } };
     case "end":
       return { id, type: "end" };
     default:
@@ -153,10 +165,12 @@ function readNode(raw: unknown, index: number): LlmNode {
 
 function handlesOf(n: LlmNode): Set<string> {
   switch (n.type) {
-    case "trigger": case "message": case "delay": return new Set(["next"]);
+    case "trigger": case "message": case "delay":
+    case "notify_staff": case "tag":
+      return new Set(["next"]);
     case "question": return new Set(n.data.options.map(o => o.id));
     case "condition": return new Set(["true", "false"]);
-    case "end": return new Set();
+    case "transfer_to_agent": case "end": return new Set();
   }
 }
 

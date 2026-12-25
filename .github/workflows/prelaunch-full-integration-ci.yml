@@ -403,6 +403,9 @@ jobs:
           node --experimental-strip-types --test tests/flow-rich-actions-meta.test.ts
           node --experimental-strip-types --test tests/flow-outbox-ai-retry.test.ts
           node --experimental-strip-types --test tests/flow-internal-actions-ui.test.ts
+          # PR #302: explicitly execute the new Flow UX + Gemini generation regression suites before merge.
+          node --experimental-strip-types --test tests/flow-ux-phase1.test.ts
+          node --experimental-strip-types --test tests/flow-enhancements-phases2-5.test.ts
           node --experimental-strip-types --test src/flow/runtimeExtra.test.ts
           node --experimental-strip-types --test src/flow/runtimePlan.test.ts
           node --experimental-strip-types --test src/flow/aiMetricsGate.test.ts

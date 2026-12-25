@@ -4,7 +4,7 @@ import type { Connection, XYPosition } from "@xyflow/react";
 // CSS only (no JS): kept here, before the skin, so the skin's overrides keep winning.
 import "@xyflow/react/dist/style.css";
 import "../flow/flowSkin.css";
-import { ArrowRight, Plus, Play, Save, Upload, Download, Undo2, Redo2, LayoutGrid, Trash2, AlertTriangle, CheckCircle2, X, Copy, Send, Sparkles, MoreHorizontal, History, Cloud, Wand2, Unplug, Instagram, Facebook, MessageCircle } from "lucide-react";
+import { ArrowRight, Plus, Play, Save, Upload, Download, Undo2, Redo2, LayoutGrid, LayoutTemplate, Trash2, AlertTriangle, CheckCircle2, X, Copy, Send, Sparkles, MoreHorizontal, History, Cloud, Wand2, Unplug, Instagram, Facebook, MessageCircle } from "lucide-react";
 import NodeEditor from "../flow/NodeEditor";
 import StepListView, { ViewToggle } from "../flow/StepListView";
 import type { FlowViewMode } from "../flow/StepListView";
@@ -13,6 +13,7 @@ import FlowSimulator from "../flow/FlowSimulator";
 import CloudDraftPanel from "../flow/CloudDraftPanel";
 import FlowPublicationPanel from "../flow/FlowPublicationPanel";
 import FlowSwitcher from "../flow/FlowSwitcher";
+import TemplateGallery from "../flow/TemplateGallery";
 import AiFlowAssistant from "../flow/AiFlowAssistant";
 import { SKIN_COLOR, SKIN_ICON, skinHint } from "../flow/skin";
 import type { NodeIssueSummary } from "../flow/skin";
@@ -94,6 +95,7 @@ function Editor(){
   const [showPublications,setShowPublications]=useState<false|"publish"|"advanced">(false);
   const [showMore,setShowMore]=useState(false),[showAdvanced,setShowAdvanced]=useState(false);
   const moreRoot=useRef<HTMLDivElement>(null),moreButton=useRef<HTMLButtonElement>(null);
+  const [showTemplates,setShowTemplates]=useState(false);
   const [showAi,setShowAi]=useState(false),[aiPrompt,setAiPrompt]=useState<string|undefined>(undefined),[publishBlocked,setPublishBlocked]=useState(false);
   // Comment flows may target a Facebook Page account (server decides; UI hint only).
   // The local document describes the server flow only when serverKey===activeFlowId;
@@ -468,6 +470,7 @@ function Editor(){
                 {flows.map(f=><option key={f.id} value={f.id}>{f.id===activeFlowId?doc.name:f.doc.name}</option>)}
               </select>
               <button type="button" className="fs-more-item" onClick={createFromMenu}><Plus size={17} aria-hidden="true"/>{t("create")}</button>
+              <button type="button" data-testid="flow-templates" className="fs-more-item" onClick={runMenu(()=>setShowTemplates(true))}><LayoutTemplate size={17} aria-hidden="true"/>{language==="ar"?"معرض القوالب":"Templates"}</button>
               <button type="button" className="fs-more-item" onClick={blankFromMenu}><LayoutGrid size={17} aria-hidden="true"/>{t("blank")}</button>
               <button type="button" className="fs-more-item" onClick={duplicateFlow}><Copy size={17} aria-hidden="true"/>{t("duplicate")}</button>
               <button type="button" className="fs-more-item is-danger" disabled={flows.length<2} onClick={deleteFlow}><Trash2 size={17} aria-hidden="true"/>{t("delete")}</button>
@@ -688,6 +691,7 @@ function Editor(){
       </section>
       {selected&&<NodeEditor node={selected} language={language} capabilityNotice={capabilityGates.get(selected.id)?.text??null} onClose={()=>store().setSelected(null)}/>}
     </div>
+    {showTemplates&&<TemplateGallery language={language} platform={doc.nodes.find(n=>n.data.kind==="trigger")?.data.platform} onClose={()=>setShowTemplates(false)} onSelect={tplDoc=>{const id=store().createFlow(tplDoc.name,true);if(!id){setNotice(language==="ar"?"وصلت إلى الحد الأقصى لعدد التدفقات المحلية.":"Local flow limit reached.");return;}store().replace(tplDoc);setNotice(language==="ar"?"تم إنشاء مسودة جديدة من القالب دون استبدال تدفقاتك الحالية.":"Created a new draft from template without overwriting existing flows.");fitCanvas({padding:.2,maxZoom:1,duration:0},80);}}/>}
     {showAi&&<AiFlowAssistant key={aiPrompt??""} initialPrompt={aiPrompt} onClose={()=>setShowAi(false)} onApplied={message=>{setNotice(message);fitCanvas({padding:.2,maxZoom:1,duration:window.matchMedia?.("(prefers-reduced-motion: reduce)").matches?0:300},80);}}/>}
     {notice&&<div role="status" className="fs-toast" onClick={()=>setNotice("")}>{notice} ×</div>}
     <div className="fs-local-hint pointer-events-none hidden sm:block">{t("localOnly")}</div>
