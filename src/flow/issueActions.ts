@@ -3,6 +3,7 @@ import type { ContentBlock, FlowDocument, ValidationIssue } from "./model.ts";
 import { uuid } from "../lib/uuid.ts";
 import type { FlowLanguage } from "./uiLocale.ts";
 import { unsupportedText } from "./runtimeSupport.ts";
+import { formatFlowValidationReason } from "./validationMessages.ts";
 
 /**
  * Editor-side helpers for the issues list: plain-language text, "explain" prompt and the few SAFE,
@@ -45,8 +46,13 @@ const EN: Partial<Record<IssueKind, string>> = {
 const titleOf = (doc: FlowDocument, issue: ValidationIssue) =>
   (issue.nodeId && doc.nodes.find(n => n.id === issue.nodeId)?.data.title) || "";
 
-/** Text shown in the list: the validator's Arabic message, or a short English sentence for English UI. */
+const RAW_CODE_RE = /^(?:node\d+(?:\.[A-Za-z0-9_.]+)?:[a-z_]+|edge\d+:[a-z_]+|nodes:[a-z_]+|graph:[a-z_]+)$/;
+
+/** Text shown in the list: the validator's Arabic message, formatted code message, or English sentence. */
 export function issueText(issue: ValidationIssue, doc: FlowDocument, language: FlowLanguage): string {
+  if (RAW_CODE_RE.test(issue.message.trim())) {
+    return formatFlowValidationReason(issue.message, language);
+  }
   const en = language === "en" ? EN[issueKind(issue)] : undefined;
   if (!en) return issue.message;
   const title = titleOf(doc, issue);

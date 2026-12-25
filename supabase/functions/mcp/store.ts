@@ -11,6 +11,8 @@ export type Store = {
   insertDraft(flowKey: string, name: string, document: unknown): Promise<void>;
   /** false when the draft moved past `revision` (never overwrite a newer save). */
   updateDraft(flowKey: string, revision: number, document: unknown): Promise<boolean>;
+  /** Rename a draft without changing its flow_key. false when no matching draft exists. */
+  renameDraft(flowKey: string, name: string): Promise<boolean>;
   stats(sinceIso: string): Promise<{ flow_runs: number; messages_sent: number; comments_received: number; comment_replies_sent: number }>;
 };
 
@@ -52,6 +54,11 @@ export function supabaseStore(client: any, tenantId: string): Store {
     async updateDraft(flowKey, revision, document) {
       const row = await rows(drafts().update({ document, draft_revision: revision + 1, updated_at: new Date().toISOString() })
         .eq("tenant_id", tenantId).eq("flow_key", flowKey).eq("draft_revision", revision).select("draft_revision").maybeSingle());
+      return !!row;
+    },
+    async renameDraft(flowKey, name) {
+      const row = await rows(drafts().update({ name, updated_at: new Date().toISOString() })
+        .eq("tenant_id", tenantId).eq("flow_key", flowKey).select("flow_key").maybeSingle());
       return !!row;
     },
     async stats(since) {

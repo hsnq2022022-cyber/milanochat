@@ -48,6 +48,13 @@ function toNode(n: LlmNode, index: number, optionIds: Map<string, string>): Flow
         conditionField: n.data.variable, operator: n.data.operator,
         conditionValue: n.data.operator === "exists" ? "" : n.data.value,
       });
+    case "notify_staff":
+      return makeNode("action", position, { actionType: "notify", actionValue: n.data.message, title: "إشعار الموظفين" });
+    case "transfer_to_agent":
+      // Real engine (flowDurableIngress.ts) refuses non-empty actionValue on handoff.
+      return makeNode("action", position, { actionType: "handoff", actionValue: "", title: "تحويل لموظف" });
+    case "tag":
+      return makeNode("action", position, { actionType: "tag", actionValue: n.data.tag, title: "إضافة وسم" });
     case "end":
       return makeNode("end", position);
   }

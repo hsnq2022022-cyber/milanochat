@@ -12,6 +12,7 @@ import PostPicker from "./PostPicker";
 import {KEYWORD_RULES_AR} from "./postPickerHelpers";
 import type { FlowData, FlowNode, Choice, Platform } from "./model";
 import { useFlowStore } from "./store";
+import { safeDeleteNode } from "./safeDelete";
 import { cardSize, findOpenPosition } from "./layout";
 import { flowText, flowKindLabel } from "./uiLocale";
 import type { FlowLanguage } from "./uiLocale";
@@ -82,7 +83,13 @@ export default function NodeEditor({node,onClose,language="ar",capabilityNotice=
     saveOptions([...d.options,{id:uuid(),label:d.kind==="randomizer"?"فرع "+(d.options.length+1):"زر جديد",weight:d.kind==="randomizer"?0:undefined}]);
   };
   const duplicate=()=>{if(store.doc.nodes.length>=100)return;const preferred={x:node.position.x+cardSize(node).width+80,y:node.position.y+80};const n=makeNode(d.kind,preferred,{...d,options:d.options.map(o=>({...o,id:uuid()})),title:d.title+" (نسخة)"});store.addNode({...n,position:findOpenPosition(store.doc.nodes,n,preferred)});};
-  const remove=()=>{if(d.kind==="trigger"&&!window.confirm("حذف البداية سيجعل التدفق دون نقطة تشغيل. هل تريد المتابعة؟"))return;store.deleteNode(node.id);onClose();};
+  const remove=()=>{
+    const res=safeDeleteNode(store.doc,node.id);
+    if(!res.ok){setStatus(res.message[language]);return;}
+    store.replace(res.doc);
+    setStatus("");
+    onClose();
+  };
 
   const KindIcon=SKIN_ICON[d.kind];
   return <aside ref={sheet.sheetRef} dir={language==="ar"?"rtl":"ltr"} data-testid="step-settings-panel" role="complementary" aria-label={t("stepProps")}
@@ -250,8 +257,8 @@ export default function NodeEditor({node,onClose,language="ar",capabilityNotice=
         <h3 className="mb-2 text-xs font-semibold">التوصيلات الخارجة</h3>
         {store.doc.edges.filter(e=>e.source===node.id).map(e=><div className="mb-2 flex items-center justify-between gap-2 text-xs" key={e.id}><span className="min-w-0 truncate">{outputs(node).find(x=>x.id===e.sourceHandle)?.label||"التالي"} ← {store.doc.nodes.find(n=>n.id===e.target)?.data.title}</span><button className={btn} onClick={()=>store.deleteEdge(e.id)} aria-label="حذف الخط"><Trash2 size={14}/></button></div>)}
       </div>
-      <div className="mt-5 flex flex-wrap gap-2"><button className={btn} onClick={duplicate}><Copy size={14}/> نسخ</button><button className={btn+" text-red-300"} onClick={remove}><Trash2 size={14}/> حذف الخطوة</button>
-      <button className={btn} onClick={()=>{const ok=store.deleteNode(node.id,true);if(ok)onClose();}} disabled={store.doc.edges.filter(e=>e.source===node.id).length!==1||store.doc.edges.filter(e=>e.target===node.id).length!==1}>حذف مع إعادة التوصيل</button></div>
+      <div className="mt-5 flex flex-wrap gap-2"><button className={btn} onClick={duplicate}><Copy size={14}/> نسخ</button><button className={btn+" text-red-300"} data-testid="step-delete-btn" onClick={remove}><Trash2 size={14}/> حذف الخطوة</button>
+      <button className={btn} data-testid="step-delete-rewire-btn" onClick={remove} disabled={store.doc.edges.filter(e=>e.source===node.id).length!==1||store.doc.edges.filter(e=>e.target===node.id).length!==1}>حذف مع إعادة التوصيل</button></div>
     </div>}
     {!collapsed&&<div className="fs-insp-foot sticky bottom-0 p-3"><button className="fs-btn fs-btn-primary w-full" onClick={closePanel}><Check size={16}/> {t("done")}</button></div>}
   </aside>;

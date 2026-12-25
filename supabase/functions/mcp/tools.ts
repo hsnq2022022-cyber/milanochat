@@ -7,6 +7,7 @@ import { importFlow } from "../../../src/flow/model.ts";
 import { EDIT_OPS_MAX, parseEdit, parseEditContext } from "../generate-flow/edit.ts";
 import { SCHEMA_DESCRIPTION, validateLlmFlow } from "../generate-flow/schema.ts";
 import { toFrontendDocument } from "../generate-flow/convert.ts";
+import { formatFlowValidationReason } from "../../../src/flow/validationMessages.ts";
 import type { Store } from "./store.ts";
 export type { Store };
 
@@ -34,6 +35,9 @@ export const TOOLS = [
       "Steps cannot be deleted. Do not change fields marked lockTitle/lockText.",
     inputSchema: object({ flow_key: { type: "string" }, revision: { type: "integer" }, operations: { type: "array", maxItems: EDIT_OPS_MAX } },
       ["flow_key", "revision", "operations"]), annotations: write },
+  { name: "rename_flow_draft", description: "Rename a cloud draft while preserving its flow_key. Does not publish or change the live version.",
+    inputSchema: object({ flow_key: { type: "string" }, name: { type: "string", maxLength: 100 } }, ["flow_key", "name"]),
+    annotations: write },
 ] as const;
 
 class ToolError extends Error {}
@@ -52,7 +56,9 @@ async function run(name: string, args: Record<string, unknown>, store: Store): P
     case "get_account": return await store.account();
     case "list_flows": {
       const [drafts, live] = await Promise.all([store.drafts(), store.liveFlows()]);
-      return { drafts, live };
+      const nameByKey = new Map(drafts.map(d => [d.flow_key, d.name]));
+      const liveWithNames = live.map(f => ({ ...f, name: nameByKey.get(f.flow_key) ?? null }));
+      return { drafts, live: liveWithNames };
     }
     case "get_flow": {
       const { row, built } = await loadDraft(store, args.flow_key);
@@ -67,7 +73,7 @@ async function run(name: string, args: Record<string, unknown>, store: Store): P
       const title = typeof args.name === "string" ? args.name.replace(/[\u0000-\u001F\u007F]/g, "").trim() : "";
       if (!title || title.length > 100) fail("name must be 1..100 characters");
       const checked = validateLlmFlow({ nodes: args.nodes, edges: args.edges });
-      if (!checked.ok) return fail("Invalid flow: " + checked.reason);
+      if (!checked.ok) return fail("Invalid flow: " + formatFlowValidationReason(checked.reason, "en") + " (" + formatFlowValidationReason(checked.reason, "ar") + ")");
       const made = toFrontendDocument(checked.flow);
       if (!made.ok) return fail("Invalid flow: " + made.reason);
       if ((await store.drafts()).length >= MAX_DRAFTS) fail("Draft limit reached (" + MAX_DRAFTS + ")");
@@ -87,6 +93,14 @@ async function run(name: string, args: Record<string, unknown>, store: Store): P
       if (!out.ok) return fail("The change was refused: it does not fit this flow or adds errors");
       if (!await store.updateDraft(row.flow_key, row.draft_revision, out.doc)) fail("The draft changed. Call get_flow again.");
       return { flow_key: row.flow_key, revision: row.draft_revision + 1, changes: out.changes, note: "Draft only; the live flow is unchanged." };
+    }
+    case "rename_flow_draft": {
+      const key = flowKeyOf(args.flow_key);
+      const title = typeof args.name === "string" ? args.name.replace(/[\u0000-\u001F\u007F]/g, "").trim() : "";
+      if (!title || title.length > 100) fail("name must be 1..100 characters");
+      const ok = await store.renameDraft(key, title);
+      if (!ok) fail("No cloud draft with this flow_key");
+      return { flow_key: key, name: title, note: "Draft renamed; flow_key preserved." };
     }
     default: return fail("Unknown tool");
   }
