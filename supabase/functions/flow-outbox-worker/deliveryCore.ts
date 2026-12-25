@@ -1,4 +1,4 @@
-import {metaQuickReplies,messengerWebsiteButtons,instagramWebsiteButtons,genericQuestionCard,CARD_TITLE_MAX,
+import {metaQuickReplies,messengerWebsiteButtons,instagramWebsiteButtons,instagramPostbackButtons,genericQuestionCard,CARD_TITLE_MAX,
  metaGalleryTemplate,type GalleryCardRequest,type QuickOption,type WebOption} from "./flowRichActions.ts";
 import {GALLERY_TITLE_MAX,GALLERY_SUBTITLE_MAX} from "../../../src/flow/galleryQuestion.ts";
 import {isAllowedFlowImageUrl} from "./mediaPolicy.ts";
@@ -164,12 +164,14 @@ function valid(text:string,max:number){return typeof text==="string"&&text.lengt
  * unchanged. Call it ONCE on the raw text (a second pass is not guaranteed to
  * be a no-op for nested braces such as `{{{{x}}}}`).
  */
-export function deliveredText(input:Pick<ProviderRequest,"platform"|"text"|"websiteButtons">&
+export function deliveredText(input:Pick<ProviderRequest,"platform"|"text"|"websiteButtons"|"quickReplies">&
  {cardImageUrl?:string}):string{
  if(typeof input.text!=="string"||!hasPlaceholder(input.text))return input.text;
  const text=sanitizePlaceholders(input.text);
  if(input.cardImageUrl!==undefined)return clipChars(text,CARD_TITLE_MAX);
- return input.websiteButtons?
+ const instagramPostbacks=input.platform==="instagram"&&Array.isArray(input.quickReplies)&&
+  input.quickReplies.length>=1&&input.quickReplies.length<=3;
+ return input.websiteButtons||instagramPostbacks?
   clipChars(text,input.platform==="instagram"?640:80):clipUtf8Bytes(text,1000);
 }
 /**
@@ -240,6 +242,8 @@ export async function sendProviderMessage(input:ProviderRequest,perform:typeof f
    {attachment:{type:"image",payload:{url:input.imageUrl}}}:{text:input.text};
   if(gallery)message=metaGalleryTemplate(input.galleryCards,input.imageHost);
   else if(card)message=genericQuestionCard(input.text,input.cardImageUrl as string,input.quickReplies);
+  else if(input.quickReplies&&input.platform==="instagram"&&input.quickReplies.length<=3)
+   message=instagramPostbackButtons(input.text,input.quickReplies);
   else if(input.quickReplies) message={...message,quick_replies:metaQuickReplies(input.quickReplies,input.platform)};
   if(input.websiteButtons){
    // Instagram: button template (text <= 640, 1..3 web_url buttons).
