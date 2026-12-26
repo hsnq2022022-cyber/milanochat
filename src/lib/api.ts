@@ -259,7 +259,11 @@ async function dashSupabase<T>(token: string, path: string, init?: RequestInit):
         apikey: SUPABASE_ANON,
         authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ tenantId }),
+      body: JSON.stringify({
+        tenantId,
+        action: body.action === "mark_read" ? "mark_read" : "list",
+        ...(typeof body.outboxId === "string" ? { outboxId: body.outboxId } : {}),
+      }),
     });
     const result = await res.json().catch(() => ({}));
     if (res.status === 423) throw new Error("STAFF_INBOX_DISABLED");
