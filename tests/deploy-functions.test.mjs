@@ -15,7 +15,7 @@ const REF = "abcdefghijklmnopqrst";
 const EXPECTED = {
   "agent-prompt": false, "api": false, "channel-token-lifecycle": false, "channels": false, "conversation-previews": false,
   "create-payment": false, "flow-delivery-review": true, "flow-internal-worker": false,
-  "flow-outbox-worker": false, "flow-provisioning": true, "flow-publication": true, "flow-runtime-worker": false,
+  "flow-outbox-worker": false, "flow-provisioning": true, "flow-publication": true, "flow-runtime-worker": false, "flow-staff-inbox": false,
   "generate-flow": true, "img-proxy": false, "meta-auth": false, "milan-api": false,
   "salla-test-products": true, "salla-webhook": false, "wayl-webhook": false,
 };
@@ -70,11 +70,11 @@ const creds = {SUPABASE_PROJECT_REF: REF, SUPABASE_ACCESS_TOKEN: TOKEN};
 const noToken = (r) => assert.ok(!r.all.includes(TOKEN), "token leaked in output");
 const posts = () => requests.filter((q) => q.method === "POST");
 
-test("--list prints all 20 slugs with the verified verify_jwt map and makes no network call", async () => {
+test("--list prints all 21 slugs with the verified verify_jwt map and makes no network call", async () => {
   const r = await run(["--list"], creds);
   assert.equal(r.code, 0, r.all);
   const lines = r.stdout.trim().split("\n");
-  assert.equal(lines.length, 20);
+  assert.equal(lines.length, 21);
   assert.ok(lines.some((l) => l.startsWith("mcp\tverify_jwt=false\t")), "missing mcp=false (not live yet)");
   for (const [slug, v] of Object.entries(EXPECTED)) {
     assert.ok(lines.some((l) => l.startsWith(`${slug}\tverify_jwt=${v}\t`)), `missing ${slug}=${v}`);
@@ -93,7 +93,7 @@ test("ambiguous targets are rejected without any API call", async () => {
 });
 
 test("invalid and unknown slugs are rejected without any API call", async () => {
-  for (const slug of ["../milan-api", "Milan-API", "milan api", "milan-api;rm", "", "not-a-function", "flow-staff-inbox", "_shared"]) {
+  for (const slug of ["../milan-api", "Milan-API", "milan api", "milan-api;rm", "", "not-a-function", "flow-staff-inbox-x", "_shared"]) {
     const r = await run(["--only", slug], creds);
     assert.equal(r.code, 2, `${slug}: ${r.all}`);
     noToken(r);
@@ -193,7 +193,7 @@ const absentThenLive = (jwtAfter = false) => {
 };
 
 test("--first-deploy is refused for every slug except the allowlisted ones (no API call)", async () => {
-  for (const slug of Object.keys(EXPECTED).filter((s) => s !== CTL && s !== "flow-provisioning" && s !== "mcp").concat(["not-a-function", "tenant-admin"])) {
+  for (const slug of Object.keys(EXPECTED).filter((s) => s !== CTL && s !== "flow-provisioning" && s !== "flow-staff-inbox" && s !== "mcp").concat(["not-a-function", "tenant-admin"])) {
     const r = await run(["--only", slug, "--first-deploy"], creds);
     assert.equal(r.code, 2, `${slug}: ${r.all}`);
     noToken(r);
