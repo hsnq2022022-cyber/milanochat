@@ -246,7 +246,7 @@ async function dashSupabase<T>(token: string, path: string, init?: RequestInit):
     return result as T;
   }
 
-  // Read-only staff notification inbox: Edge function gated by FLOW_STAFF_INBOX_ENABLED
+  // Staff notification inbox: Edge function gated by FLOW_STAFF_INBOX_ENABLED
   // (423 = disabled). The client never queries flow_staff_notifications directly.
   if (path === "/api/dashboard/staff-inbox") {
     if (!token || token.split(".").length !== 3) throw new Error("يرجى تسجيل الدخول");
