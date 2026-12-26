@@ -1,7 +1,7 @@
 /**
- * FUTURE ONLY: owner/assigned-staff read-only notification inbox.
- * No deploy. Requires tenant_staff_memberships + flow_staff_notifications
- * migrations and independent rate-limit/security GO.
+ * Owner/assigned-staff notification inbox.
+ * Service-role access stays server-side; every notification query is scoped
+ * to the authenticated recipient and tenant.
  */
 import {createClient} from "npm:@supabase/supabase-js@2";
 const origin="https://hsnq2022022-cyber.github.io";
@@ -37,7 +37,12 @@ export async function handleStaffInbox(req:Request,factory:typeof createClient=c
  const body=payload&&typeof payload==="object"&&!Array.isArray(payload)?
   payload as Record<string,unknown>:null;
  const tenantId=body?.tenantId;
+ const action=body?.action??"list";
+ const outboxId=body?.outboxId;
  if(typeof tenantId!=="string"||!uuid.test(tenantId))return response({error:"Invalid tenant"},400);
+ if(action!=="list"&&action!=="mark_read")return response({error:"Invalid action"},400);
+ if(action==="mark_read"&&(typeof outboxId!=="string"||!uuid.test(outboxId)))
+  return response({error:"Invalid notification"},400);
  const sb=factory(url,key,{auth:{persistSession:false,autoRefreshToken:false}});
  const {data:auth,error:ae}=await sb.auth.getUser(bearer.slice(7));
  if(ae||!auth.user)return response({error:"Authentication required"},401);
@@ -46,7 +51,7 @@ export async function handleStaffInbox(req:Request,factory:typeof createClient=c
   .select("id,user_id").eq("id",tenantId).maybeSingle();
  if(te)return response({error:"Tenant lookup unavailable"},503);
  if(!tenant)return response({error:"Not authorized"},403);
- let isOwner=tenant.user_id===actor;
+ const isOwner=tenant.user_id===actor;
  if(!isOwner){
   const {data:membership,error:me}=await sb.from("tenant_staff_memberships")
    .select("role,status").eq("tenant_id",tenantId)
@@ -56,12 +61,27 @@ export async function handleStaffInbox(req:Request,factory:typeof createClient=c
     !["agent","admin"].includes(membership.role))
    return response({error:"Not authorized"},403);
  }
- // Service role is PRIVATE to the Edge server. Always filter both keys.
+ // Never update another recipient's notification, even with service-role access.
+ if(action==="mark_read"){
+  const {data:updated,error:ue}=await sb.from("flow_staff_notifications")
+   .update({status:"read"}).eq("tenant_id",tenantId)
+   .eq("recipient_user_id",actor).eq("outbox_id",outboxId)
+   .eq("status","queued").select("outbox_id").maybeSingle();
+  if(ue)return response({error:"Staff notification update unavailable"},503);
+  if(updated)return response({ok:true,status:"read"});
+  // Idempotency: a repeated request for an already-read item is still success.
+  const {data:existing,error:re}=await sb.from("flow_staff_notifications")
+   .select("status").eq("tenant_id",tenantId)
+   .eq("recipient_user_id",actor).eq("outbox_id",outboxId).maybeSingle();
+  if(re)return response({error:"Staff notification lookup unavailable"},503);
+  if(existing?.status==="read")return response({ok:true,status:"read"});
+  return response({error:"Notification not found"},404);
+ }
  const {data:items,error:ie}=await sb.from("flow_staff_notifications")
   .select("outbox_id,conversation_id,body,status,created_at")
   .eq("tenant_id",tenantId).eq("recipient_user_id",actor)
   .order("created_at",{ascending:false}).limit(50);
  if(ie)return response({error:"Staff inbox unavailable"},503);
- return response({items:items??[],readOnly:true});
+ return response({items:items??[]});
 }
 if(import.meta.main)Deno.serve((req)=>handleStaffInbox(req));

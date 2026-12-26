@@ -246,7 +246,7 @@ async function dashSupabase<T>(token: string, path: string, init?: RequestInit):
     return result as T;
   }
 
-  // Read-only staff notification inbox: Edge function gated by FLOW_STAFF_INBOX_ENABLED
+  // Staff notification inbox: Edge function gated by FLOW_STAFF_INBOX_ENABLED
   // (423 = disabled). The client never queries flow_staff_notifications directly.
   if (path === "/api/dashboard/staff-inbox") {
     if (!token || token.split(".").length !== 3) throw new Error("يرجى تسجيل الدخول");
@@ -259,7 +259,11 @@ async function dashSupabase<T>(token: string, path: string, init?: RequestInit):
         apikey: SUPABASE_ANON,
         authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ tenantId }),
+      body: JSON.stringify({
+        tenantId,
+        action: body.action === "mark_read" ? "mark_read" : "list",
+        ...(typeof body.outboxId === "string" ? { outboxId: body.outboxId } : {}),
+      }),
     });
     const result = await res.json().catch(() => ({}));
     if (res.status === 423) throw new Error("STAFF_INBOX_DISABLED");

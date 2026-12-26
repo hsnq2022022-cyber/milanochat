@@ -32,6 +32,10 @@ test("staff inbox uses only the edge function and handles 423",()=>{
  assert.doesNotMatch(inbox,/getSupabase|\.from\(/);
  assert.match(inbox,/صندوق إشعارات الموظفين غير مفعّل حاليًا/);
  assert.match(inbox,/لا توجد إشعارات للموظفين الآن/);
+ assert.match(inbox,/queued:"غير مقروء",read:"مقروء"/);
+ assert.match(inbox,/action:"mark_read"/);
+ assert.match(inbox,/تحديد كمقروء/);
+ assert.match(inbox,/n\.status==="queued"/);
  assert.match(settings,/<StaffInboxPanel token=\{token\} tenantId=\{summary\.tenantId\} \/>/);
 });
 test("delivery review renders flowInternal section separately with available/empty/unavailable states",()=>{

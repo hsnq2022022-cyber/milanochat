@@ -38,8 +38,9 @@ async function setup(page: Page, handlers: { review?: unknown; reviewNetworkErro
       return json(body.mode === "metrics" ? { events: { started: 3 }, periodDays: 30, truncated: false } : handlers.review);
     }
     if (u.pathname.endsWith("/flow-staff-inbox")) {
-      const inbox = handlers.inbox ?? { status: 200, body: { items: [], readOnly: true } };
-      return route.fulfill({ status: inbox.status, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(inbox.body) });
+      const inbox = handlers.inbox ?? { status: 200, body: { items: [] } };
+      const response = body.action === "mark_read" ? { ok: true, status: "read" } : inbox.body;
+      return route.fulfill({ status: inbox.status, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(response) });
     }
     if (u.pathname.endsWith("/flow-publication")) {
       // The publication-panel specs here exercise the operator-only panel (catalog, revisions, readiness).
@@ -241,6 +242,24 @@ test("staff inbox handles empty, disabled (423), forbidden and error states in A
     await expect(page.getByTestId("staff-inbox-panel").getByTestId(id)).toHaveText(text);
     await expect(page.getByTestId("staff-inbox-item")).toHaveCount(0);
   }
+});
+
+test("staff inbox marks only queued notifications as read", async ({ page }) => {
+  const outboxId = "33333333-3333-4333-8333-333333333333";
+  const calls = await setup(page, {
+    inbox: { status: 200, body: { items: [{
+      outbox_id: outboxId, conversation_id: null, body: "متابعة الطلب",
+      status: "queued", created_at: "2026-10-28T17:00:00Z",
+    }] } },
+  });
+  await page.goto("/milanochat/#/settings");
+  const item = page.getByTestId("staff-inbox-item");
+  await expect(item).toContainText("غير مقروء");
+  await item.getByTestId(`staff-inbox-mark-read-${outboxId}`).click();
+  await expect(item.getByTestId(`staff-inbox-status-${outboxId}`)).toHaveText("مقروء");
+  await expect(item.getByTestId(`staff-inbox-mark-read-${outboxId}`)).toHaveCount(0);
+  expect(calls.some(call => call.path.endsWith("/flow-staff-inbox") &&
+    call.body.action === "mark_read" && call.body.outboxId === outboxId)).toBe(true);
 });
 
 test("publication readiness warns when internal actions are required but not enabled", async ({ page }) => {
