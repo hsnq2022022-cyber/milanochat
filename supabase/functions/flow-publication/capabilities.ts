@@ -13,6 +13,9 @@ export type CapabilityReason=
  |"account_paused"|"account_not_approved"|"channel_not_supported"|"advanced_not_enabled"
  |"buttons_not_enabled"|"delay_not_enabled"|"internal_actions_not_enabled"|"media_not_enabled"
  |"ai_not_enabled"|"comments_not_enabled"|"not_supported"|"unavailable"
+ /** Which operator requirement is missing when `ops` fails (labels only: `available` is unchanged). */
+ |"ops_activation_not_ready"|"ops_ingress_off"|"ops_account_not_registered"|"ops_release_missing"
+ |"ops_outbox_off"|"ops_atomic_off"|"ops_key_missing"
  /** A real platform limit (WhatsApp / Facebook Messenger): this step kind has no live sender there. */
  |"platform_step_not_supported";
 export type CapabilityInputs={
@@ -57,6 +60,20 @@ const COMMENT:Capability[]=["comment_trigger","public_reply","private_reply"];
  */
 const MULTICHANNEL_UNSUPPORTED:Capability[]=["delay","internal_actions","ai_step","typed_question"];
 
+/**
+ * The FIRST missing `ops` requirement, in the order `ops` is evaluated. A label only:
+ * `ops` (and so every `available` / `canPublish` value) is computed exactly as before.
+ * "advanced_not_enabled" is unreachable here (ops false => one of these fails); kept as a guard.
+ */
+const OPS_ORDER:ReadonlyArray<readonly [keyof CapabilityInputs,CapabilityReason]>=[
+ ["activationReady","ops_activation_not_ready"],["durableIngress","ops_ingress_off"],
+ ["canaryMatched","ops_account_not_registered"],["operatorReleased","ops_release_missing"],
+ ["outboxEnabled","ops_outbox_off"],["atomicDebitReady","ops_atomic_off"],["encryptionConfigured","ops_key_missing"]];
+export function missingOpsReason(i:CapabilityInputs):CapabilityReason{
+ for(const [k,r] of OPS_ORDER)if(i[k]!==true)return r;
+ return "advanced_not_enabled";
+}
+
 export function capabilityAvailability(i:CapabilityInputs):CapabilityReport{
  const t=(v:unknown)=>v===true;
  const accountReady=t(i.tenantActive)&&t(i.accountActive)&&t(i.agentEnabled)&&t(i.autoReply);
@@ -81,14 +98,14 @@ export function capabilityAvailability(i:CapabilityInputs):CapabilityReport{
   else if(BASIC.includes(c))reason=production||testMode?null:"channel_not_supported";
   else if(COMMENT.includes(c))
    reason=i.platform==="whatsapp"?"channel_not_supported":
-    !t(i.commentAutomation)||!commentAuthorized?"comments_not_enabled":!ops?"advanced_not_enabled":null;
+    !t(i.commentAutomation)||!commentAuthorized?"comments_not_enabled":!ops?missingOpsReason(i):null;
   else{
    // Durable-only blocks: the activate action's `durable` gate (Instagram;
    // WhatsApp / Facebook under FLOW_MULTICHANNEL_ENABLED with their own limits).
    const flag=ADVANCED_FLAG[c];
    reason=!production?"channel_not_supported":
     multichannelPlatform&&MULTICHANNEL_UNSUPPORTED.includes(c)?"platform_step_not_supported":
-    !ops?"advanced_not_enabled":flag&&!t(i[flag])?FLAG_REASON[c]!:null;
+    !ops?missingOpsReason(i):flag&&!t(i[flag])?FLAG_REASON[c]!:null;
   }
   out[c]=entry(reason);
  }

@@ -6,7 +6,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {REASON_TEXT,UNAVAILABLE_BADGE,blockGate,accountNotice,reasonText,type CapabilityState}
+import {OPS_REQUIREMENT_NAMES,REASON_TEXT,UNAVAILABLE_BADGE,blockGate,accountNotice,reasonText,type CapabilityState}
  from "../src/flow/capabilityReasons.ts";
 import {parseCapabilities} from "../src/flow/capabilityReasons.ts";
 import {CAPABILITIES} from "../src/flow/requirements.ts";
@@ -24,9 +24,9 @@ const at=(kind:any,opts?:any)=>makeNode(kind,{x:0,y:0},opts).data;
 
 test("non-canary account: advanced blocks gated with plain reasons, basic blocks never",()=>{
  const s=ready();
- for(const k of ["delay","randomizer","goto"] as const)assert.equal(blockGate(at(k),s,ACC)?.reason,"advanced_not_enabled",k);
- assert.equal(blockGate(at("question"),s,ACC)?.reason,"advanced_not_enabled","button question");
- for(const t of ["tag","notify","handoff","ai","set_field"])assert.equal(blockGate(at("action",{actionType:t}),s,ACC)?.reason,"advanced_not_enabled",t);
+ for(const k of ["delay","randomizer","goto"] as const)assert.equal(blockGate(at(k),s,ACC)?.reason,"ops_account_not_registered",k);
+ assert.equal(blockGate(at("question"),s,ACC)?.reason,"ops_account_not_registered","button question");
+ for(const t of ["tag","notify","handoff","ai","set_field"])assert.equal(blockGate(at("action",{actionType:t}),s,ACC)?.reason,"ops_account_not_registered",t);
  assert.equal(blockGate(at("request"),s,ACC)?.reason,"http_request_not_supported");
  assert.equal(blockGate(at("message"),s,ACC),null);assert.equal(blockGate(at("condition"),s,ACC),null);
  assert.equal(blockGate(at("trigger"),s,ACC),null);assert.equal(blockGate(at("end"),s,ACC),null);
@@ -48,6 +48,8 @@ test("not loaded / failed / demo / other account: never gate, never claim",()=>{
  assert.equal(blockGate(at("delay"),null,ACC),null);
  for(const status of ["idle","loading","failed"] as const)
   assert.equal(blockGate(at("delay"),{status,accountId:ACC,platform:null,capabilities:null},ACC),null,status);
+ assert.equal(accountNotice({status:"failed",accountId:ACC,platform:null,capabilities:null},ACC),reasonText("unavailable"),"failed: honest notice");
+ assert.equal(accountNotice({status:"loading",accountId:ACC,platform:null,capabilities:null},ACC),null,"loading stays silent");
  assert.equal(blockGate(at("delay"),s,null),null,"no account (demo)");
  assert.equal(blockGate(at("delay"),s,OTHER),null,"another account's report never applies");
  assert.equal(blockGate(at("delay"),ready({canaryMatched:true},OTHER),ACC),null);
@@ -56,10 +58,10 @@ test("not loaded / failed / demo / other account: never gate, never claim",()=>{
  for(const r of [null,{ok:false},{ok:true},{ok:true,platform:"x",capabilities:{}},{ok:true,platform:"instagram",capabilities:[]}])
   assert.equal(parseCapabilities(ACC,r as any),null,JSON.stringify(r));
  const p=parseCapabilities(ACC,{ok:true,platform:"instagram",capabilities:{delay:{available:"yes",reason:"<b>"}}})!;
- assert.deepEqual(p.capabilities.delay,{available:false,reason:null});
+ assert.deepEqual(p.capabilities.delay,{available:false,reason:"unknown_reason"});
  assert.equal(p.capabilities.text,undefined);
- // missing entry -> unknown, treated as not gating account-wide
- assert.equal(blockGate(at("message"),p,ACC),null);
+ // missing entry -> capability_missing: gated (fail closed), never silently open
+ assert.equal(blockGate(at("message"),p,ACC)?.reason,"capability_missing");
 });
 
 test("account-wide reasons are one notice, not per-block disabling",()=>{
@@ -74,7 +76,7 @@ test("account-wide reasons are one notice, not per-block disabling",()=>{
 
 test("reason catalogue: plain Arabic for every code, no technical words",()=>{
  const codes=new Set(Object.keys(REASON_TEXT));
- for(const c of ["account_paused","account_not_approved","channel_not_supported","advanced_not_enabled","buttons_not_enabled",
+ for(const c of ["account_paused","account_not_approved","channel_not_supported","advanced_not_enabled","ops_activation_not_ready","ops_ingress_off","ops_account_not_registered","ops_release_missing","ops_outbox_off","ops_atomic_off","ops_key_missing","unknown_reason","capability_missing","buttons_not_enabled",
   "delay_not_enabled","internal_actions_not_enabled","media_not_enabled","ai_not_enabled","comments_not_enabled","not_supported","unavailable",
   "malformed_document","unknown_block","trigger_not_supported","trigger_channel_mismatch","pdf_not_supported","number_question_not_supported",
   "http_request_not_supported","content_blocks_not_supported","legacy_image_not_supported","button_action_not_supported",
@@ -87,14 +89,15 @@ test("reason catalogue: plain Arabic for every code, no technical words",()=>{
   for(const e of Object.values(capabilityAvailability(v as any).capabilities))if(e.reason)emitted.add(e.reason);
  for(const r of emitted)assert.ok(codes.has(r),r);
  const FORBIDDEN=/engine|revision|canary|operator|flag|worker|durable|runtime|readiness|\bv[2-4]\b|محرك|إصدار|الإصدار|تجريبي|مشغّل|العامل|العمال|كناري|Outbox|ingress/i;
+ const strip=(x:string)=>OPS_REQUIREMENT_NAMES.reduce((a,n)=>a.split(n).join(""),x);
  for(const [code,t] of Object.entries(REASON_TEXT)){
-  assert.match(t.ar,/[؀-ۿ]/,code);assert.doesNotMatch(t.ar,FORBIDDEN,code);
+  assert.match(t.ar,/[؀-ۿ]/,code);assert.doesNotMatch(strip(t.ar),FORBIDDEN,code);
  }
  assert.doesNotMatch(UNAVAILABLE_BADGE.ar,FORBIDDEN);
  // New customer-facing strings in the editor wiring carry no technical words either.
  const ui=readFileSync("src/pages/FlowBuilder.tsx","utf8"),panel=readFileSync("src/flow/NodeEditor.tsx","utf8");
  const notice=panel.slice(panel.indexOf("step-capability-notice"),panel.indexOf("step-capability-notice")+400);
- assert.doesNotMatch(notice,FORBIDDEN);
+ assert.doesNotMatch(strip(notice),FORBIDDEN);
  const palette=ui.slice(ui.indexOf("Unavailable for this account"),ui.indexOf("ACTION_PRESETS.map"));
  assert.match(palette,/aria-disabled=\{gate\?true:undefined\}/);
  assert.match(palette,/if\(gate\)\{setNotice\(gate\.text\);return;\}/,"a disabled block is never added");

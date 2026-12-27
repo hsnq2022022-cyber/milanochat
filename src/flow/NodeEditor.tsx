@@ -116,7 +116,7 @@ export default function NodeEditor({node,onClose,language="ar",capabilityNotice=
     {!collapsed&&<div className="fs-insp-body min-h-0 flex-1 overflow-y-auto px-4 pb-6">
       {capabilityNotice&&<p role="note" data-testid="step-capability-notice"
         className="mt-3 rounded-lg border border-[#E5B54B]/60 bg-[#3A2F12] p-3 text-xs leading-6 text-[#F5D99C]">
-        <strong>{language==="ar"?"غير متاح لحسابك: ":"Not available: "}</strong>{capabilityNotice}</p>}
+        <strong>{language==="ar"?"سبب القفل: ":"Why it is locked: "}</strong>{capabilityNotice}</p>}
       {d.kind!=="trigger"&&<><label className={section}>{t("title")}</label><input className={input} value={d.title} maxLength={90} onChange={e=>edit({title:e.target.value})}/></>}
       {d.kind==="trigger"&&<>
         <label className={section}>{t("channel")}</label>

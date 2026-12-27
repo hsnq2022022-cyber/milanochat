@@ -110,3 +110,23 @@ test("capabilities failure: nothing ACCOUNT-gated, no badge, no claim (only the 
   await expect(page.getByTestId("add-step-menu").locator('[data-testid^="pal-gate-"]')).toHaveCount(1);
   await expect(page.getByTestId("pal-gate-request")).toBeVisible();
 });
+
+test("existing flow with a locked step (ops requirement missing) loads, edits and saves; the notice names the requirement", async ({ page }) => {
+  await preloadDelay(page);
+  const caps = Object.fromEntries(Object.entries(nonCanary).map(([k, v]: any) => [k, v.reason === "advanced_not_enabled" ? { available: false, reason: "ops_activation_not_ready" } : v]));
+  const calls = await mock(page, caps);
+  await page.goto("/milanochat/#/flows");
+  const delay = page.locator('.fs-node[data-kind="delay"]');
+  await expect(delay).toBeVisible();
+  await delay.click();
+  await expect(page.getByTestId("step-capability-notice")).toContainText("FLOW_DURABLE_ACTIVATION_READY");
+  // The locked step is still fully editable.
+  const value = page.locator('input[type="number"]').first();
+  await value.fill("7");
+  await expect.poll(() => page.evaluate(() => {
+    const d = JSON.parse(localStorage.getItem("social_flow_reactflow_v3") || "{}");
+    const n = (d.nodes || []).find((x: any) => x.data?.kind === "delay");
+    return n ? n.data.delayValue : null;
+  })).toBe(7);
+  expect(calls.some((c) => c.action === "capabilities")).toBe(true);
+});

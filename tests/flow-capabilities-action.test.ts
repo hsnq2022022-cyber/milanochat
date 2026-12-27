@@ -57,7 +57,7 @@ test("capabilities: canary account with every flag on -> all supported blocks av
  const other=avail(await s.call({action:"capabilities",accountId:A.a2,flowKey:"default"},"jwt-a",ALL_ON));
  for(const c of ["trigger_message","keyword_trigger","message_scope","text","conditions"])assert.equal(other[c],"ok",c);
  for(const c of ["delay","buttons","website_buttons","internal_actions","media_image","ai_step","typed_question","variables","randomizer","goto","multi_step","comment_trigger"])
-  assert.equal(other[c],"advanced_not_enabled",c);
+  assert.equal(other[c],"ops_account_not_registered",c);
 });
 
 test("capabilities: exact per-flag reasons, approvals, paused account, channels",async()=>{
@@ -71,7 +71,7 @@ test("capabilities: exact per-flag reasons, approvals, paused account, channels"
  const noButtons=avail(await s.call({action:"capabilities",accountId:A.a,flowKey:"default"},"jwt-a",{...PROD_ENV,FLOW_RICH_BUTTONS_ENABLED:undefined}));
  assert.equal(noButtons.buttons,"buttons_not_enabled");assert.equal(noButtons.website_buttons,"buttons_not_enabled");
  const off=avail(await s.call({action:"capabilities",accountId:A.a,flowKey:"default"},"jwt-a",{}));
- assert.equal(off.text,"ok");assert.equal(off.delay,"advanced_not_enabled");assert.equal(off.comment_trigger,"comments_not_enabled");
+ assert.equal(off.text,"ok");assert.equal(off.delay,"ops_activation_not_ready");assert.equal(off.comment_trigger,"comments_not_enabled");
  // media needs BOTH the capability set and the send flag
  const halfMedia=avail(await s.call({action:"capabilities",accountId:A.a,flowKey:"default"},"jwt-a",{...PROD_ENV,FLOW_MEDIA_SEND_ENABLED:"true"}));
  assert.equal(halfMedia.media_image,"media_not_enabled");
@@ -90,9 +90,9 @@ test("capabilities: exact per-flag reasons, approvals, paused account, channels"
  const f1=avail(await fbUnregistered.call({action:"capabilities",accountId:A.a2,flowKey:"default"},"jwt-a",ALL_ON));
  assert.equal(f1.text,"ok","basic V2 set on Facebook with the multichannel flag");
  assert.equal(f1.delay,"platform_step_not_supported");
- assert.equal(f1.buttons,"advanced_not_enabled","ADR-012: no registry row for the account");
- assert.equal(f1.media_image,"advanced_not_enabled");
- assert.equal(f1.comment_trigger,"advanced_not_enabled","ADR-012: no registry row for the account");
+ assert.equal(f1.buttons,"ops_account_not_registered","ADR-012: no registry row for the account");
+ assert.equal(f1.media_image,"ops_account_not_registered");
+ assert.equal(f1.comment_trigger,"ops_account_not_registered","ADR-012: no registry row for the account");
  const f2=avail(await fb.call({action:"capabilities",accountId:A.a2,flowKey:"default"},"jwt-a",{...ALL_ON,FLOW_DURABLE_CANARY_ACCOUNT_ID:A.a2}));
  assert.equal(f2.comment_trigger,"ok");
  for(const c of ["text","buttons","website_buttons","media_image","conditions","variables","randomizer","goto","multi_step","keyword_trigger","message_scope"])
@@ -173,7 +173,7 @@ test("capabilities: scoping, fail-closed reads, no env names/values, no mutation
  assert.equal((await s.call({action:"capabilities",accountId:"not-a-uuid",flowKey:"default"},"jwt-a",ALL_ON)).status,400);
  // Tenant B's own canary-less account: its own result only.
  const b=await s.call({action:"capabilities",accountId:A.b,flowKey:"default",tenantId:T.a},"jwt-b",ALL_ON);
- assert.equal(b.status,200);assert.equal(b.body.capabilities.delay.reason,"advanced_not_enabled");
+ assert.equal(b.status,200);assert.equal(b.body.capabilities.delay.reason,"ops_account_not_registered");
  for(const l of s.log.filter(l=>l.table==="automation_flow_tenant_switches"))assert.ok([T.a,T.b].includes(l.filters!.tenant_id as string));
  const bReads=s.log.slice(-6).filter(l=>l.filters&&"tenant_id" in l.filters&&l.table!=="channel_accounts");
  for(const l of bReads)assert.equal(l.filters!.tenant_id,T.b);

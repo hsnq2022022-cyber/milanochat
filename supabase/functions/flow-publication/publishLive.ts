@@ -1,8 +1,10 @@
 /**
  * PURE response helpers for the flow-publication `publish_live` action.
  * Customer fields carry only a stable reason code and a short Arabic sentence:
- * never env/flag names, engine names, internal error text, ids or readiness
- * details. The revision number is returned separately by the caller.
+ * never engine names, internal error text, ids or readiness details. The ONLY
+ * technical strings allowed are the six operator-requirement NAMES in the ops_*
+ * messages below (names, never values or secrets; owner decision 2026-12-27).
+ * The revision number is returned separately by the caller.
  */
 import type {ActivationGateResult} from "./activationGates.ts";
 import {REGISTRY_MISSING_CODE,REGISTRY_ANOTHER_ACCOUNT_CODE,REGISTRY_UNAVAILABLE_CODE} from "./registryGate.ts";
@@ -13,11 +15,13 @@ export type NotLiveReason=
  |"registry_missing"|"registry_other_account"|"registry_unavailable"
  // Specific refinements of "not_enabled" (specificNotLiveReason): what exactly is unavailable.
  |"not_approved"|"channel_off"|"advanced_off"|"buttons_off"|"delay_off"|"internal_actions_off"
- |"media_off"|"ai_off"|"comments_off"|"channel_step_unsupported"|"channel_limits";
+ |"media_off"|"ai_off"|"comments_off"|"channel_step_unsupported"|"channel_limits"
+ // The operator requirement that is missing for advanced steps (first one missing; see capabilities.ts).
+ |"ops_activation_off"|"ops_ingress_off"|"ops_registry_off"|"ops_release_off"|"ops_outbox_off"|"ops_atomic_off"|"ops_key_off";
 
 export const NOT_LIVE_MESSAGES:Record<NotLiveReason,string>={
  account_paused:"تم حفظ التدفق، لكنه غير مفعّل لأن الحساب متوقف حالياً.",
- not_enabled:"تم حفظ التدفق، لكنه غير مفعّل لأن بعض ميزاته غير متاحة لحسابك بعد.",
+ not_enabled:"تم حفظ التدفق، لكنه غير مفعّل لأن بعض ميزاته أو متطلبات تشغيله غير متاحة لحسابك بعد.",
  unsupported_feature:"تم حفظ التدفق، لكنه غير مفعّل لأنه يحتوي على خطوات غير مدعومة.",
  settings_incomplete:"تم حفظ التدفق، لكنه غير مفعّل لأن نطاق الرسائل في بدايته غير محدد.",
  switch_off:"تم حفظ التدفق، لكن التشغيل التلقائي متوقف حالياً لذلك لم يُفعّل.",
@@ -38,7 +42,15 @@ export const NOT_LIVE_MESSAGES:Record<NotLiveReason,string>={
  ai_off:"تم حفظ التدفق، لكنه غير مفعّل لأن الرد الذكي داخل التدفق غير مفعّل بعد.",
  comments_off:"تم حفظ التدفق، لكنه غير مفعّل لأن الرد على التعليقات غير مفعّل بعد.",
  channel_step_unsupported:"تم حفظ التدفق، لكنه غير مفعّل لأن بعض خطواته لا تعمل على هذه القناة.",
- channel_limits:"تم حفظ التدفق، لكنه غير مفعّل لأن بعض خطواته لا تعمل بشكلها الحالي على هذه القناة."
+ channel_limits:"تم حفظ التدفق، لكنه غير مفعّل لأن بعض خطواته لا تعمل بشكلها الحالي على هذه القناة.",
+ // Operator requirements (names only; wrapped in bidi isolates).
+ ops_activation_off:"تم حفظ التدفق، لكنه غير مفعّل: متطلب التفعيل غير مُهيّأ (\u2066FLOW_DURABLE_ACTIVATION_READY\u2069).",
+ ops_ingress_off:"تم حفظ التدفق، لكنه غير مفعّل: استقبال رسائل المسار المتقدم غير مفعّل (\u2066FLOW_DURABLE_INGRESS_ENABLED\u2069).",
+ ops_registry_off:"تم حفظ التدفق، لكنه غير مفعّل: الحساب غير مسجّل بعد لدى الإدارة للمسارات المتقدمة.",
+ ops_release_off:"تم حفظ التدفق، لكنه غير مفعّل: إذن التشغيل غير مُعتمد (\u2066FLOW_WORKERS_OPERATOR_RELEASE\u2069).",
+ ops_outbox_off:"تم حفظ التدفق، لكنه غير مفعّل: إرسال الردود المتقدمة غير مفعّل (\u2066FLOW_OUTBOX_SEND_ENABLED\u2069).",
+ ops_atomic_off:"تم حفظ التدفق، لكنه غير مفعّل: خصم الرصيد الذري غير جاهز (\u2066FLOW_ATOMIC_CONSUME_READY\u2069).",
+ ops_key_off:"تم حفظ التدفق، لكنه غير مفعّل: مفتاح التشفير غير مُهيّأ (\u2066FIELD_ENCRYPTION_KEY\u2069)."
 };
 
 /** Capability reason code (capabilities.ts) -> the specific publish_live reason. */
@@ -46,7 +58,9 @@ const CAPABILITY_NOT_LIVE:Record<string,NotLiveReason>={
  account_not_approved:"not_approved",channel_not_supported:"channel_off",advanced_not_enabled:"advanced_off",
  buttons_not_enabled:"buttons_off",delay_not_enabled:"delay_off",internal_actions_not_enabled:"internal_actions_off",
  media_not_enabled:"media_off",ai_not_enabled:"ai_off",comments_not_enabled:"comments_off",
- platform_step_not_supported:"channel_step_unsupported"
+ platform_step_not_supported:"channel_step_unsupported",
+ ops_activation_not_ready:"ops_activation_off",ops_ingress_off:"ops_ingress_off",ops_account_not_registered:"ops_registry_off",
+ ops_release_missing:"ops_release_off",ops_outbox_off:"ops_outbox_off",ops_atomic_off:"ops_atomic_off",ops_key_missing:"ops_key_off"
 };
 
 /**

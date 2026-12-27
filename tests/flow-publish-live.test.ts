@@ -98,7 +98,7 @@ test("gate blocked: saved_not_live with the saved revision, no activation RPC",a
   {name:"switch off",s:server({tenantSwitch:{enabled:false,production_approved:true}}),env:{},reason:"not_approved"},
   {name:"paused",s:server({accountPatch:{[A.a]:{auto_reply:false}}}),reason:"account_paused"},
   {name:"switches unreadable",s:server({failTables:["automation_flow_global_switch"]}),reason:"unavailable"},
-  {name:"advanced not enabled",s:server({}),env:{},doc:delayFlowDoc(),reason:"advanced_off"},
+  {name:"advanced not enabled",s:server({}),env:{},doc:delayFlowDoc(),reason:"ops_activation_off"},
   {name:"delay flag off",s:server({}),env:{...PROD_ENV,FLOW_DURABLE_SCHEDULER_ENABLED:undefined},doc:delayFlowDoc(),reason:"delay_off"},
   {name:"scope required",s:server({}),env:{...PROD_ENV,FLOW_MESSAGE_SCOPE_REQUIRED:"true"},reason:"settings_incomplete"},
  ];
@@ -247,7 +247,7 @@ test("customer fields never carry internal strings",async()=>{
  }
  assert.deepEqual([...new Set(bodies.map(b=>b.reason))].sort(),
   ["account_paused","not_approved","settings_incomplete","unavailable"]);
- for(const m of Object.values(NOT_LIVE_MESSAGES))assert.ok(!/[A-Za-z0-9]/.test(m)&&m.length<90,m);
+ for(const [k,m] of Object.entries(NOT_LIVE_MESSAGES))if(!k.startsWith("ops_"))assert.ok(!/[A-Za-z0-9]/.test(m)&&m.length<90,m);
 });
 
 test("notLiveReason: one pure mapping, unknown -> not_live_unknown",()=>{
@@ -354,7 +354,16 @@ test("specificNotLiveReason: generic not_enabled refined from the capability rep
   ["comments_not_enabled","comments_off"],["platform_step_not_supported","channel_step_unsupported"]] as const)
   assert.equal(specificNotLiveReason([{reason:code},{reason:"media_not_enabled"}]),reason,code);
  assert.equal(specificNotLiveReason([{reason:"something_new"}]),null);
- for(const m of Object.values(NOT_LIVE_MESSAGES))assert.ok(/[؀-ۿ]/.test(m)&&!/[A-Za-z0-9]/.test(m)&&m.length<90,m);
+ for(const [k,m] of Object.entries(NOT_LIVE_MESSAGES)){
+  if(k.startsWith("ops_")){ // owner decision: only the six requirement NAMES may appear
+   const rest=m.replace(/FLOW_[A-Z_]+|FIELD_ENCRYPTION_KEY/g,"");
+   assert.ok(/[؀-ۿ]/.test(m)&&!/[A-Za-z0-9]/.test(rest)&&m.length<160,m);
+   assert.ok((m.match(/FLOW_[A-Z_]+|FIELD_ENCRYPTION_KEY/g)||[]).every(n=>["FLOW_DURABLE_ACTIVATION_READY","FLOW_DURABLE_INGRESS_ENABLED","FLOW_WORKERS_OPERATOR_RELEASE","FLOW_OUTBOX_SEND_ENABLED","FLOW_ATOMIC_CONSUME_READY","FIELD_ENCRYPTION_KEY"].includes(n)),m);
+  }else assert.ok(/[؀-ۿ]/.test(m)&&!/[A-Za-z0-9]/.test(m)&&m.length<90,m);
+ }
+ for(const [c,r] of [["ops_activation_not_ready","ops_activation_off"],["ops_ingress_off","ops_ingress_off"],["ops_account_not_registered","ops_registry_off"],
+  ["ops_release_missing","ops_release_off"],["ops_outbox_off","ops_outbox_off"],["ops_atomic_off","ops_atomic_off"],["ops_key_missing","ops_key_off"]] as const)
+  assert.equal(specificNotLiveReason([{reason:c}]),r,c);
 });
 
 test("publish_live: images on Instagram with media off -> the specific image reason, never the generic sentence",async()=>{

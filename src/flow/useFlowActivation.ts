@@ -228,7 +228,7 @@ export function useFlowActivation(flowKey:string,refreshToken:unknown,commentPla
    const on=r.activation?.is_active===true;
    const activeRevision=on?r.activation!.revision:null;
    const allowed=accountCanActivate(acc,serverKey===flowKey?commentPlatform:null);
-   const reasons=[catalogNote,on?runtimeNote:"",on||allowed?"":"التفعيل غير متاح لحسابك حاليًا؛ يلزم موافقة الخادم والإدارة."].filter(Boolean);
+   const reasons=[catalogNote,on?runtimeNote:"",on||allowed?"":"التفعيل غير متاح لحسابك حاليًا: الحساب أو الرد التلقائي متوقف، أو لم تُعتمد الردود الآلية لمتجرك بعد."].filter(Boolean);
    setState(s=>({...s,phase:"ready",active:on,revision:activeRevision,
     canActivate:allowed,serverKey,latestRevision,activeRevision,
     canUpdate:on&&latestRevision!==null&&activeRevision!==null&&latestRevision>activeRevision,

@@ -10,12 +10,31 @@ import {CAPABILITIES,nodeRequirements,type Availability,type Capability,type Pro
 import {UNSUPPORTED_TEXT} from "./runtimeSupport.ts";
 
 type Text={ar:string;en:string};
+/**
+ * Operator requirement NAMES shown by the ops_* reasons below (names only: never values or secrets).
+ * Wrapped in bidi isolates so the Latin name stays intact inside Arabic text.
+ */
+export const OPS_REQUIREMENT_NAMES=["FLOW_DURABLE_ACTIVATION_READY","FLOW_DURABLE_INGRESS_ENABLED","FLOW_WORKERS_OPERATOR_RELEASE",
+ "FLOW_OUTBOX_SEND_ENABLED","FLOW_ATOMIC_CONSUME_READY","FIELD_ENCRYPTION_KEY"] as const;
+const nm=(n:typeof OPS_REQUIREMENT_NAMES[number])=>"\u2066"+n+"\u2069";
+const OPS_HEAD="هذه الميزة غير متاحة لحسابك حاليًا: ";
 export const REASON_TEXT:Record<string,Text>={
  ...UNSUPPORTED_TEXT, // structural reasons: one shared source (runtimeSupport.ts)
  account_paused:{ar:"حسابك أو الرد التلقائي متوقف حاليًا، لذلك لن تعمل هذه الخطوة حتى يُعاد تشغيله.",en:"The account or auto reply is paused."},
  account_not_approved:{ar:"الردود الآلية غير مفعّلة لحسابك بعد. يمكنك الاستمرار في تصميم التدفق وحفظه.",en:"Automation is not approved for this account yet."},
  channel_not_supported:{ar:"هذه الخطوة غير متاحة على هذه القناة حاليًا.",en:"Not available on this channel."},
  advanced_not_enabled:{ar:"هذه الميزة غير متاحة لحسابك حاليًا. يمكنك استخدام الرسائل النصية والشروط البسيطة.",en:"Advanced steps are not enabled for this account."},
+ // Advanced steps are locked because ONE operator requirement is missing: the text names it (the first one missing).
+ ops_activation_not_ready:{ar:OPS_HEAD+"متطلب التفعيل غير مُهيّأ ("+nm("FLOW_DURABLE_ACTIVATION_READY")+").",en:"Missing requirement: FLOW_DURABLE_ACTIVATION_READY."},
+ ops_ingress_off:{ar:OPS_HEAD+"استقبال رسائل المسار المتقدم غير مفعّل ("+nm("FLOW_DURABLE_INGRESS_ENABLED")+").",en:"Missing requirement: FLOW_DURABLE_INGRESS_ENABLED."},
+ ops_account_not_registered:{ar:OPS_HEAD+"الحساب غير مسجّل بعد لدى الإدارة للمسارات المتقدمة.",en:"This account is not registered for advanced flows."},
+ ops_release_missing:{ar:OPS_HEAD+"إذن التشغيل غير مُعتمد ("+nm("FLOW_WORKERS_OPERATOR_RELEASE")+").",en:"Missing requirement: FLOW_WORKERS_OPERATOR_RELEASE."},
+ ops_outbox_off:{ar:OPS_HEAD+"إرسال الردود المتقدمة غير مفعّل ("+nm("FLOW_OUTBOX_SEND_ENABLED")+").",en:"Missing requirement: FLOW_OUTBOX_SEND_ENABLED."},
+ ops_atomic_off:{ar:OPS_HEAD+"خصم الرصيد الذري غير جاهز ("+nm("FLOW_ATOMIC_CONSUME_READY")+").",en:"Missing requirement: FLOW_ATOMIC_CONSUME_READY."},
+ ops_key_missing:{ar:OPS_HEAD+"مفتاح التشفير غير مُهيّأ ("+nm("FIELD_ENCRYPTION_KEY")+").",en:"Missing requirement: FIELD_ENCRYPTION_KEY."},
+ // Never silently swallowed: the server's answer was incomplete or malformed.
+ unknown_reason:{ar:"تعذر تحديد سبب عدم توفر هذه الخطوة لحسابك حاليًا.",en:"The reason this step is unavailable could not be determined."},
+ capability_missing:{ar:"لم يصل من الخادم حالة هذه الخطوة لحسابك، لذلك لا يمكن تأكيد توفرها.",en:"The server returned no status for this step."},
  buttons_not_enabled:{ar:"الأزرار غير متاحة لحسابك حاليًا.",en:"Buttons are not enabled."},
  delay_not_enabled:{ar:"الانتظار قبل الرسالة التالية غير متاح لحسابك حاليًا.",en:"Delays are not enabled."},
  internal_actions_not_enabled:{ar:"الوسوم وتنبيه الفريق وتحويل المحادثة لموظف غير متاحة لحسابك حاليًا.",en:"Tag/notify/handoff are not enabled."},
@@ -59,7 +78,9 @@ export function blockGate(data:unknown,state:CapabilityState|null|undefined,acco
  for(const c of req.capabilities){
   const a=state.capabilities[c];
   if(a&&a.available===true)continue;
-  const reason=a&&typeof a.reason==="string"?a.reason:"unavailable";
+  // An absent entry or a reason the parser could not read is shown as such (palette/editor display only);
+  // it used to become "unavailable", which is skipped below, so the step looked allowed.
+  const reason=!a?"capability_missing":typeof a.reason==="string"?a.reason:"unknown_reason";
   if(ACCOUNT_LEVEL.has(reason))continue;
   return {reason,text:reasonText(reason,en),capability:c};
  }
@@ -67,6 +88,8 @@ export function blockGate(data:unknown,state:CapabilityState|null|undefined,acco
 }
 /** One account-wide notice (account paused / not approved / channel), else null. */
 export function accountNotice(state:CapabilityState|null|undefined,accountId:string|null,en=false):string|null{
+ // A failed check is stated once (never a per-step lock or claim). loading stays silent: it is momentary.
+ if(state&&state.status==="failed"&&accountId&&state.accountId===accountId)return reasonText("unavailable",en);
  if(!state||state.status!=="ready"||state.accountId!==accountId)return null;
  const r=state.capabilities.text?.reason;
  return r&&ACCOUNT_LEVEL.has(r)&&r!=="unavailable"?reasonText(r,en):null;
@@ -85,7 +108,9 @@ export function parseCapabilities(accountId:string,reply:{ok?:boolean;platform?:
   const e=(raw as Record<string,unknown>)[c];
   if(!e||typeof e!=="object")continue;
   const {available,reason}=e as {available?:unknown;reason?:unknown};
-  caps[c]={available:available===true,reason:typeof reason==="string"&&/^[a-z_]{1,40}$/.test(reason)?reason:null};
+  const ok=available===true;
+  const readable=typeof reason==="string"&&/^[a-z_]{1,40}$/.test(reason);
+  caps[c]={available:ok,reason:ok?(readable?reason:null):(readable?reason:"unknown_reason")};
  }
  return {status:"ready",accountId,platform:p as ProviderPlatform,capabilities:caps};
 }
