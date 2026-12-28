@@ -24,7 +24,7 @@ import {evaluateActivationGates} from "./activationGates.ts";
 import {durableRegistryStatus,durableRuntimeAccepts,REGISTRY_MESSAGES} from "./registryGate.ts";
 import {activeFlowRuntimeNotes} from "./activeRuntimeStatus.ts";
 import {deriveRequirements} from "../../../src/flow/requirements.ts";
-import {notLiveReason,savedNotLive,registryCodeOf,specificNotLiveReason} from "./publishLive.ts";
+import {notLiveReason,savedNotLive,registryCodeOf,specificNotLiveReason,opsRequirementName} from "./publishLive.ts";
 import {parseOperatorAllowlist,isOperator,isCustomerAction} from "./operatorAuth.ts";
 import type {FlowDocument} from "../../../src/flow/model.ts";
 
@@ -496,6 +496,7 @@ export async function handleFlowPublication(req:Request,
        deriveRequirements(doc,scope.platform,report.capabilities).unavailable)??reason;
      }catch{/* keep not_enabled */}
     }
+    {const need=opsRequirementName(reason);if(need)console.warn(JSON.stringify({evt:"flow_publish_not_live",reason,requirement:need}));}
     return respond(savedNotLive(revision,reason,
      unsupported?undefined:registryCodeOf(gate.ok?null:gate)));
    }

@@ -2,8 +2,8 @@
  * PURE response helpers for the flow-publication `publish_live` action.
  * Customer fields carry only a stable reason code and a short Arabic sentence:
  * never engine names, internal error text, ids or readiness details. The ONLY
- * technical strings allowed are the six operator-requirement NAMES in the ops_*
- * messages below (names, never values or secrets; owner decision 2026-12-27).
+ * technical strings allowed are the stable ops_* reason CODES (never flag or secret
+ * names: those are logged server-side via opsRequirementName() and shown to operators only).
  * The revision number is returned separately by the caller.
  */
 import type {ActivationGateResult} from "./activationGates.ts";
@@ -44,13 +44,13 @@ export const NOT_LIVE_MESSAGES:Record<NotLiveReason,string>={
  channel_step_unsupported:"تم حفظ التدفق، لكنه غير مفعّل لأن بعض خطواته لا تعمل على هذه القناة.",
  channel_limits:"تم حفظ التدفق، لكنه غير مفعّل لأن بعض خطواته لا تعمل بشكلها الحالي على هذه القناة.",
  // Operator requirements (names only; wrapped in bidi isolates).
- ops_activation_off:"تم حفظ التدفق، لكنه غير مفعّل: متطلب التفعيل غير مُهيّأ (\u2066FLOW_DURABLE_ACTIVATION_READY\u2069).",
- ops_ingress_off:"تم حفظ التدفق، لكنه غير مفعّل: استقبال رسائل المسار المتقدم غير مفعّل (\u2066FLOW_DURABLE_INGRESS_ENABLED\u2069).",
- ops_registry_off:"تم حفظ التدفق، لكنه غير مفعّل: الحساب غير مسجّل بعد لدى الإدارة للمسارات المتقدمة.",
- ops_release_off:"تم حفظ التدفق، لكنه غير مفعّل: إذن التشغيل غير مُعتمد (\u2066FLOW_WORKERS_OPERATOR_RELEASE\u2069).",
- ops_outbox_off:"تم حفظ التدفق، لكنه غير مفعّل: إرسال الردود المتقدمة غير مفعّل (\u2066FLOW_OUTBOX_SEND_ENABLED\u2069).",
- ops_atomic_off:"تم حفظ التدفق، لكنه غير مفعّل: خصم الرصيد الذري غير جاهز (\u2066FLOW_ATOMIC_CONSUME_READY\u2069).",
- ops_key_off:"تم حفظ التدفق، لكنه غير مفعّل: مفتاح التشفير غير مُهيّأ (\u2066FIELD_ENCRYPTION_KEY\u2069)."
+ ops_activation_off:"تم حفظ التدفق، لكنه غير مفعّل: إعداد التفعيل لم يكتمل بعد (رمز السبب: \u2066ops_activation_not_ready\u2069).",
+ ops_ingress_off:"تم حفظ التدفق، لكنه غير مفعّل: استقبال الرسائل للمسار المتقدم غير مفعّل بعد (رمز السبب: \u2066ops_ingress_off\u2069).",
+ ops_registry_off:"تم حفظ التدفق، لكنه غير مفعّل: حسابك غير مسجّل لدى الإدارة للمسارات المتقدمة بعد (رمز السبب: \u2066ops_account_not_registered\u2069).",
+ ops_release_off:"تم حفظ التدفق، لكنه غير مفعّل: إذن التشغيل لم يُعتمد بعد (رمز السبب: \u2066ops_release_missing\u2069).",
+ ops_outbox_off:"تم حفظ التدفق، لكنه غير مفعّل: إرسال الردود المتقدمة غير مفعّل بعد (رمز السبب: \u2066ops_outbox_off\u2069).",
+ ops_atomic_off:"تم حفظ التدفق، لكنه غير مفعّل: خصم الرصيد غير جاهز بعد (رمز السبب: \u2066ops_atomic_off\u2069).",
+ ops_key_off:"تم حفظ التدفق، لكنه غير مفعّل: إعداد التشفير لم يكتمل بعد (رمز السبب: \u2066ops_key_missing\u2069)."
 };
 
 /** Capability reason code (capabilities.ts) -> the specific publish_live reason. */
@@ -112,3 +112,10 @@ export const registryCodeOf=(gate:Exclude<ActivationGateResult,{ok:true}>|null):
 export const savedNotLive=(revision:number,reason:NotLiveReason,code?:string)=>
  ({ok:true as const,status:"saved_not_live" as const,revision,reason,message:NOT_LIVE_MESSAGES[reason],
   ...(code!==undefined?{code}:{})});
+
+/** SERVER LOG / operator channel only: the requirement behind an ops_* not-live reason. Never put this in a customer body. */
+export function opsRequirementName(reason:string):string|null{
+ return ({ops_activation_off:"FLOW_DURABLE_ACTIVATION_READY",ops_ingress_off:"FLOW_DURABLE_INGRESS_ENABLED",ops_release_off:"FLOW_WORKERS_OPERATOR_RELEASE",
+  ops_outbox_off:"FLOW_OUTBOX_SEND_ENABLED",ops_atomic_off:"FLOW_ATOMIC_CONSUME_READY",ops_key_off:"FIELD_ENCRYPTION_KEY",
+  ops_registry_off:"durable registry row (tenant, account, platform)"} as Record<string,string>)[reason]??null;
+}

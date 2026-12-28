@@ -6,7 +6,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {OPS_REQUIREMENT_NAMES,REASON_TEXT,UNAVAILABLE_BADGE,blockGate,accountNotice,reasonText,type CapabilityState}
+import {REASON_TEXT,UNAVAILABLE_BADGE,blockGate,accountNotice,reasonText,type CapabilityState}
  from "../src/flow/capabilityReasons.ts";
 import {parseCapabilities} from "../src/flow/capabilityReasons.ts";
 import {CAPABILITIES} from "../src/flow/requirements.ts";
@@ -89,14 +89,15 @@ test("reason catalogue: plain Arabic for every code, no technical words",()=>{
   for(const e of Object.values(capabilityAvailability(v as any).capabilities))if(e.reason)emitted.add(e.reason);
  for(const r of emitted)assert.ok(codes.has(r),r);
  const FORBIDDEN=/engine|revision|canary|operator|flag|worker|durable|runtime|readiness|\bv[2-4]\b|محرك|إصدار|الإصدار|تجريبي|مشغّل|العامل|العمال|كناري|Outbox|ingress/i;
- const strip=(x:string)=>OPS_REQUIREMENT_NAMES.reduce((a,n)=>a.split(n).join(""),x);
+ const strip=(x:string)=>x.replace(/ops_[a-z_]+/g,""); // the stable reason CODE is allowed; names never are
+ assert.ok(!REASON_TEXT.ops_key_missing.ar.includes("FIELD_ENCRYPTION_KEY"));
  for(const [code,t] of Object.entries(REASON_TEXT)){
   assert.match(t.ar,/[؀-ۿ]/,code);assert.doesNotMatch(strip(t.ar),FORBIDDEN,code);
  }
  assert.doesNotMatch(UNAVAILABLE_BADGE.ar,FORBIDDEN);
  // New customer-facing strings in the editor wiring carry no technical words either.
  const ui=readFileSync("src/pages/FlowBuilder.tsx","utf8"),panel=readFileSync("src/flow/NodeEditor.tsx","utf8");
- const notice=panel.slice(panel.indexOf("step-capability-notice"),panel.indexOf("step-capability-notice")+400);
+ const notice=panel.slice(panel.indexOf("step-capability-notice"),panel.indexOf("{capabilityNotice&&operatorDiagnostic")); // customer notice only; the operator line is a separate, gated element
  assert.doesNotMatch(strip(notice),FORBIDDEN);
  const palette=ui.slice(ui.indexOf("Unavailable for this account"),ui.indexOf("ACTION_PRESETS.map"));
  assert.match(palette,/aria-disabled=\{gate\?true:undefined\}/);

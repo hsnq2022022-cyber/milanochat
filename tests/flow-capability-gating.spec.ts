@@ -119,7 +119,10 @@ test("existing flow with a locked step (ops requirement missing) loads, edits an
   const delay = page.locator('.fs-node[data-kind="delay"]');
   await expect(delay).toBeVisible();
   await delay.click();
-  await expect(page.getByTestId("step-capability-notice")).toContainText("FLOW_DURABLE_ACTIVATION_READY");
+  await expect(page.getByTestId("step-capability-notice")).toContainText("ops_activation_not_ready");
+  expect(await page.getByTestId("step-capability-notice").textContent()).not.toMatch(/FLOW_|FIELD_ENCRYPTION_KEY/);
+  // The e2e server is a dev build, so the operator channel is visible here and carries the requirement name.
+  await expect(page.getByTestId("step-operator-diagnostic")).toContainText("FLOW_DURABLE_ACTIVATION_READY");
   // The locked step is still fully editable.
   const value = page.locator('input[type="number"]').first();
   await value.fill("7");

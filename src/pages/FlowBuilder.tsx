@@ -39,6 +39,7 @@ import type { FlowLanguage } from "../flow/uiLocale";
 import { uuid } from "../lib/uuid.ts";
 import { useFlowActivation } from "../flow/useFlowActivation";
 import { useOperatorStatus } from "../flow/useOperatorStatus";
+import { operatorDiagnostic } from "../flow/opsDiagnostics";
 import { useFlowCapabilities } from "../flow/useFlowCapabilities";
 import { accountNotice, blockGate, type Gate } from "../flow/capabilityReasons";
 import { commentTriggerProviderPlatform } from "../flow/serverPublicationValidation";
@@ -689,7 +690,8 @@ function Editor(){
           <p className="mt-3 text-[11px] leading-5 text-[var(--fs-muted)]">بعد الإضافة يمكنك تحريك العقدة بحرية وإعادة ترتيب المخطط.</p>
         </div>}
       </section>
-      {selected&&<NodeEditor node={selected} language={language} capabilityNotice={capabilityGates.get(selected.id)?.text??null} onClose={()=>store().setSelected(null)}/>}
+      {selected&&<NodeEditor node={selected} language={language} capabilityNotice={capabilityGates.get(selected.id)?.text??null}
+        operatorDiagnostic={(isOperator||import.meta.env.DEV)?operatorDiagnostic(capabilityGates.get(selected.id)?.reason):null} onClose={()=>store().setSelected(null)}/>}
     </div>
     {showTemplates&&<TemplateGallery language={language} platform={doc.nodes.find(n=>n.data.kind==="trigger")?.data.platform} onClose={()=>setShowTemplates(false)} onSelect={tplDoc=>{const id=store().createFlow(tplDoc.name,true);if(!id){setNotice(language==="ar"?"وصلت إلى الحد الأقصى لعدد التدفقات المحلية.":"Local flow limit reached.");return;}store().replace(tplDoc);setNotice(language==="ar"?"تم إنشاء مسودة جديدة من القالب دون استبدال تدفقاتك الحالية.":"Created a new draft from template without overwriting existing flows.");fitCanvas({padding:.2,maxZoom:1,duration:0},80);}}/>}
     {showAi&&<AiFlowAssistant key={aiPrompt??""} initialPrompt={aiPrompt} onClose={()=>setShowAi(false)} onApplied={message=>{setNotice(message);fitCanvas({padding:.2,maxZoom:1,duration:window.matchMedia?.("(prefers-reduced-motion: reduce)").matches?0:300},80);}}/>}

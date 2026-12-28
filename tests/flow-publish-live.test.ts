@@ -355,10 +355,10 @@ test("specificNotLiveReason: generic not_enabled refined from the capability rep
   assert.equal(specificNotLiveReason([{reason:code},{reason:"media_not_enabled"}]),reason,code);
  assert.equal(specificNotLiveReason([{reason:"something_new"}]),null);
  for(const [k,m] of Object.entries(NOT_LIVE_MESSAGES)){
-  if(k.startsWith("ops_")){ // owner decision: only the six requirement NAMES may appear
-   const rest=m.replace(/FLOW_[A-Z_]+|FIELD_ENCRYPTION_KEY/g,"");
-   assert.ok(/[؀-ۿ]/.test(m)&&!/[A-Za-z0-9]/.test(rest)&&m.length<160,m);
-   assert.ok((m.match(/FLOW_[A-Z_]+|FIELD_ENCRYPTION_KEY/g)||[]).every(n=>["FLOW_DURABLE_ACTIVATION_READY","FLOW_DURABLE_INGRESS_ENABLED","FLOW_WORKERS_OPERATOR_RELEASE","FLOW_OUTBOX_SEND_ENABLED","FLOW_ATOMIC_CONSUME_READY","FIELD_ENCRYPTION_KEY"].includes(n)),m);
+  if(k.startsWith("ops_")){ // reason CODE allowed (stable ops_* token); NEVER a flag or secret name
+   const rest=m.replace(/ops_[a-z_]+/g,"");
+   assert.ok(/[؀-ۿ]/.test(m)&&!/[A-Za-z0-9]/.test(rest)&&m.length<140,m);
+   assert.doesNotMatch(m,/FLOW_|FIELD_ENCRYPTION_KEY/,k);
   }else assert.ok(/[؀-ۿ]/.test(m)&&!/[A-Za-z0-9]/.test(m)&&m.length<90,m);
  }
  for(const [c,r] of [["ops_activation_not_ready","ops_activation_off"],["ops_ingress_off","ops_ingress_off"],["ops_account_not_registered","ops_registry_off"],

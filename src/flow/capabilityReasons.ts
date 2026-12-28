@@ -10,14 +10,9 @@ import {CAPABILITIES,nodeRequirements,type Availability,type Capability,type Pro
 import {UNSUPPORTED_TEXT} from "./runtimeSupport.ts";
 
 type Text={ar:string;en:string};
-/**
- * Operator requirement NAMES shown by the ops_* reasons below (names only: never values or secrets).
- * Wrapped in bidi isolates so the Latin name stays intact inside Arabic text.
- */
-export const OPS_REQUIREMENT_NAMES=["FLOW_DURABLE_ACTIVATION_READY","FLOW_DURABLE_INGRESS_ENABLED","FLOW_WORKERS_OPERATOR_RELEASE",
- "FLOW_OUTBOX_SEND_ENABLED","FLOW_ATOMIC_CONSUME_READY","FIELD_ENCRYPTION_KEY"] as const;
-const nm=(n:typeof OPS_REQUIREMENT_NAMES[number])=>"\u2066"+n+"\u2069";
-const OPS_HEAD="هذه الميزة غير متاحة لحسابك حاليًا: ";
+/** Customer text: a plain Arabic sentence plus the stable reason code (never a flag or secret name; those live in opsDiagnostics.ts, operator-only). */
+const cd=(c:string)=>"\u2066"+c+"\u2069";
+const OPS_HEAD="هذه الميزة غير متاحة لحسابك حاليًا. ";
 export const REASON_TEXT:Record<string,Text>={
  ...UNSUPPORTED_TEXT, // structural reasons: one shared source (runtimeSupport.ts)
  account_paused:{ar:"حسابك أو الرد التلقائي متوقف حاليًا، لذلك لن تعمل هذه الخطوة حتى يُعاد تشغيله.",en:"The account or auto reply is paused."},
@@ -25,13 +20,13 @@ export const REASON_TEXT:Record<string,Text>={
  channel_not_supported:{ar:"هذه الخطوة غير متاحة على هذه القناة حاليًا.",en:"Not available on this channel."},
  advanced_not_enabled:{ar:"هذه الميزة غير متاحة لحسابك حاليًا. يمكنك استخدام الرسائل النصية والشروط البسيطة.",en:"Advanced steps are not enabled for this account."},
  // Advanced steps are locked because ONE operator requirement is missing: the text names it (the first one missing).
- ops_activation_not_ready:{ar:OPS_HEAD+"متطلب التفعيل غير مُهيّأ ("+nm("FLOW_DURABLE_ACTIVATION_READY")+").",en:"Missing requirement: FLOW_DURABLE_ACTIVATION_READY."},
- ops_ingress_off:{ar:OPS_HEAD+"استقبال رسائل المسار المتقدم غير مفعّل ("+nm("FLOW_DURABLE_INGRESS_ENABLED")+").",en:"Missing requirement: FLOW_DURABLE_INGRESS_ENABLED."},
- ops_account_not_registered:{ar:OPS_HEAD+"الحساب غير مسجّل بعد لدى الإدارة للمسارات المتقدمة.",en:"This account is not registered for advanced flows."},
- ops_release_missing:{ar:OPS_HEAD+"إذن التشغيل غير مُعتمد ("+nm("FLOW_WORKERS_OPERATOR_RELEASE")+").",en:"Missing requirement: FLOW_WORKERS_OPERATOR_RELEASE."},
- ops_outbox_off:{ar:OPS_HEAD+"إرسال الردود المتقدمة غير مفعّل ("+nm("FLOW_OUTBOX_SEND_ENABLED")+").",en:"Missing requirement: FLOW_OUTBOX_SEND_ENABLED."},
- ops_atomic_off:{ar:OPS_HEAD+"خصم الرصيد الذري غير جاهز ("+nm("FLOW_ATOMIC_CONSUME_READY")+").",en:"Missing requirement: FLOW_ATOMIC_CONSUME_READY."},
- ops_key_missing:{ar:OPS_HEAD+"مفتاح التشفير غير مُهيّأ ("+nm("FIELD_ENCRYPTION_KEY")+").",en:"Missing requirement: FIELD_ENCRYPTION_KEY."},
+ ops_activation_not_ready:{ar:OPS_HEAD+"إعداد التفعيل لم يكتمل بعد (رمز السبب: "+cd("ops_activation_not_ready")+").",en:"A platform requirement is not ready yet (reason code: "+cd("ops_activation_not_ready")+")."},
+ ops_ingress_off:{ar:OPS_HEAD+"استقبال الرسائل للمسار المتقدم غير مفعّل بعد (رمز السبب: "+cd("ops_ingress_off")+").",en:"A platform requirement is not ready yet (reason code: "+cd("ops_ingress_off")+")."},
+ ops_account_not_registered:{ar:OPS_HEAD+"حسابك غير مسجّل لدى الإدارة للمسارات المتقدمة بعد (رمز السبب: "+cd("ops_account_not_registered")+").",en:"A platform requirement is not ready yet (reason code: "+cd("ops_account_not_registered")+")."},
+ ops_release_missing:{ar:OPS_HEAD+"إذن التشغيل لم يُعتمد بعد (رمز السبب: "+cd("ops_release_missing")+").",en:"A platform requirement is not ready yet (reason code: "+cd("ops_release_missing")+")."},
+ ops_outbox_off:{ar:OPS_HEAD+"إرسال الردود المتقدمة غير مفعّل بعد (رمز السبب: "+cd("ops_outbox_off")+").",en:"A platform requirement is not ready yet (reason code: "+cd("ops_outbox_off")+")."},
+ ops_atomic_off:{ar:OPS_HEAD+"خصم الرصيد غير جاهز بعد (رمز السبب: "+cd("ops_atomic_off")+").",en:"A platform requirement is not ready yet (reason code: "+cd("ops_atomic_off")+")."},
+ ops_key_missing:{ar:OPS_HEAD+"إعداد التشفير لم يكتمل بعد (رمز السبب: "+cd("ops_key_missing")+").",en:"A platform requirement is not ready yet (reason code: "+cd("ops_key_missing")+")."},
  // Never silently swallowed: the server's answer was incomplete or malformed.
  unknown_reason:{ar:"تعذر تحديد سبب عدم توفر هذه الخطوة لحسابك حاليًا.",en:"The reason this step is unavailable could not be determined."},
  capability_missing:{ar:"لم يصل من الخادم حالة هذه الخطوة لحسابك، لذلك لا يمكن تأكيد توفرها.",en:"The server returned no status for this step."},
