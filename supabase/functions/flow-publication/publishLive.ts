@@ -44,13 +44,13 @@ export const NOT_LIVE_MESSAGES:Record<NotLiveReason,string>={
  channel_step_unsupported:"تم حفظ التدفق، لكنه غير مفعّل لأن بعض خطواته لا تعمل على هذه القناة.",
  channel_limits:"تم حفظ التدفق، لكنه غير مفعّل لأن بعض خطواته لا تعمل بشكلها الحالي على هذه القناة.",
  // Operator requirements (names only; wrapped in bidi isolates).
- ops_activation_off:"تم حفظ التدفق، لكنه غير مفعّل: إعداد التفعيل لم يكتمل بعد (رمز السبب: \u2066ops_activation_not_ready\u2069).",
- ops_ingress_off:"تم حفظ التدفق، لكنه غير مفعّل: استقبال الرسائل للمسار المتقدم غير مفعّل بعد (رمز السبب: \u2066ops_ingress_off\u2069).",
- ops_registry_off:"تم حفظ التدفق، لكنه غير مفعّل: حسابك غير مسجّل لدى الإدارة للمسارات المتقدمة بعد (رمز السبب: \u2066ops_account_not_registered\u2069).",
- ops_release_off:"تم حفظ التدفق، لكنه غير مفعّل: إذن التشغيل لم يُعتمد بعد (رمز السبب: \u2066ops_release_missing\u2069).",
- ops_outbox_off:"تم حفظ التدفق، لكنه غير مفعّل: إرسال الردود المتقدمة غير مفعّل بعد (رمز السبب: \u2066ops_outbox_off\u2069).",
- ops_atomic_off:"تم حفظ التدفق، لكنه غير مفعّل: خصم الرصيد غير جاهز بعد (رمز السبب: \u2066ops_atomic_off\u2069).",
- ops_key_off:"تم حفظ التدفق، لكنه غير مفعّل: إعداد التشفير لم يكتمل بعد (رمز السبب: \u2066ops_key_missing\u2069)."
+ ops_activation_off:"تم حفظ التدفق، لكنه غير مفعّل: إعداد التفعيل لم يكتمل بعد (رمز للدعم الفني: \u2066ops_activation_not_ready\u2069).",
+ ops_ingress_off:"تم حفظ التدفق، لكنه غير مفعّل: استقبال الرسائل للمسار المتقدم غير مفعّل بعد (رمز للدعم الفني: \u2066ops_ingress_off\u2069).",
+ ops_registry_off:"تم حفظ التدفق، لكنه غير مفعّل: حسابك غير مسجّل لدى الإدارة للمسارات المتقدمة بعد (رمز للدعم الفني: \u2066ops_account_not_registered\u2069).",
+ ops_release_off:"تم حفظ التدفق، لكنه غير مفعّل: إذن التشغيل لم يُعتمد بعد (رمز للدعم الفني: \u2066ops_release_missing\u2069).",
+ ops_outbox_off:"تم حفظ التدفق، لكنه غير مفعّل: إرسال الردود المتقدمة غير مفعّل بعد (رمز للدعم الفني: \u2066ops_outbox_off\u2069).",
+ ops_atomic_off:"تم حفظ التدفق، لكنه غير مفعّل: خصم الرصيد غير جاهز بعد (رمز للدعم الفني: \u2066ops_atomic_off\u2069).",
+ ops_key_off:"تم حفظ التدفق، لكنه غير مفعّل: إعداد التشفير لم يكتمل بعد (رمز للدعم الفني: \u2066ops_key_missing\u2069)."
 };
 
 /** Capability reason code (capabilities.ts) -> the specific publish_live reason. */

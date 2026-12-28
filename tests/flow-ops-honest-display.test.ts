@@ -66,7 +66,9 @@ test("8. operator channel carries the names (diagnosis not lost) and is gated to
  for(const [r,n] of [["ops_activation_off","FLOW_DURABLE_ACTIVATION_READY"],["ops_ingress_off","FLOW_DURABLE_INGRESS_ENABLED"],["ops_release_off","FLOW_WORKERS_OPERATOR_RELEASE"],
   ["ops_outbox_off","FLOW_OUTBOX_SEND_ENABLED"],["ops_atomic_off","FLOW_ATOMIC_CONSUME_READY"],["ops_key_off","FIELD_ENCRYPTION_KEY"]])assert.equal(opsRequirementName(r),n,"server log: "+r);
  const fb=readFileSync("src/pages/FlowBuilder.tsx","utf8");
- assert.match(fb,/\(isOperator\|\|import\.meta\.env\.DEV\)\?operatorDiagnostic\(/,"only operator or dev build receives the diagnostic");
+ assert.match(fb,/\(isOperator\|\|import\.meta\.env\.DEV\)&&diagnose\?diagnose\(/,"only operator or dev build receives the diagnostic");
+ assert.match(fb,/import\("\.\.\/flow\/opsDiagnostics"\)/,"names load dynamically, never in the main bundle");
+ assert.doesNotMatch(fb,/from "\.\.\/flow\/opsDiagnostics"/);
  assert.match(readFileSync("supabase/functions/flow-publication/index.ts","utf8"),/flow_publish_not_live[^\n]*requirement/,"server log line");
 });
 

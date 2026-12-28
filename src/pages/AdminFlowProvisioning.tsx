@@ -133,7 +133,7 @@ export default function AdminFlowProvisioning() {
                 {!row.is_active && <p className="text-xs text-oro mb-2">العميل غير مفعّل في المنصة</p>}
                 {row.issues.length > 0 && <ul className="text-xs text-oro mb-2">{row.issues.map((i) => <li key={i}>{ISSUE_TEXT[i] ?? i}</li>)}</ul>}
                 {row.connected_accounts.length === 0
-                  ? <p className="text-xs text-sage mb-2" data-testid={`flow-prov-nochannel-${row.tenant_id}`}>لا يوجد حساب قناة متصل</p>
+                  ? <p className="text-xs text-sage mb-2" data-testid={`flow-prov-nochannel-${row.tenant_id}`}>لا يوجد حساب قناة متصل. اربط حساب Instagram أولًا: على صاحب المتجر ربطه من إعدادات القنوات في حسابه، ثم حدّث هذه الصفحة وسيُفتح زر «تفعيل تجريبي».</p>
                   : row.connected_accounts.length > 1 && (
                     <label className="block text-xs mb-2">حساب القناة
                       <select data-testid={`flow-prov-account-${row.tenant_id}`} className="block w-full min-h-[44px] rounded-xl bg-night/60 border border-verde/20 px-3 text-bone"

@@ -39,7 +39,6 @@ import type { FlowLanguage } from "../flow/uiLocale";
 import { uuid } from "../lib/uuid.ts";
 import { useFlowActivation } from "../flow/useFlowActivation";
 import { useOperatorStatus } from "../flow/useOperatorStatus";
-import { operatorDiagnostic } from "../flow/opsDiagnostics";
 import { useFlowCapabilities } from "../flow/useFlowCapabilities";
 import { accountNotice, blockGate, type Gate } from "../flow/capabilityReasons";
 import { commentTriggerProviderPlatform } from "../flow/serverPublicationValidation";
@@ -109,6 +108,10 @@ function Editor(){
   // for everyone else, so this is UI hiding only, never the security boundary.
   const operatorStatus=useOperatorStatus();
   const isOperator=operatorStatus==="operator";
+  // Requirement names live in a separate chunk loaded ONLY for an operator (or a dev build): never in the main bundle.
+  const [diagnose,setDiagnose]=useState<((r:string|null|undefined)=>string|null)|null>(null);
+  useEffect(()=>{if(!(isOperator||import.meta.env.DEV))return;let live=true;
+    import("../flow/opsDiagnostics").then(m=>{if(live)setDiagnose(()=>m.operatorDiagnostic);},()=>{});return()=>{live=false;};},[isOperator]);
   // activeFlowId is the LOCAL editor id; the hook resolves the real server flow_key
   // (operator only; customers get the account from `accounts` alone).
   const {state:activation,toggle:toggleActivation,stopOwn,updateToLatest,activateRevision}=useFlowActivation(activeFlowId,showPublications,localCommentPlatform,operatorStatus,triggerPlatform);
@@ -691,7 +694,7 @@ function Editor(){
         </div>}
       </section>
       {selected&&<NodeEditor node={selected} language={language} capabilityNotice={capabilityGates.get(selected.id)?.text??null}
-        operatorDiagnostic={(isOperator||import.meta.env.DEV)?operatorDiagnostic(capabilityGates.get(selected.id)?.reason):null} onClose={()=>store().setSelected(null)}/>}
+        operatorDiagnostic={(isOperator||import.meta.env.DEV)&&diagnose?diagnose(capabilityGates.get(selected.id)?.reason):null} onClose={()=>store().setSelected(null)}/>}
     </div>
     {showTemplates&&<TemplateGallery language={language} platform={doc.nodes.find(n=>n.data.kind==="trigger")?.data.platform} onClose={()=>setShowTemplates(false)} onSelect={tplDoc=>{const id=store().createFlow(tplDoc.name,true);if(!id){setNotice(language==="ar"?"وصلت إلى الحد الأقصى لعدد التدفقات المحلية.":"Local flow limit reached.");return;}store().replace(tplDoc);setNotice(language==="ar"?"تم إنشاء مسودة جديدة من القالب دون استبدال تدفقاتك الحالية.":"Created a new draft from template without overwriting existing flows.");fitCanvas({padding:.2,maxZoom:1,duration:0},80);}}/>}
     {showAi&&<AiFlowAssistant key={aiPrompt??""} initialPrompt={aiPrompt} onClose={()=>setShowAi(false)} onApplied={message=>{setNotice(message);fitCanvas({padding:.2,maxZoom:1,duration:window.matchMedia?.("(prefers-reduced-motion: reduce)").matches?0:300},80);}}/>}
