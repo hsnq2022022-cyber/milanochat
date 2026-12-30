@@ -40,7 +40,7 @@ test("canary account: only the specific missing flag gates; everything else open
  assert.equal(blockGate(at("question"),s,ACC),null);
  assert.equal(blockGate(at("action",{actionType:"ai"}),s,ACC),null);
  const all=ready({canaryMatched:true});
- for(const k of KIND_LIST)if(k!=="request")assert.equal(blockGate(at(k),all,ACC),null,k);
+ for(const k of KIND_LIST)if(k!=="request"&&!k.startsWith("google"))assert.equal(blockGate(at(k),all,ACC),null,k);
 });
 
 test("not loaded / failed / demo / other account: never gate, never claim",()=>{
@@ -67,7 +67,7 @@ test("account-wide reasons are one notice, not per-block disabling",()=>{
   [{platform:"whatsapp",multichannel:false},"channel_not_supported"]] as const){
   const s=ready(inputs as any);
   assert.equal(accountNotice(s,ACC),reasonText(code));
-  for(const k of KIND_LIST)if(k!=="request")assert.equal(blockGate(at(k),s,ACC),null,code+" "+k);
+  for(const k of KIND_LIST)if(k!=="request"&&!k.startsWith("google"))assert.equal(blockGate(at(k),s,ACC),null,code+" "+k);
  }
  assert.equal(accountNotice(ready(),ACC),null);
 });

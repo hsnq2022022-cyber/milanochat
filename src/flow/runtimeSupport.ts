@@ -39,6 +39,7 @@ export const UNSUPPORTED_TEXT:Record<UnsupportedReason,Text>={
  pdf_not_supported:{ar:"إرسال ملفات PDF غير مدعوم بعد.",en:"PDF sending is not supported."},
  number_question_not_supported:{ar:"سؤال الأرقام غير مدعوم بعد. استخدم سؤالًا نصيًا بدلًا منه.",en:"Number questions are not supported."},
  http_request_not_supported:{ar:"الطلب الخارجي غير مدعوم بعد.",en:"HTTP requests are not supported."},
+ google_not_live_yet:{ar:"خطوات Google يمكن إعدادها لكن لا يمكن نشر تدفق يحتويها بعد.",en:"Google steps can be configured, but a flow containing them cannot be published yet."},
  content_blocks_not_supported:{ar:"هذا النوع من المحتوى داخل الرسالة غير مدعوم بعد.",en:"This content block is not supported."},
  legacy_image_not_supported:{ar:"طريقة إضافة الصورة هذه غير مدعومة. أضف الصورة كمحتوى داخل الرسالة.",en:"Use an image content block."},
  button_action_not_supported:{ar:"نوع إجراء هذا الزر غير مدعوم بعد.",en:"This button action is not supported."},

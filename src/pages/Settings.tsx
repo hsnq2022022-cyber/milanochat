@@ -5,6 +5,7 @@ import { apiAuthFetch } from "../lib/api";
 import DeliveryReviewPanel from "./DeliveryReviewPanel";
 import StaffInboxPanel from "./StaffInboxPanel";
 import McpLinkPanel from "./McpLinkPanel";
+import GoogleConnectionPanel from "./GoogleConnectionPanel";
 
 /* الإعدادات: البريد من جلسة Supabase؛ اسم المتجر والرصيد من نفس ملخص لوحة التحكم (/api/dashboard/summary).
    الخطة غير متوفرة في حالة التطبيق حاليًا فتظهر «—». */
@@ -195,6 +196,10 @@ export default function Settings() {
 
         <Section id="mcp" testid="settings-section-mcp" icon={<Plug className="w-5 h-5" />} title="ربط الذكاء الاصطناعي (MCP)" desc="اربط حسابك بـ Claude أو ChatGPT أو Gemini.">
           <McpLinkPanel />
+        </Section>
+
+        <Section id="google" testid="settings-section-google" icon={<Plug className="w-5 h-5" />} title="ربط Google" desc="Google Sheets و Google Drive لخطوات التدفق.">
+          {sumState === "loading" ? loadingBox : !summary || !token ? errorBox : <GoogleConnectionPanel token={token} tenantId={summary.tenantId} />}
         </Section>
 
         <Section id="widgets" testid="settings-section-widgets" icon={<MessageSquare className="w-5 h-5" />} title="الودجات" desc="أنشئ ودجات المحادثة وانسخ أكوادها.">

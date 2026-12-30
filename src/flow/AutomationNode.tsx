@@ -126,6 +126,10 @@ export default function AutomationNode({id,data,selected}:NodeProps<FlowNodeType
         <p className="fs-node-desc">طلب خارجي: {data.requestMethod}</p>
         <p dir="ltr" className="fs-node-desc truncate !text-[10px]">{data.requestUrl||"HTTPS URL"}</p>
       </>}
+      {(data.kind==="googleSheets"||data.kind==="googleDrive")&&<>
+        <p className="fs-node-desc">{data.kind==="googleSheets"?"Google Sheets":"Google Drive"}: {data.google?.op}</p>
+        <p className="fs-node-desc truncate">{data.google?.sheet||data.google?.query||data.google?.name||"أكمل الإعداد"}</p>
+      </>}
       {data.kind==="end"&&<p className="fs-node-desc">انتهاء هذا المسار.</p>}
     </div>
 

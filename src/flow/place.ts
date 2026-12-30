@@ -8,8 +8,8 @@ export type LayoutDirection="TB"|"LR";
 export function cardSize(node:FlowNode):{width:number;height:number}{
   const d=node.data,blocks=d.contentBlocks||[];
   const portCount=d.kind==="question"&&d.inputMode!=="buttons"?2:
-    ["message","question","condition","randomizer","request"].includes(d.kind)?
-      (["condition","request"].includes(d.kind)?2:1+d.options.length):
+    ["message","question","condition","randomizer","request","googleSheets","googleDrive"].includes(d.kind)?
+      (["condition","request","googleSheets","googleDrive"].includes(d.kind)?2:1+d.options.length):
     ["end","goto"].includes(d.kind)?0:1;
   const rows=Math.ceil(portCount/Math.max(1,Math.min(3,portCount)));
   const imageExtra=(d.image&&["message","question"].includes(d.kind)?144:0)+

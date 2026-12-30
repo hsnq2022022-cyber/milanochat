@@ -26,7 +26,7 @@ export const CAPABILITIES:readonly Capability[]=["trigger_message","keyword_trig
 /** Why a node is never live (stable codes; see capabilityReasons.ts for plain text). */
 export type UnsupportedReason=
  |"malformed_document"|"unknown_block"|"trigger_not_supported"|"trigger_channel_mismatch"
- |"pdf_not_supported"|"number_question_not_supported"|"http_request_not_supported"
+ |"pdf_not_supported"|"number_question_not_supported"|"http_request_not_supported"|"google_not_live_yet"
  |"content_blocks_not_supported"|"legacy_image_not_supported"|"button_action_not_supported"
  |"mixed_buttons_not_supported"|"inbound_message_condition"|"action_not_supported";
 export type FlowEngineClass="simple"|"durable"|"comment";
@@ -116,6 +116,7 @@ export function nodeRequirements(data:unknown,platform?:ProviderPlatform|null):N
   case "goto":caps.add("goto");break;
   case "end":break;
   case "request":bad("http_request_not_supported");break;
+  case "googleSheets":case "googleDrive":bad("google_not_live_yet");break;
   default:bad("unknown_block");
  }
  return out(caps,why);

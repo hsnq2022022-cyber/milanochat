@@ -95,7 +95,7 @@ test("existing unavailable block: badge on the card and a plain sentence in the 
   expect(operatorActionCalls(calls)).toEqual([]);
 });
 
-test("capabilities failure: nothing ACCOUNT-gated, no badge, no claim (only the structurally unsupported HTTP step stays unavailable)", async ({ page }) => {
+test("capabilities failure: nothing ACCOUNT-gated, no badge, no claim (only the structurally unsupported steps stay unavailable)", async ({ page }) => {
   await preloadDelay(page);
   const calls = await mock(page, "fail");
   await page.goto("/milanochat/#/flows");
@@ -105,8 +105,8 @@ test("capabilities failure: nothing ACCOUNT-gated, no badge, no claim (only the 
   await page.getByRole("button", { name: "فتح إضافة خطوة" }).click();
   // The HTTP request step is unsupported by EVERY engine, so it is unavailable whatever the capability
   // report says (src/flow/runtimeSupport.ts); nothing else is gated when the report failed.
-  await expect(page.getByTestId("add-step-menu").locator('[aria-disabled="true"]')).toHaveCount(1);
+  await expect(page.getByTestId("add-step-menu").locator('[aria-disabled="true"]')).toHaveCount(3);
   await expect(page.getByTestId("pal-kind-request")).toHaveAttribute("aria-disabled", "true");
-  await expect(page.getByTestId("add-step-menu").locator('[data-testid^="pal-gate-"]')).toHaveCount(1);
+  await expect(page.getByTestId("add-step-menu").locator('[data-testid^="pal-gate-"]')).toHaveCount(3);
   await expect(page.getByTestId("pal-gate-request")).toBeVisible();
 });

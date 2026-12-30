@@ -238,6 +238,8 @@ export function stepSummary(node:FlowNode,doc:FlowDocument,language:FlowLanguage
       const target=doc.nodes.find(n=>n.id===d.gotoNode);
       return {text:target?t("sumGoto")+": "+oneLine(target.data.title||target.data.kind,80):t("sumGotoNone"),meta:""};
     }
+    case "googleSheets":case "googleDrive":
+      return {text:[d.google?.op,d.google?.sheet||d.google?.name||d.google?.query].filter(Boolean).join(" · "),meta:""};
     case "request":
       return {text:d.requestMethod+" "+(d.requestUrl||t("sumNoUrl")),meta:""};
     case "end":

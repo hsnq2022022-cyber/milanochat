@@ -20,6 +20,7 @@ import { SKIN_COLOR, SKIN_ICON } from "./skin";
 import { SHEET_FULL, SHEET_HALF, useBottomSheet, useCompactViewport } from "./useBottomSheet";
 import { uuid } from "../lib/uuid.ts";
 
+import GoogleNodeFields from "./GoogleNodeFields";
 const input="w-full rounded-xl border border-[#275443] bg-[#0F2E24] px-3 py-2.5 text-sm text-white outline-none focus:border-[#3DD189]";
 const btn="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[#275443] px-3 py-2 text-xs hover:bg-[#173D30]";
 const section="mb-2 mt-4 block text-xs font-semibold text-[#B8D0C3]";
@@ -251,6 +252,8 @@ export default function NodeEditor({node,onClose,language="ar",capabilityNotice=
         <label className={section}>عنوان HTTPS</label><input dir="ltr" className={input} value={d.requestUrl} onChange={e=>edit({requestUrl:e.target.value})} placeholder="https://api.example.com/..."/>
         <p className="mt-3 text-xs text-[#E5B54B]">لأسباب أمنية، لا ينفّذ المحرر طلبات خارجية من المتصفح. تحتاج هذه الميزة خادمًا آمنًا.</p>
       </>}
+      {(d.kind==="googleSheets"||d.kind==="googleDrive")&&<GoogleNodeFields service={d.kind==="googleSheets"?"sheets":"drive"}
+        value={d.google} onChange={google=>edit({google})} labelClass={section} inputClass={input}/>}
       {d.kind==="end"&&<p className="mt-4 text-sm text-[#8B9E96]">هذه الخطوة تنهي المسار ولا تحتاج إلى اتصال خارج منها.</p>}
       {!!status&&<p role="status" className="mt-3 text-xs text-[#3DD189]">{status}</p>}
       <div className="mt-5 border-t border-[#173D30] pt-4">

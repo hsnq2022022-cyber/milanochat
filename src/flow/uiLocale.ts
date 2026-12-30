@@ -208,7 +208,7 @@ const messages={
 const kindLabels={
  trigger:"Trigger",message:"Send message",question:"Question / collect data",
  condition:"Condition",delay:"Delay",action:"Action",randomizer:"Randomizer",
- goto:"Go to step",request:"External request",end:"End"
+ goto:"Go to step",request:"External request",googleSheets:"Google Sheets",googleDrive:"Google Drive",end:"End"
 } as const;
 export function flowKindLabel(kind:keyof typeof kindLabels,language:FlowLanguage,arabic:string):string{
  return language==="en"?kindLabels[kind]:arabic;

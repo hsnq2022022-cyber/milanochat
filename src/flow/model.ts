@@ -1,5 +1,6 @@
 import type { Node, Edge, XYPosition, Connection } from "@xyflow/react";
 import { uuid } from "../lib/uuid.ts";
+import { emptyGoogleConfig, sanitizeGoogleConfig, googleConfigProblem, type GoogleNodeConfig } from "./googleNode.ts";
 import { keywordMatchMode, keywordListProblem } from "./eventRouting.ts";
 /**
  * Raw keywords string bound for DM keyword triggers: large enough for the
@@ -9,7 +10,7 @@ import { keywordMatchMode, keywordListProblem } from "./eventRouting.ts";
  */
 const KEYWORD_TRIGGER_RAW_MAX=6000;
 
-export type Kind = "trigger" | "message" | "question" | "condition" | "delay" | "action" | "randomizer" | "goto" | "request" | "end";
+export type Kind = "trigger" | "message" | "question" | "condition" | "delay" | "action" | "randomizer" | "goto" | "request" | "googleSheets" | "googleDrive" | "end";
 export type Platform = "instagram" | "messenger" | "whatsapp";
 export type TriggerMode = "keyword" | "message" | "comment" | "story" | "ad" | "live" | "referral";
 export type ButtonAction = "step" | "flow" | "website" | "ai" | "actions" | "condition" | "randomizer";
@@ -106,6 +107,8 @@ export type FlowData = Record<string, unknown> & {
   gotoNode: string;
   requestMethod: "GET" | "POST";
   requestUrl: string;
+  /** googleSheets / googleDrive nodes only; absent on every other node. */
+  google?: GoogleNodeConfig;
   /**
    * Optional, message triggers only (triggerMode "message"). Absent means the
    * legacy behaviour (every message). Never defaulted: old documents keep no key.
@@ -179,12 +182,12 @@ export const LEGACY_KEY = "social_flow_visual_v2";
 export const LABELS: Record<Kind, string> = {
   trigger: "بداية الأتمتة", message: "إرسال رسالة", question: "سؤال وجمع بيانات",
   condition: "شرط", delay: "انتظار ذكي", action: "إجراء",
-  randomizer: "توزيع عشوائي", goto: "الانتقال لخطوة", request: "طلب خارجي", end: "نهاية",
+  randomizer: "توزيع عشوائي", goto: "الانتقال لخطوة", request: "طلب خارجي", googleSheets: "Google Sheets", googleDrive: "Google Drive", end: "نهاية",
 };
 export const ACCENT: Record<Kind,string> = {
   trigger:"#3DD189", message:"#60A5FA", question:"#A78BFA", condition:"#E5B54B",
   delay:"#94A3B8", action:"#2DD4BF", randomizer:"#FB923C", goto:"#22D3EE",
-  request:"#38BDF8", end:"#F87171",
+  request:"#38BDF8", googleSheets:"#34A853", googleDrive:"#4285F4", end:"#F87171",
 };
 export const KIND_LIST = Object.keys(LABELS) as Kind[];
 const id = () => uuid();
@@ -208,7 +211,8 @@ function makeNodeBase(kind: Kind, position: XYPosition, opts?: Partial<FlowData>
       commentScope:"all",commentPostId:"",commentMatchType:undefined as unknown as "any",publicReplyText:"",inputMode:"buttons",inputField:"response",
       conditionField:"message",operator:"contains",conditionValue:"",
       delayValue:1,delayUnit:"minutes",actionType:"tag",actionValue:"",
-      gotoNode:"",requestMethod:"GET",requestUrl:"",...opts,
+      gotoNode:"",requestMethod:"GET",requestUrl:"",
+      ...(kind==="googleSheets"?{google:emptyGoogleConfig("sheets")}:kind==="googleDrive"?{google:emptyGoogleConfig("drive")}:{}),...opts,
     }
   };
 }
@@ -218,7 +222,7 @@ export function outputs(node: FlowNode): Choice[] {
   if(d.kind==="question")return d.inputMode==="buttons"?d.options.filter(o=>!o.action||o.action==="step"):[{id:"valid",label:"التالي"},{id:"invalid",label:"مسار قديم غير مستخدم"}];
   if(d.kind==="message")return [{id:"next",label:"التالي"},...d.options.filter(o=>!o.action||o.action==="step")];
   if(d.kind==="condition")return [{id:"yes",label:"نعم"},{id:"no",label:"لا"}];
-  if(d.kind==="request")return [{id:"success",label:"نجاح"},{id:"error",label:"خطأ"}];
+  if(d.kind==="request"||d.kind==="googleSheets"||d.kind==="googleDrive")return [{id:"success",label:"نجاح"},{id:"error",label:"خطأ"}];
   if(d.kind==="randomizer")return d.options;
   return [{id:"next",label:"التالي"}];
 }
@@ -367,6 +371,11 @@ export function validateDocument(doc: FlowDocument, library?: readonly Validatio
       error("قيمة الإجراء مطلوبة");
     if(d.kind==="action"&&d.actionType==="set_field"&&!d.actionValue.includes("="))
       error("اكتب المتغير بالشكل field=value");
+    if(d.kind==="googleSheets"||d.kind==="googleDrive"){
+      const service=d.kind==="googleSheets"?"sheets":"drive";
+      const problem=googleConfigProblem(service,sanitizeGoogleConfig(d.google,service));
+      if(problem)error(problem);
+    }
     if(d.kind==="request"&&!d.requestUrl.trim())error("رابط HTTPS مطلوب للطلب الخارجي");
     if(d.kind==="delay"&&d.delayValue<=0)error("حدد مدة انتظار موجبة");
     if(d.kind==="request"&&d.requestUrl&&!/^https:\/\//i.test(d.requestUrl))error("الطلب الخارجي يتطلب HTTPS");
@@ -499,7 +508,8 @@ function cleanImported(raw:unknown): FlowDocument | null {
       conditionValue:safeString(d.conditionValue).slice(0,250),delayValue:typeof d.delayValue==="number"?d.delayValue:1,
       delayUnit:["seconds","minutes","hours","days"].includes(String(d.delayUnit))?d.delayUnit as FlowData["delayUnit"]:"minutes",
       actionType:["tag","untag","set_field","handoff","notify","ai"].includes(String(d.actionType))?d.actionType as FlowData["actionType"]:"tag",
-      actionValue:safeString(d.actionValue).slice(0,500),gotoNode:safeString(d.gotoNode),requestMethod:d.requestMethod==="POST"?"POST":"GET",requestUrl:safeString(d.requestUrl).slice(0,2048)});
+      actionValue:safeString(d.actionValue).slice(0,500),gotoNode:safeString(d.gotoNode),requestMethod:d.requestMethod==="POST"?"POST":"GET",requestUrl:safeString(d.requestUrl).slice(0,2048),
+      ...(d.kind==="googleSheets"?{google:sanitizeGoogleConfig(d.google,"sheets")}:d.kind==="googleDrive"?{google:sanitizeGoogleConfig(d.google,"drive")}:{})});
     // messageScope: kept ONLY when it is an own, exactly valid value on a message-mode trigger.
     // Missing/invalid values are dropped (never defaulted, never promoted); the key is appended
     // last so documents without a valid scope serialize exactly as before.

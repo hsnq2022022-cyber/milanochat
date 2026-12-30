@@ -124,9 +124,9 @@ test("trigger option list: selectable iff the derivation says the runtime execut
  }
  assert.deepEqual([...RUNTIME_TRIGGER_MODES],["message","keyword","comment"]);
 });
-test("palette: only the HTTP request step is structurally unavailable among default new steps",()=>{
+test("palette: only HTTP request and the not-yet-live Google steps are unavailable among default new steps",()=>{
  const blocked=KIND_LIST.filter(k=>staticUnsupportedReasons(makeNode(k,{x:0,y:0}).data).length>0);
- assert.deepEqual(blocked,["request"]);
+ assert.deepEqual(blocked,["request","googleSheets","googleDrive"]);
  assert.deepEqual(staticUnsupportedReasons(makeNode("request",{x:0,y:0}).data),["http_request_not_supported"]);
  // the AI / tag / notify / handoff shortcuts are supported steps (account availability is separate)
  for(const actionType of ["ai","tag","notify","handoff","untag","set_field"] as const)

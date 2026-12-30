@@ -1,5 +1,6 @@
 import type { FlowDocument, FlowNode } from "./model";
 import { isAllowedImageUrl } from "./model.ts";
+import { toGoogleSpec, sanitizeGoogleConfig } from "./googleNode.ts";
 import { chooseWeightedPort, validCustomerInput } from "./simulation.ts";
 import { isRichQuestion, richQuestionProblem, richQuestionImageUrl } from "./richQuestion.ts";
 import { isGalleryQuestion, hasCardIds, galleryProblem, galleryEffectCards, GALLERY_INPUT_MODE, GALLERY_EFFECT_MAX_BYTES,
@@ -8,7 +9,7 @@ import { isGalleryQuestion, hasCardIds, galleryProblem, galleryEffectCards, GALL
 export const MAX_RUNTIME_STEPS = 150;
 export const MAX_TRANSITIONS_PER_TICK = 24;
 
-export type RuntimeStatus = "ready" | "awaiting_input" | "sleeping" | "handoff" | "completed" | "blocked";
+export type RuntimeStatus = "ready" | "awaiting_input" | "sleeping" | "handoff" | "completed" | "blocked" | "awaiting_effect";
 export type RuntimeState = {
   flowId: string;
   revision: number;
@@ -33,6 +34,8 @@ export type PlannedEffect =
       gallery?: GalleryEffectCard[] }
   | { kind: "delay"; idempotencyKey: string; nodeId: string; wakeAt: number }
   | { kind: "handoff"; idempotencyKey: string; nodeId: string }
+  /** Queued for the separate Google worker (google_effects). Never a customer message. */
+  | { kind: "google"; idempotencyKey: string; nodeId: string; spec: NonNullable<ReturnType<typeof toGoogleSpec>>; resultPrefix: string }
   | { kind: "tag" | "untag"; idempotencyKey: string; nodeId: string; tag: string }
   | { kind: "staff_notification"; idempotencyKey: string; nodeId: string; text: string }
   | { kind: "message"; idempotencyKey: string; nodeId: string; source: "knowledge_ai"; text: "" };
@@ -41,6 +44,8 @@ export type RuntimeInput = {
   nowMs: number;
   seed: number;
   answer?: string;
+  /** Outcome of the pending google effect (from the worker's settled row), only for awaiting_effect. */
+  effectResult?: { ok: boolean; variables?: Record<string, string> };
 };
 export type RuntimePlan = {
   state: RuntimeState;
@@ -160,6 +165,24 @@ export function planRuntimeTransition(
     const node = doc.nodes.find(n => n.id === state.nodeId);
     if (!node || node.data.kind !== "delay") return fail(state, "missing delay node");
     state = proceed(state, nextNode(doc, node, "next"));
+    if (state.status === "completed") return { state, effects: [] };
+  }
+  if (state.status === "awaiting_effect") {
+    const node = doc.nodes.find(n => n.id === state.nodeId);
+    if (!node || (node.data.kind !== "googleSheets" && node.data.kind !== "googleDrive"))
+      return fail(state, "missing google node");
+    if (!input.effectResult) return { state, effects: [] };
+    if (input.effectResult.ok) {
+      const added = Object.entries(input.effectResult.variables ?? {})
+        .filter(([k, v]) => validFieldName(k) && typeof v === "string");
+      const variables = { ...state.variables, ...Object.fromEntries(added) };
+      if (!variablesFit(variables)) return fail(state, "runtime variables exceed storage limit");
+      state = { ...state, variables };
+    }
+    const next = nextNode(doc, node, input.effectResult.ok ? "success" : "error");
+    // A failure with no "error" path must not look like success.
+    if (!next && !input.effectResult.ok) return fail(state, "google step failed");
+    state = proceed(state, next);
     if (state.status === "completed") return { state, effects: [] };
   }
   if (state.status === "awaiting_input") {
@@ -391,6 +414,16 @@ export function planRuntimeTransition(
           kind: "handoff", idempotencyKey: key(state, input, node.id), nodeId: node.id
         };
         return { state: { ...state, status: "handoff" }, effects: [effect] };
+      }
+      case "googleSheets":
+      case "googleDrive": {
+        const service = data.kind === "googleSheets" ? "sheets" : "drive";
+        const config = sanitizeGoogleConfig(data.google, service);
+        const spec = toGoogleSpec(service, config, state.variables);
+        if (!spec) return fail(state, "google step is not fully configured");
+        const effect: PlannedEffect = { kind: "google", idempotencyKey: key(state, input, node.id),
+          nodeId: node.id, spec, resultPrefix: config.resultPrefix };
+        return { state: { ...state, status: "awaiting_effect" }, effects: [effect] };
       }
       case "request":
         return fail(state, "external request is disabled until allowlist and SSRF tests");
